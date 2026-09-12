@@ -367,3 +367,45 @@ pub fn to_anthropic_request(body: &Value) -> Value {
                 let mut blocks = Vec::new();
                 for p in content_parts(msg.get("content").unwrap_or(&Value::Null)) {
                     if p.kind == "text" { if let Some(t) = p.text { if !t.is_empty() { blocks.push(json!({"type": "text", "text": t})); } } }
+                }
+                if let Some(calls) = msg.get("tool_calls").and_then(Value::as_array) {
+                    for (i, call) in calls.iter().enumerate() {
+                        let name = call.get("function").and_then(|f| f.get("name")).and_then(Value::as_str).or_else(|| call.get("name").and_then(Value::as_str)).unwrap_or("tool");
+                        let args = parse_args_object(call.get("function").and_then(|f| f.get("arguments")).or_else(|| call.get("arguments")).unwrap_or(&Value::Null));
+                        let id = call.get("id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| make_tool_call_id(name, &args.to_string(), i));
+                        blocks.push(json!({"type": "tool_use", "id": id, "name": name, "input": args}));
+                    }
+                }
+                if blocks.is_empty() { blocks.push(json!({"type": "text", "text": " "})); }
+                converted.push(("assistant".into(), blocks));
+            }
+            _ => {
+                let mut blocks = Vec::new();
+                for p in content_parts(msg.get("content").unwrap_or(&Value::Null)) {
+                    match p.kind.as_str() {
+                        "text" => { if let Some(t) = p.text { if !t.is_empty() { blocks.push(json!({"type": "text", "text": t})); } } }
+                        "image" => {
+                            if let Some(data) = p.data { blocks.push(json!({"type": "image", "source": {"type": "base64", "media_type": p.mime_type.unwrap_or_else(|| "image/png".into()), "data": data}})); }
+                            else if let Some(u) = p.url { if u.starts_with("http") { blocks.push(json!({"type": "image", "source": {"type": "url", "url": u}})); } }
+                        }
+                        "file" => blocks.push(json!({"type": "text", "text": format!("[document: {}]", p.name.unwrap_or_else(|| "document".into()))})),
+                        _ => {}
+                    }
+                }
+                if blocks.is_empty() { blocks.push(json!({"type": "text", "text": " "})); }
+                converted.push(("user".into(), blocks));
+            }
+        }
+    }
+    let mut merged: Vec<(String, Vec<Value>)> = Vec::new();
+    for (role, blocks) in converted {
+        if let Some(last) = merged.last_mut() { if last.0 == role { last.1.extend(blocks); continue; } }
+        merged.push((role, blocks));
+    }
+    if merged.is_empty() { merged.push(("user".into(), vec![json!({"type": "text", "text": " "})])); }
+    let mut req = Map::new();
+    req.insert("model".into(), body.get("model").cloned().unwrap_or(json!("")));
+    req.insert("max_tokens".into(), json!(body.get("max_tokens").and_then(Value::as_u64).unwrap_or(4096).max(1)));
+    req.insert("messages".into(), Value::Array(merged.into_iter().map(|(role, content)| json!({"role": role, "content": content})).collect()));
+    req.insert("stream".into(), json!(body.get("stream").and_then(Value::as_bool).unwrap_or(false)));
+    if !system_chunks.is_empty() { req.insert("system".into(), json!(system_chunks.join("\n\n"))); }

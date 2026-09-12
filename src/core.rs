@@ -506,3 +506,28 @@ impl Default for ExecConfig { fn default() -> Self { Self { max_steps: 48, verif
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalsConfig { #[serde(default = "d_auto_turns")] pub max_auto_turns: usize, #[serde(default)] pub default_token_budget: u64 }
+fn d_auto_turns() -> usize { 12 }
+impl Default for GoalsConfig { fn default() -> Self { Self { max_auto_turns: 12, default_token_budget: 0 } } }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentsConfig { #[serde(default = "d_one")] pub max_depth: usize }
+fn d_one() -> usize { 1 }
+impl Default for SubagentsConfig { fn default() -> Self { Self { max_depth: 1 } } }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheConfig { #[serde(default = "d_true")] pub summaries: bool, #[serde(default = "d_max_entries")] pub max_entries: usize, #[serde(default = "d_ttl")] pub ttl_days: u64 }
+fn d_max_entries() -> usize { 256 } fn d_ttl() -> u64 { 30 }
+impl Default for CacheConfig { fn default() -> Self { Self { summaries: true, max_entries: 256, ttl_days: 30 } } }
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TuiConfig { #[serde(default)] pub reduce_motion: bool }
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct McpConfig { #[serde(default)] pub servers: BTreeMap<String, Value> }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionsConfig {
+    #[serde(default = "d_true")] pub enabled: bool,
+    #[serde(default)] pub dirs: Vec<String>,
+    #[serde(default)] pub packages: Vec<Value>,
+}
+impl Default for ExtensionsConfig { fn default() -> Self { Self { enabled: true, dirs: vec![], packages: vec![] } } }

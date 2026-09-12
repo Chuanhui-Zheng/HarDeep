@@ -79,3 +79,21 @@ impl EvidenceStore {
     }
     pub fn id_for(content: &str) -> String { format!("ev_{}", &sha256_hex(content)[..16]) }
     fn valid(id: &str) -> bool {
+        id.len() == 19 && id.starts_with("ev_") && id[3..].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    }
+    pub fn file_for(&self, id: &str) -> Option<PathBuf> {
+        if !Self::valid(id) { return None; }
+        self.dir.as_ref().map(|d| d.join(format!("{id}.txt")))
+    }
+    pub fn put(&self, content: &str, tool: Option<&str>) -> EvidenceInfo {
+        let id = Self::id_for(content);
+        let mut mem = self.memory.lock().unwrap();
+        if let Some((info, _)) = mem.get(&id) { return info.clone(); }
+        let info = EvidenceInfo { id: id.clone(), chars: content.chars().count(), lines: if content.is_empty() { 0 } else { content.split('\n').count() }, hash: id[3..].to_string(), tool: tool.map(String::from) };
+        mem.insert(id.clone(), (info.clone(), content.to_string()));
+        if let Some(file) = self.file_for(&id) { let _ = fs::create_dir_all(file.parent().unwrap()); let _ = fs::write(file, content); }
+        info
+    }
+    pub fn get(&self, id: &str) -> Option<String> {
+        if !Self::valid(id) { return None; }
+        if let Some(file) = self.file_for(id) { if let Ok(s) = fs::read_to_string(file) { return Some(s); } }

@@ -1045,3 +1045,37 @@ impl ChatClient {
                     return Err(ProviderError::new(err.get("message").and_then(Value::as_str).unwrap_or("Gemini stream error")).code(status).status(err.get("code").and_then(Value::as_u64).unwrap_or(0) as u16).retryable(matches!(status, "UNAVAILABLE" | "INTERNAL" | "RESOURCE_EXHAUSTED" | "DEADLINE_EXCEEDED")));
                 }
                 if let Some(u) = chunk.get("usageMetadata") { usage_meta = Some(u.clone()); any = true; }
+                let Some(cand) = chunk.get("candidates").and_then(|c| c.get(0)) else { continue; };
+                if let Some(fr) = cand.get("finishReason").and_then(Value::as_str) { finish = Some(gemini_finish_reason(fr, false).unwrap_or_else(|| fr.to_lowercase())); }
+                if let Some(parts) = cand.get("content").and_then(|c| c.get("parts")).and_then(Value::as_array) {
+                    for part in parts {
+                        if let Some(t) = part.get("text").and_then(Value::as_str) {
+                            if !t.is_empty() {
+                                any = true;
+                                if first_token_at.is_none() { first_token_at = Some(now_ms()); }
+                                if part.get("thought").and_then(Value::as_bool).unwrap_or(false) { reasoning.push_str(t); emit(StreamEvent::Reasoning(t.to_string())); }
+                                else { text.push_str(t); emit(StreamEvent::Text(t.to_string())); }
+                            }
+                        }
+                        if let Some(fc) = part.get("functionCall") {
+                            any = true; if first_token_at.is_none() { first_token_at = Some(now_ms()); }
+                            let name = fc.get("name").and_then(Value::as_str).unwrap_or("tool");
+                            let args = fc.get("args").cloned().unwrap_or(json!({}));
+                            let idx = calls.len();
+                            let id = fc.get("id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| make_tool_call_id(name, &args.to_string(), idx));
+                            emit(StreamEvent::ToolCallStart { index: idx, id: id.clone(), name: name.to_string() });
+                            calls.push(ToolCall { id, kind: "function".into(), function: FunctionCall { name: name.into(), arguments: args.to_string() } });
+                        }
+                    }
+                }
+            }
+        }
+        if !any && finish.is_none() { return Err(ProviderError::new("Gemini stream closed without content").code("EMPTY_RESPONSE").retryable(true)); }
+        let mut msg = Message::new("assistant", json!(text));
+        if !reasoning.is_empty() { msg.reasoning_content = Some(reasoning); }
+        if !calls.is_empty() { finish = Some("tool_calls".into()); msg.tool_calls = Some(calls); }
+        let usage = usage_meta.as_ref().and_then(|u| normalize_usage(&canonical_gemini_usage(u)));
+        Ok(CompletionResult { message: msg, finish_reason: finish, usage, ttft_ms: first_token_at.map(|t| t.saturating_sub(started) as u64), request_started_at: started as u64 })
+    }
+}
+

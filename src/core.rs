@@ -476,3 +476,18 @@ impl Default for ContextConfig {
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderRuntimeConfig {
+    #[serde(default = "d_retries")] pub max_retries: usize,
+    #[serde(default = "d_base_delay")] pub base_delay_ms: u64,
+    #[serde(default = "d_max_delay")] pub max_delay_ms: u64,
+    #[serde(default = "d_idle")] pub stream_idle_ms: u64,
+}
+fn d_retries() -> usize { 3 } fn d_base_delay() -> u64 { 500 } fn d_max_delay() -> u64 { 15000 } fn d_idle() -> u64 { 300000 }
+impl Default for ProviderRuntimeConfig { fn default() -> Self { Self { max_retries: 3, base_delay_ms: 500, max_delay_ms: 15000, stream_idle_ms: 300000 } } }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxConfig {
+    #[serde(default = "d_true")] pub enabled: bool,
+    #[serde(default)] pub network: bool,
+    #[serde(default)] pub writable_paths: Vec<String>,

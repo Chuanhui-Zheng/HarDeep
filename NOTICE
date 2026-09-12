@@ -1,0 +1,34 @@
+# HarDeep
+
+HarDeep is an original, from-scratch, pure-Rust DeepSeek-native coding agent
+harness: a terminal UI, headless runner, provider protocols, context-economy
+kernel, curated tools, sandbox, multimodal/OCR, MCP and Pi-compatible packages.
+
+Copyright (c) 2026 Chuanhui Zheng. Licensed under the MIT License (see `LICENSE`).
+
+## Original work
+
+Every source file in this repository was written for HarDeep. No source code
+from DeepSeek Harness, Pi or any other agent harness is vendored, copied or
+adapted here. DeepSeek Harness is reviewed as the sole comparison reference;
+the Pi project is referenced only for toolset curation, installer design
+inspiration and package-format compatibility. Review records are in
+`docs/KERNEL-REVIEWS.md`.
+
+## Runtime dependencies
+
+The core is a Rust binary built from the crate in this repository. It does not
+run on Node.js and has no npm runtime dependencies. The `npm/` directory contains
+only a thin installer and launcher script for distributing that native binary;
+the static website uses one small browser script for tabs and slides.
+
+## Assets
+
+The HarDeep mark (`docs/icon.svg`, `docs/icon.png`, `site/assets/icon.png`,
+`site/assets/favicon.png`) was designed for this project with a transparent
+background.
+
+## Names
+
+DeepSeek is a trademark of DeepSeek AI. HarDeep is an independent project and
+is not affiliated with or endorsed by DeepSeek AI or any other project.

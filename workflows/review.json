@@ -1,0 +1,18 @@
+{
+  "name": "review",
+  "description": "Read-only review: map the relevant code, then report concrete bugs, regressions and missing tests",
+  "steps": [
+    {
+      "id": "map",
+      "role": "explorer",
+      "mode": "plan",
+      "prompt": "Investigate the workspace for this review request. Do not modify anything. Return: (1) the files and symbols that matter, (2) how the current behavior works, (3) existing tests and likely gaps.\n\nReview request: {{task}}"
+    },
+    {
+      "id": "review",
+      "role": "reviewer",
+      "mode": "plan",
+      "prompt": "Using the investigation notes below, perform a rigorous read-only review for the request. Report concrete issues ordered by severity with file paths, symbols, and evidence. Distinguish confirmed bugs from speculative risks, and say so if the change looks sound.\n\nReview request: {{task}}\n\nInvestigation notes:\n{{steps.map}}"
+    }
+  ]
+}

@@ -586,3 +586,26 @@ pub fn gemini_text_from_response(json_val: &Value) -> (Message, Option<String>, 
     let candidate = json_val.get("candidates").and_then(|c| c.get(0)).cloned().unwrap_or_else(|| json!({}));
     let mut text = String::new(); let mut reasoning = String::new(); let mut calls = Vec::new();
     if let Some(parts) = candidate.get("content").and_then(|c| c.get("parts")).and_then(Value::as_array) {
+        for part in parts {
+            if let Some(t) = part.get("text").and_then(Value::as_str) {
+                if part.get("thought").and_then(Value::as_bool).unwrap_or(false) { reasoning.push_str(t); } else { text.push_str(t); }
+            }
+            if let Some(fc) = part.get("functionCall") {
+                let name = fc.get("name").and_then(Value::as_str).unwrap_or("tool");
+                let args = fc.get("args").cloned().unwrap_or(json!({}));
+                calls.push(ToolCall { id: fc.get("id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| make_tool_call_id(name, &args.to_string(), calls.len())), kind: "function".into(), function: FunctionCall { name: name.into(), arguments: args.to_string() } });
+            }
+        }
+    }
+    let mut msg = Message::new("assistant", json!(text));
+    if !reasoning.is_empty() { msg.reasoning_content = Some(reasoning); }
+    if !calls.is_empty() { msg.tool_calls = Some(calls); }
+    let finish = gemini_finish_reason(candidate.get("finishReason").and_then(Value::as_str).unwrap_or(""), msg.tool_calls.is_some());
+    (msg, finish, canonical_gemini_usage(json_val.get("usageMetadata").unwrap_or(&json!({}))))
+}
+pub fn gemini_model_ids(json_val: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(models) = json_val.get("models").and_then(Value::as_array) {
+        for m in models {
+            let supported = m.get("supportedGenerationMethods").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).any(|s| s == "generateContent" || s == "streamGenerateContent")).unwrap_or(true);
+            if !supported { continue; }

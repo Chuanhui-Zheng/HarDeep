@@ -143,3 +143,21 @@ pub fn random_id(prefix: &str, bytes: usize) -> String {
     format!("{}{}", prefix, hex)
 }
 
+fn getrandom_bytes(buf: &mut [u8]) {
+    if let Ok(mut f) = fs::File::open("/dev/urandom") {
+        if std::io::Read::read_exact(&mut f, buf).is_ok() { return; }
+    }
+    let x = now_ms() as u64 ^ (std::process::id() as u64) << 32;
+    for (i, b) in buf.iter_mut().enumerate() { *b = ((x >> ((i * 11) % 64)) & 0xff) as u8; }
+}
+
+pub fn b64_encode(data: &[u8]) -> String { base64::engine::general_purpose::STANDARD.encode(data) }
+
+pub fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 { v.max(lo).min(hi) }
+
+pub fn truncate_end(text: &str, max_chars: usize, marker: &str) -> String {
+    if text.chars().count() <= max_chars { return text.to_string(); }
+    let keep = max_chars.saturating_sub(marker.chars().count());
+    format!("{}{}", text.chars().take(keep).collect::<String>(), marker)
+}
+pub fn truncate_middle(text: &str, max_chars: usize, marker: &str) -> String {

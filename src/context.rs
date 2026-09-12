@@ -329,3 +329,23 @@ pub struct Cumulative {
     #[serde(default)] pub compactions: u64,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContextState {
+    #[serde(default = "d_state_version")] pub version: u32,
+    #[serde(default)] pub folds: Vec<Fold>,
+    #[serde(default, rename = "foldEnd")] pub fold_end: usize,
+    #[serde(default, rename = "compactionCount")] pub compaction_count: usize,
+    #[serde(default, rename = "consolidationCount")] pub consolidation_count: usize,
+    #[serde(default, rename = "summaryCalls")] pub summary_calls: usize,
+    #[serde(default, rename = "summaryCacheHits")] pub summary_cache_hits: usize,
+    #[serde(default, rename = "extractiveFolds")] pub extractive_folds: usize,
+    #[serde(default, rename = "lastCompactionAt")] pub last_compaction_at: Option<String>,
+    #[serde(default)] pub cumulative: Cumulative,
+    #[serde(default, rename = "lastLedger")] pub last_ledger: Option<Value>,
+}
+fn d_state_version() -> u32 { 1 }
+impl Default for ContextState {
+    fn default() -> Self {
+        Self { version: 1, folds: vec![], fold_end: 0, compaction_count: 0, consolidation_count: 0, summary_calls: 0, summary_cache_hits: 0, extractive_folds: 0, last_compaction_at: None, cumulative: Cumulative::default(), last_ledger: None }
+    }
+}
+pub fn render_fold_message(fold: &Fold) -> String {

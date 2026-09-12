@@ -886,3 +886,41 @@ impl ChatClient {
                     last_err = err;
                     tokio::time::sleep(Duration::from_millis(delay)).await;
                 }
+                Err(err) => return Err(err),
+            }
+        }
+        Err(last_err)
+    }
+
+    async fn consume_stream<F: FnMut(StreamEvent)>(&self, resp: reqwest::Response, started: u128, emit: &mut F) -> std::result::Result<CompletionResult, ProviderError> {
+        if self.kind == "anthropic-compatible" { return self.consume_anthropic_stream(resp, started, emit).await; }
+        if self.kind == "gemini" { return self.consume_gemini_stream(resp, started, emit).await; }
+        self.consume_openai_stream(resp, started, emit).await
+    }
+    async fn next_chunk_text(stream: &mut (impl futures_util::Stream<Item = reqwest::Result<bytes::Bytes>> + Unpin), idle_ms: u64) -> std::result::Result<Option<String>, ProviderError> {
+        let next = tokio::time::timeout(Duration::from_millis(idle_ms.max(1)), stream.next()).await;
+        match next {
+            Err(_) => Err(ProviderError::new(format!("Stream idle timeout after {}s without data", idle_ms / 1000)).code("STREAM_IDLE").status(408).retryable(true)),
+            Ok(None) => Ok(None),
+            Ok(Some(Ok(b))) => Ok(Some(String::from_utf8_lossy(&b).to_string())),
+            Ok(Some(Err(e))) => Err(ProviderError::new(format!("Stream interrupted: {e}")).code("STREAM_INTERRUPTED").retryable(true)),
+        }
+    }
+    async fn consume_openai_stream<F: FnMut(StreamEvent)>(&self, resp: reqwest::Response, started: u128, emit: &mut F) -> std::result::Result<CompletionResult, ProviderError> {
+        let mut stream = Box::pin(resp.bytes_stream());
+        let mut parser = SseParser::new();
+        let mut text = String::new(); let mut reasoning = String::new(); let mut finish: Option<String> = None;
+        let mut raw_usage: Option<Value> = None;
+        let mut first_token_at: Option<u128> = None;
+        let mut tool_map: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
+        let mut any = false;
+        loop {
+            let chunk = match Self::next_chunk_text(&mut stream, self.stream_idle_ms).await { Ok(c) => c, Err(e) => return Err(e) };
+            let Some(chunk) = chunk else { break; };
+            let mut events = Vec::new();
+            parser.feed_str_chunk(&chunk, &mut events).map_err(|e| ProviderError::new(e.message).code("STREAM_MALFORMED").retryable(true))?;
+            for ev in events {
+                if ev.data.trim() == "[DONE]" { continue; }
+                let Ok(chunk) = serde_json::from_str::<Value>(&ev.data) else { return Err(ProviderError::new(format!("Malformed OpenAI SSE chunk: {}", &ev.data.chars().take(120).collect::<String>())).code("STREAM_MALFORMED").retryable(true)); };
+                if let Some(err) = chunk.get("error") { return Err(ProviderError::new(err.get("message").and_then(Value::as_str).unwrap_or("Stream error")).code("PROVIDER_STREAM_ERROR")); }
+                if let Some(u) = chunk.get("usage").filter(|v| v.is_object()) { raw_usage = Some(u.clone()); any = true; }

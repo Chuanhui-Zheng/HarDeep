@@ -531,3 +531,18 @@ pub struct ExtensionsConfig {
     #[serde(default)] pub packages: Vec<Value>,
 }
 impl Default for ExtensionsConfig { fn default() -> Self { Self { enabled: true, dirs: vec![], packages: vec![] } } }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MultimodalConfig {
+    #[serde(default = "d_max_images")] pub max_images: usize,
+    #[serde(default = "d_max_image_bytes")] pub max_image_bytes: usize,
+    #[serde(default = "d_max_doc_bytes")] pub max_document_bytes: usize,
+}
+fn d_max_images() -> usize { 6 } fn d_max_image_bytes() -> usize { 5_000_000 } fn d_max_doc_bytes() -> usize { 30_000_000 }
+impl Default for MultimodalConfig { fn default() -> Self { Self { max_images: 6, max_image_bytes: 5_000_000, max_document_bytes: 30_000_000 } } }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderConfig {
+    #[serde(default = "d_auto")] pub kind: String,
+    #[serde(default)] pub label: String,
+    #[serde(default)] pub base_url: String,

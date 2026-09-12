@@ -733,3 +733,30 @@ impl ChatClient {
         Ok(())
     }
     fn apply_headers(&self, mut req: reqwest::RequestBuilder, headers: &BTreeMap<String, String>) -> reqwest::RequestBuilder {
+        for (k, v) in headers { req = req.header(k, v); }
+        req
+    }
+    async fn http_error(&self, response: reqwest::Response) -> ProviderError {
+        let status = response.status().as_u16();
+        let retry_after = response.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|s| parse_retry_after(s, now_ms()));
+        let text = response.text().await.unwrap_or_default();
+        let truncated: String = text.chars().take(24000).collect();
+        let parsed: Option<Value> = serde_json::from_str(&truncated).ok();
+        let api_message = parsed.as_ref().and_then(|p| p.get("error").and_then(|e| e.get("message")).and_then(Value::as_str).or_else(|| p.get("message").and_then(Value::as_str)).or_else(|| p.get("detail").and_then(Value::as_str))).map(String::from)
+            .or_else(|| { let s: String = truncated.split_whitespace().collect::<Vec<_>>().join(" "); if s.is_empty() { None } else { Some(s.chars().take(600).collect()) } })
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        let retryable = is_retryable_status(status) || status >= 500;
+        let mut err = ProviderError::new(format!("{} {}: {}", status, status_text(status), api_message)).code(format!("HTTP_{status}")).status(status).retryable(retryable);
+        err.retry_after_ms = retry_after;
+        if status == 401 || status == 403 { err.code = "AUTH".into(); }
+        err
+    }
+    async fn request_with_retry(&self, method: reqwest::Method, url: &str, body: Option<&Value>, stream: bool) -> std::result::Result<reqwest::Response, ProviderError> {
+        self.check_key()?;
+        if self.base_url.is_empty() && url.is_empty() { return Err(ProviderError::new("No API base URL configured for this provider. Add one with /provider or config.").code("MISSING_BASE_URL")); }
+        let headers = self.build_headers(stream);
+        let mut last_err = ProviderError::new("request failed");
+        for attempt in 0..=self.max_retries {
+            let mut req = self.http.request(method.clone(), url);
+            req = self.apply_headers(req, &headers);
+            if let Some(b) = body { req = req.json(b); }

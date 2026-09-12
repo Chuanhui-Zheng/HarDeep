@@ -429,3 +429,41 @@ struct TailEntry { raw_index: usize, raw_content: String, message: Message, toke
 struct TransformCounters { capsules: usize, deduped: usize, reasoning_messages_dropped: usize, reasoning_tokens_dropped: usize, capsule_saved_tokens: usize, dedupe_saved_tokens: usize }
 struct TransformResult { entries: Vec<TailEntry>, counters: TransformCounters }
 
+impl ContextEngine {
+    pub fn new(info: ModelInfo, cfg: ContextConfig, summary_cache: Option<SummaryCache>, summarizer: Option<Arc<dyn Summarizer>>, evidence: EvidenceStore, state: Option<ContextState>) -> Self {
+        let budget = input_budget(info.context_window, info.max_output);
+        let summary_model = info.id.clone();
+        let mut st = state.unwrap_or_default();
+        st.folds.retain(|f| !f.summary.is_empty());
+        Self { info, opts: cfg, summary_cache, summarizer, evidence, state: st, summary_model, budget }
+    }
+    pub fn snapshot_state(&self) -> ContextState { self.state.clone() }
+    pub fn reset_state(&mut self, keep_cumulative: bool) { let cum = if keep_cumulative { self.state.cumulative.clone() } else { Cumulative::default() }; self.state = ContextState { cumulative: cum, ..Default::default() }; }
+
+    fn transform_tail(&self, messages: &[Message], start: usize) -> TransformResult {
+        let mut entries = Vec::new();
+        let mut counters = TransformCounters::default();
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        let last_user_index: Option<usize> = messages.iter().enumerate().rev().find(|(_, m)| m.role == "user").map(|(i, _)| i);
+        let capsule_chars = self.opts.capsule_chars.max(800);
+        let dup_chars = self.opts.duplicate_chars.max(40);
+        for i in start..messages.len() {
+            let original = &messages[i];
+            let mut out = Message { role: original.role.clone(), content: if original.content.is_null() { json!("") } else { original.content.clone() }, reasoning_content: None, tool_calls: None, tool_call_id: None, name: None };
+            if original.role == "assistant" {
+                out.reasoning_content = original.reasoning_content.clone();
+                out.tool_calls = original.tool_calls.clone();
+            }
+            if original.role == "tool" {
+                out.tool_call_id = original.tool_call_id.clone();
+                out.name = original.name.clone();
+            }
+            if out.role == "assistant" && out.reasoning_content.is_some() && last_user_index.map(|lu| i < lu).unwrap_or(false) {
+                let r = out.reasoning_content.take().unwrap();
+                counters.reasoning_messages_dropped += 1;
+                counters.reasoning_tokens_dropped += estimate_tokens(&r) + 4;
+            } else if out.role == "tool" {
+                let content = out.text();
+                let chars = content.chars().count();
+                let lines = if chars == 0 { 0 } else { content.split('\n').count() };
+                let tool_name = out.name.clone().unwrap_or_else(|| "tool".into());

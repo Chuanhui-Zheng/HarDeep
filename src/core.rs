@@ -855,3 +855,41 @@ pub fn read_project_instructions(cwd: &Path, trusted: bool) -> (String, Vec<Stri
     let mut loaded = Vec::new();
     for name in ["HARDEEP.md", "AGENTS.md"] {
         if let Ok(raw) = fs::read_to_string(cwd.join(name)) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                let cut: String = trimmed.chars().take(16000).collect();
+                chunks.push(format!("<project_instructions file=\"{name}\">\n{cut}\n</project_instructions>"));
+                loaded.push(name.to_string());
+            }
+        }
+    }
+    (chunks.join("\n\n"), loaded)
+}
+
+// ── models ──────────────────────────────────────────────────────────────
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelInfo {
+    pub id: String,
+    pub label: String,
+    pub provider: String,
+    #[serde(rename = "contextWindow")] pub context_window: u64,
+    #[serde(rename = "maxOutput")] pub max_output: u64,
+    pub reasoning: bool,
+    #[serde(rename = "supportsEffort")] pub supports_effort: bool,
+    #[serde(rename = "defaultEffort")] pub default_effort: String,
+    pub efforts: Vec<String>,
+    pub note: String,
+}
+impl ModelInfo {
+    pub fn to_json(&self) -> Value { serde_json::to_value(self).unwrap() }
+}
+pub fn infer_model_info(provider: &str, model_id: &str, cfg: Option<&Config>) -> ModelInfo {
+    let clean = model_id.rsplit_once('/').map(|(_, m)| m).unwrap_or(model_id).to_string();
+    let known = match clean.as_str() {
+        "deepseek-flash" => Some(("DeepSeek Flash", 1_000_000u64, 65_536u64, true, true, "max", vec!["low", "high", "max"], "Fast DeepSeek V4-class model with 1M context")),
+        "deepseek-v4.1-flash" => Some(("DeepSeek V4.1 Flash", 1_000_000, 65_536, true, true, "max", vec!["low", "high", "max"], "DeepSeek V4.1 Flash")),
+        "deepseek-v4-pro" => Some(("DeepSeek V4 Pro", 1_000_000, 65_536, true, true, "max", vec!["low", "high", "max"], "DeepSeek V4 Pro for the hardest tasks")),
+        "deepseek-chat" => Some(("DeepSeek Chat", 131_072, 8_192, false, false, "off", vec!["off"], "Non-thinking DeepSeek Chat")),
+        "deepseek-reasoner" => Some(("DeepSeek Reasoner", 131_072, 65_536, true, false, "high", vec!["high"], "DeepSeek Reasoner")),
+        "claude-sonnet-4-5" => Some(("Claude Sonnet 4.5", 200_000, 64_000, true, false, "high", vec!["low", "high"], "Anthropic Claude model")),
+        "gemini-2.5-pro" => Some(("Gemini 2.5 Pro", 1_048_576, 65_536, true, false, "high", vec!["low", "high"], "Google Gemini 2.5 Pro")),

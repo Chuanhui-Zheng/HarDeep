@@ -364,3 +364,42 @@ pub struct LedgerCounts { pub raw_messages: usize, pub outbound_messages: usize,
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct LedgerSavings { pub capsules: usize, pub deduped: usize, pub reasoning_dropped: usize, pub folded: usize }
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FoldInfo { pub id: String, pub kind: String, pub from: usize, pub to: usize, pub cache_hit: bool, pub mode: String, pub tokens: usize }
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SummaryWork { pub calls: usize, pub cache_hits: usize, pub extractive: usize, pub compactions: usize, pub consolidations: usize }
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Ledger {
+    pub window: u64,
+    pub usable: u64,
+    pub reserve: u64,
+    pub system_tokens: usize,
+    pub tool_tokens: usize,
+    pub fold_tokens: usize,
+    pub tail_tokens: usize,
+    pub raw_tail_tokens: usize,
+    pub raw_fold_tokens: usize,
+    pub used_tokens: usize,
+    pub raw_used_tokens: usize,
+    pub raw_tokens: usize,
+    pub saved_tokens: usize,
+    pub ratio: f64,
+    pub raw_ratio: f64,
+    pub remaining_tokens: usize,
+    pub watermark: String,
+    pub thresholds: LedgerThresholds,
+    pub counts: LedgerCounts,
+    pub savings: LedgerSavings,
+    pub raw_message_tokens: usize,
+    pub folds: Vec<FoldInfo>,
+    #[serde(default)] pub compacted: bool,
+    #[serde(default)] pub deferred: bool,
+    #[serde(default, rename = "deferReason")] pub defer_reason: Option<String>,
+    #[serde(default, rename = "cacheHitRate")] pub cache_hit_rate: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub summary: Option<SummaryWork>,
+}
+#[derive(Debug, Clone)]
+pub struct Assembled { pub messages: Vec<Message>, pub ledger: Ledger }

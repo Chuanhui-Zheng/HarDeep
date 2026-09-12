@@ -609,3 +609,34 @@ pub fn gemini_model_ids(json_val: &Value) -> Vec<String> {
         for m in models {
             let supported = m.get("supportedGenerationMethods").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).any(|s| s == "generateContent" || s == "streamGenerateContent")).unwrap_or(true);
             if !supported { continue; }
+            if let Some(name) = m.get("name").and_then(Value::as_str).or_else(|| m.get("id").and_then(Value::as_str)) {
+                let id = name.trim_start_matches("models/").to_string();
+                if !id.is_empty() { out.push(id); }
+            }
+        }
+    }
+    out
+}
+
+// ── ChatClient ──────────────────────────────────────────────────────────
+#[derive(Debug, Clone)]
+pub struct ProviderError {
+    pub message: String,
+    pub code: String,
+    pub status: Option<u16>,
+    pub retryable: bool,
+    pub retry_after_ms: Option<u64>,
+}
+impl ProviderError {
+    pub fn new(message: impl Into<String>) -> Self { Self { message: message.into(), code: "PROVIDER".into(), status: None, retryable: false, retry_after_ms: None } }
+    pub fn code(mut self, c: impl Into<String>) -> Self { self.code = c.into(); self }
+    pub fn status(mut self, s: u16) -> Self { self.status = Some(s); self }
+    pub fn retryable(mut self, r: bool) -> Self { self.retryable = r; self }
+}
+impl std::fmt::Display for ProviderError { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "{}", self.message) } }
+impl std::error::Error for ProviderError {}
+impl From<ProviderError> for HarDeepError { fn from(e: ProviderError) -> Self { HarDeepError::with_code(e.message, e.code, 1) } }
+
+pub fn parse_retry_after(value: &str, now_ms: u128) -> Option<u64> {
+    let text = value.trim();
+    if text.is_empty() { return None; }

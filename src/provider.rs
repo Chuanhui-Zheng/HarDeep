@@ -710,3 +710,26 @@ impl ChatClient {
         format!("{}{}", self.base_url, if path.starts_with('/') { path.to_string() } else { format!("/{path}") })
     }
     pub fn build_headers(&self, stream: bool) -> BTreeMap<String, String> {
+        let mut h = BTreeMap::new();
+        h.insert("Content-Type".into(), "application/json".into());
+        h.insert("Accept".into(), if stream { "text/event-stream".into() } else { "application/json".into() });
+        h.insert("User-Agent".into(), self.user_agent.clone());
+        for (k, v) in &self.extra_headers { h.insert(k.clone(), v.clone()); }
+        match self.kind.as_str() {
+            "anthropic-compatible" => {
+                h.insert("anthropic-version".into(), ANTHROPIC_VERSION.into());
+                if !self.api_key.is_empty() { h.insert("x-api-key".into(), self.api_key.clone()); h.insert("Authorization".into(), format!("Bearer {}", self.api_key)); }
+            }
+            "gemini" => { if !self.api_key.is_empty() { h.insert("x-goog-api-key".into(), self.api_key.clone()); } }
+            _ => { if !self.api_key.is_empty() { h.insert("Authorization".into(), format!("Bearer {}", self.api_key)); } }
+        }
+        if let (Some(header), Some(session)) = (&self.affinity_header, &self.session_id) { h.insert(header.clone(), session.clone()); }
+        h
+    }
+    fn check_key(&self) -> std::result::Result<(), ProviderError> {
+        if self.api_key.is_empty() && !self.allow_keyless {
+            return Err(ProviderError::new(format!("No API key configured for provider \"{}\". Set it in the TUI or export the provider's API key environment variable.", if self.provider.is_empty() { self.kind.clone() } else { self.provider.clone() })).code("MISSING_API_KEY").status(401));
+        }
+        Ok(())
+    }
+    fn apply_headers(&self, mut req: reqwest::RequestBuilder, headers: &BTreeMap<String, String>) -> reqwest::RequestBuilder {

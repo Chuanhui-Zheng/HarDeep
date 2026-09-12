@@ -217,3 +217,17 @@ fn content_to_text_light(content: &Value) -> String {
         Value::String(s) => s.clone(),
         Value::Array(parts) => parts.iter().filter_map(|p| {
             if let Some(s) = p.as_str() { Some(s.to_string()) }
+            else if p.get("type").and_then(Value::as_str) == Some("text") { p.get("text").and_then(Value::as_str).map(|s| s.to_string()) }
+            else { None }
+        }).collect::<Vec<_>>().join("\n"),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+pub fn normalize_newlines(text: &str) -> String { text.replace("\r\n", "\n").replace('\r', "\n") }
+
+pub fn strip_ansi(text: &str) -> String {
+    regex::Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").unwrap().replace_all(text, "").into_owned()
+}
+

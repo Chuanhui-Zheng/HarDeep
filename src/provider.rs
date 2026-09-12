@@ -959,3 +959,33 @@ impl ChatClient {
         Ok(CompletionResult { message: msg, finish_reason: finish, usage: raw_usage.as_ref().and_then(normalize_usage), ttft_ms: first_token_at.map(|t| t.saturating_sub(started) as u64), request_started_at: started as u64 })
     }
     async fn consume_anthropic_stream<F: FnMut(StreamEvent)>(&self, resp: reqwest::Response, started: u128, emit: &mut F) -> std::result::Result<CompletionResult, ProviderError> {
+        let mut stream = Box::pin(resp.bytes_stream());
+        let mut parser = SseParser::new();
+        let mut text = String::new(); let mut reasoning = String::new(); let mut finish: Option<String> = None;
+        let mut raw_usage = Map::new(); let mut usage_seen = false;
+        let mut first_token_at: Option<u128> = None; let mut any = false;
+        let mut tools: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
+        'outer: loop {
+            let chunk = match Self::next_chunk_text(&mut stream, self.stream_idle_ms).await { Ok(c) => c, Err(e) => return Err(e) };
+            let Some(chunk) = chunk else { break; };
+            let mut events = Vec::new();
+            parser.feed_str_chunk(&chunk, &mut events).map_err(|e| ProviderError::new(e.message).code("STREAM_MALFORMED").retryable(true))?;
+            for ev in events {
+                let Ok(data) = serde_json::from_str::<Value>(&ev.data) else { continue; };
+                let typ = data.get("type").and_then(Value::as_str).unwrap_or(&ev.event);
+                match typ {
+                    "message_start" => {
+                        any = true;
+                        if let Some(u) = data.get("message").and_then(|m| m.get("usage")).and_then(Value::as_object) { for (k, v) in u { raw_usage.insert(k.clone(), v.clone()); } usage_seen = true; }
+                    }
+                    "content_block_start" => {
+                        any = true;
+                        let idx = data.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        let block = data.get("content_block").cloned().unwrap_or_else(|| json!({}));
+                        match block.get("type").and_then(Value::as_str).unwrap_or("") {
+                            "text" => { if let Some(t) = block.get("text").and_then(Value::as_str) { if !t.is_empty() { text.push_str(t); if first_token_at.is_none() { first_token_at = Some(now_ms()); } emit(StreamEvent::Text(t.to_string())); } } }
+                            "thinking" => { if let Some(t) = block.get("thinking").and_then(Value::as_str) { if !t.is_empty() { reasoning.push_str(t); if first_token_at.is_none() { first_token_at = Some(now_ms()); } emit(StreamEvent::Reasoning(t.to_string())); } } }
+                            "tool_use" => {
+                                let id = block.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                                let name = block.get("name").and_then(Value::as_str).unwrap_or("tool").to_string();
+                                tools.insert(idx, (id.clone(), name.clone(), String::new()));

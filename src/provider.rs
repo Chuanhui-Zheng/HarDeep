@@ -1090,3 +1090,37 @@ fn status_text(status: u16) -> &'static str {
 
 fn parse_openai_response(json_val: &Value, started: u128) -> CompletionResult {
     if let Some(err) = json_val.get("error") {
+        let _ = err;
+    }
+    let choice = json_val.get("choices").and_then(|c| c.get(0)).cloned().unwrap_or_else(|| json!({}));
+    let msg_json = choice.get("message").cloned().unwrap_or_else(|| json!({}));
+    let content = msg_json.get("content").cloned().unwrap_or(Value::Null);
+    let text = match content { Value::String(s) => s, Value::Null => String::new(), other => content_to_text(&other) };
+    let mut msg = Message::new("assistant", json!(text));
+    if let Some(r) = msg_json.get("reasoning_content").and_then(Value::as_str) { if !r.is_empty() { msg.reasoning_content = Some(r.into()); } }
+    if let Some(calls) = msg_json.get("tool_calls").and_then(Value::as_array) {
+        if !calls.is_empty() {
+            msg.tool_calls = Some(calls.iter().enumerate().map(|(i, c)| {
+                let name = c.get("function").and_then(|f| f.get("name")).and_then(Value::as_str).unwrap_or("tool");
+                let args = c.get("function").and_then(|f| f.get("arguments")).and_then(Value::as_str).unwrap_or("{}");
+                ToolCall { id: c.get("id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| make_tool_call_id(name, args, i)), kind: "function".into(), function: FunctionCall { name: name.into(), arguments: args.into() } }
+            }).collect());
+        }
+    }
+    let finish = choice.get("finish_reason").and_then(Value::as_str).map(String::from);
+    CompletionResult { message: msg, finish_reason: finish, usage: json_val.get("usage").and_then(normalize_usage), ttft_ms: Some((now_ms() - started) as u64), request_started_at: started as u64 }
+}
+
+pub fn build_chat_body(model: &str, messages: &[Message], tools: Option<&[Value]>, max_tokens: Option<u64>, temperature: Option<f64>, effort: &str, reasoning: bool, supports_effort: bool, stream: bool) -> Value {
+    let mut body = Map::new();
+    body.insert("model".into(), json!(model));
+    body.insert("messages".into(), Value::Array(messages.iter().map(Message::wire).collect()));
+    body.insert("stream".into(), json!(stream));
+    if stream { body.insert("stream_options".into(), json!({"include_usage": true})); }
+    if let Some(t) = tools { if !t.is_empty() { body.insert("tools".into(), Value::Array(t.to_vec())); body.insert("tool_choice".into(), json!("auto")); } }
+    if let Some(m) = max_tokens { if m > 0 { body.insert("max_tokens".into(), json!(m)); } }
+    if let Some(temp) = temperature { body.insert("temperature".into(), json!(temp)); }
+    if reasoning && supports_effort && !effort.is_empty() && effort != "off" { body.insert("reasoning_effort".into(), json!(effort)); }
+    Value::Object(body)
+}
+

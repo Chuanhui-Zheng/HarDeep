@@ -789,3 +789,34 @@ pub fn set_provider_key(provider_id: &str, api_key: &str, home: &Path) -> Result
     write_auth(&auth, home)
 }
 pub fn remove_provider_key(provider_id: &str, home: &Path) -> Result<()> {
+    let mut auth = read_auth(home)?;
+    if let Some(p) = auth["providers"].get_mut(provider_id).and_then(Value::as_object_mut) {
+        p.remove("apiKey");
+        if p.is_empty() { auth["providers"].as_object_mut().unwrap().remove(provider_id); }
+    }
+    write_auth(&auth, home)
+}
+pub fn resolve_api_key_static(provider_id: &str, cfg: &Config, home: &Path) -> String {
+    let mut env = std::env::vars().collect::<BTreeMap<_, _>>();
+    resolve_api_key_with_env(provider_id, cfg, home, &env)
+}
+pub fn resolve_api_key_with_env(provider_id: &str, cfg: &Config, home: &Path, env: &BTreeMap<String, String>) -> String {
+    let p = cfg.providers.get(provider_id);
+    let kind = p.map(|p| p.kind.as_str()).unwrap_or("auto");
+    let generic = format!("HARDEEP_{}_API_KEY", provider_id.to_uppercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>());
+    let kind_env = p.and_then(|p| p.api_key_env.clone()).unwrap_or_else(|| provider_kind_key_env(kind).to_string());
+    if let Some(v) = env.get(&generic) { if !v.is_empty() { return v.clone(); } }
+    if let Some(v) = env.get(&kind_env) { if !v.is_empty() { return v.clone(); } }
+    if p.and_then(|p| p.use_generic_key_env).unwrap_or(false) {
+        if let Some(v) = env.get("HARDEEP_API_KEY") { if !v.is_empty() { return v.clone(); } }
+    }
+    let _ = env;
+    read_auth(home).ok().and_then(|a| a["providers"][provider_id]["apiKey"].as_str().map(|s| s.to_string())).unwrap_or_default()
+}
+pub fn mask_secret(secret: &str) -> String {
+    if secret.is_empty() { return "(not set)".into(); }
+    let chars: Vec<char> = secret.chars().collect();
+    if chars.len() <= 8 { return format!("{}…{} ({} chars)", chars[0], chars[chars.len() - 1], chars.len()); }
+    format!("{}…{} ({} chars)", chars[..4].iter().collect::<String>(), chars[chars.len() - 4..].iter().collect::<String>(), chars.len())
+}
+

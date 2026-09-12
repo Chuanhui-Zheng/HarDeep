@@ -27,3 +27,24 @@ messages and a ledger without mutating the stored transcript.
 7. **Ledger**: exposes used/raw tokens, breakdown, counts, savings, folds,
    summary cache stats, waterfall thresholds, watermark, cache hit rate and
    cumulative totals for `/context`, `context --json`, the TUI bottom status
+   bar (`ctx 11k/1M`) and transcript notices.
+
+## Defaults (`src/core.rs`)
+
+| Setting | Default |
+| --- | --- |
+| compactAt / deferGrowth / criticalAt / target | 0.68 / 0.08 / 0.86 / 0.32 |
+| capsuleChars / duplicateChars | 2600 / 160 |
+| foldMinMessages / foldMaxChars | 4 / 64000 |
+| summaryMaxTokens / maxFolds / foldBudgetRatio | 1200 / 24 / 0.32 |
+| cacheAware / preserveRecentRatio | true / 0.16 |
+
+## Notes
+
+- Token counts are deterministic heuristic estimates (ASCII 0.3 + non-ASCII
+  0.62 tokens per char); no tokenizer dependency.
+- Multimodal user messages keep their content array in the wire copy; synthetic
+  image messages from `read_image` are ordinary messages and estimate by JSON
+  content size.
+- The bottom status bar shows compact context usage such as `ctx 11k/1M`; the
+  complete ledger is available with `/context` or `hardeep context --json`.

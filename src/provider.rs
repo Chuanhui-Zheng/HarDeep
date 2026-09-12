@@ -517,3 +517,24 @@ pub fn to_gemini_request(body: &Value) -> Value {
                 let mut parts = Vec::new();
                 let text = content_to_text(msg.get("content").unwrap_or(&Value::Null));
                 if !text.is_empty() { parts.push(json!({"text": text})); }
+                if let Some(calls) = msg.get("tool_calls").and_then(Value::as_array) {
+                    for call in calls {
+                        let name = call.get("function").and_then(|f| f.get("name")).and_then(Value::as_str).or_else(|| call.get("name").and_then(Value::as_str)).unwrap_or("tool");
+                        let args = parse_args_object(call.get("function").and_then(|f| f.get("arguments")).or_else(|| call.get("arguments")).unwrap_or(&Value::Null));
+                        if let Some(id) = call.get("id").and_then(Value::as_str) { tool_names.insert(id.to_string(), name.to_string()); }
+                        parts.push(json!({"functionCall": {"name": name, "args": args}}));
+                    }
+                }
+                if parts.is_empty() { parts.push(json!({"text": " "})); }
+                contents.push(("model".into(), parts));
+            }
+            _ => {
+                let mut parts = gemini_parts(msg.get("content").unwrap_or(&Value::Null));
+                if parts.is_empty() { parts.push(json!({"text": " "})); }
+                contents.push(("user".into(), parts));
+            }
+        }
+    }
+    let mut merged: Vec<(String, Vec<Value>)> = Vec::new();
+    for (role, mut parts) in contents {
+        if let Some(last) = merged.last_mut() { if last.0 == role { last.1.append(&mut parts); continue; } }

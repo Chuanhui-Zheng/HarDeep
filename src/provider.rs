@@ -1194,3 +1194,33 @@ pub struct SummaryCacheStats {
 }
 #[derive(Debug, Clone)]
 struct CacheEntry { value: Value, created_at: u64, disk: bool }
+#[derive(Clone)]
+pub struct SummaryCache {
+    pub dir: Option<PathBuf>,
+    pub max_entries: usize,
+    pub ttl_ms: u64,
+    pub enabled: bool,
+    store: Arc<Mutex<BTreeMap<String, CacheEntry>>>,
+    stats: Arc<Mutex<SummaryCacheStats>>,
+}
+impl SummaryCache {
+    pub fn new(dir: Option<PathBuf>, max_entries: usize, ttl_days: u64, enabled: bool) -> Self {
+        let max_entries = max_entries.max(4);
+        let cache = Self { dir, max_entries, ttl_ms: ttl_days.max(1) * 86_400_000, enabled, store: Arc::new(Mutex::new(BTreeMap::new())), stats: Arc::new(Mutex::new(SummaryCacheStats { max_entries, ..Default::default() })) };
+        if enabled { if let Some(d) = &cache.dir { let _ = fs::create_dir_all(d); cache.load(); } }
+        cache
+    }
+    fn file(&self, key: &str) -> Option<PathBuf> { self.dir.as_ref().map(|d| d.join(format!("{key}.json"))) }
+    fn load(&self) {
+        let Some(dir) = &self.dir else { return; };
+        let Ok(rd) = fs::read_dir(dir) else { return; };
+        let mut entries = Vec::new();
+        let now = now_ms() as u64;
+        for ent in rd.flatten() {
+            let name = ent.file_name().to_string_lossy().to_string();
+            if !name.starts_with("sum_") || !name.ends_with(".json") { continue; }
+            let Ok(raw) = fs::read_to_string(ent.path()) else { continue; };
+            let Ok(v) = serde_json::from_str::<Value>(&raw) else { continue; };
+            let key = v.get("key").and_then(Value::as_str).unwrap_or("").to_string();
+            let value = v.get("value").cloned().unwrap_or(Value::Null);
+            if key.is_empty() || value.is_null() { continue; }

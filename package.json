@@ -1,0 +1,54 @@
+{
+  "name": "hardeep",
+  "version": "0.1.0",
+  "description": "HarDeep — a pure-Rust, DeepSeek-native terminal coding harness with a tide-staged context economy, multimodal vision, document OCR, MCP and Pi-compatible packages",
+  "license": "MIT",
+  "author": "Chuanhui Zheng",
+  "homepage": "https://chuanhui-zheng.github.io/HarDeep/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Chuanhui-Zheng/HarDeep.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Chuanhui-Zheng/HarDeep/issues"
+  },
+  "bin": {
+    "hardeep": "npm/cli.js",
+    "hd": "npm/cli.js"
+  },
+  "files": [
+    "npm",
+    "Cargo.toml",
+    "Cargo.lock",
+    "src",
+    "workflows",
+    "docs",
+    "README.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "postinstall": "node npm/install.js",
+    "build": "cargo build --release --locked",
+    "test": "cargo test --locked",
+    "start": "node npm/cli.js"
+  },
+  "engines": {
+    "node": ">=16"
+  },
+  "keywords": [
+    "deepseek",
+    "agent",
+    "harness",
+    "tui",
+    "coding-agent",
+    "rust",
+    "context-engineering",
+    "mcp",
+    "multimodal",
+    "cli"
+  ]
+}

@@ -701,3 +701,19 @@ pub fn validate_config(cfg: &Config) -> Result<()> {
         if !v.is_finite() || v <= 0.0 || v >= 1.0 { errors.push(format!("context.{name} must be between 0 and 1")); }
     }
     if cfg.context.critical_at <= cfg.context.compact_at { errors.push("context.criticalAt must be greater than context.compactAt".into()); }
+    if cfg.context.target >= cfg.context.compact_at { errors.push("context.target must be lower than context.compactAt".into()); }
+    if !cfg.provider.is_empty() && !cfg.providers.contains_key(&cfg.provider) { errors.push(format!("provider \"{}\" is not a configured connection", cfg.provider)); }
+    if !errors.is_empty() { return Err(HarDeepError::with_code(format!("Invalid configuration: {}", errors.join("; ")), "CONFIG", 2)); }
+    Ok(())
+}
+
+pub fn load_raw_user_config(home: &Path) -> Result<Value> {
+    Ok(read_json_file(&home_paths(home).config)?.unwrap_or_else(|| json!({})))
+}
+
+pub fn sanitize_project_config(raw: &Value) -> Map<String, Value> {
+    let mut out = Map::new();
+    if let Some(theme) = raw.get("theme").and_then(Value::as_str) {
+        if !theme.is_empty() && theme.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') { out.insert("theme".into(), json!(theme)); }
+    }
+    if let Some(tp) = raw.get("toolPack").and_then(Value::as_str) {

@@ -803,3 +803,44 @@ impl ChatClient {
         Ok(out)
     }
 
+    pub async fn complete(&self, body: &Value) -> std::result::Result<CompletionResult, ProviderError> {
+        let started = now_ms();
+        match self.kind.as_str() {
+            "anthropic-compatible" => {
+                let req_body = to_anthropic_request(body);
+                let url = protocol_endpoint(&self.kind, &self.base_url, "chat", model_of(body));
+                let resp = self.request_with_retry(reqwest::Method::POST, &url, Some(&req_body), false).await?;
+                let json_val: Value = resp.json().await.map_err(|e| ProviderError::new(format!("Malformed response: {e}")).code("INVALID_JSON"))?;
+                if let Some(err) = json_val.get("error") { return Err(ProviderError::new(err.get("message").and_then(Value::as_str).unwrap_or("Provider error"))); }
+                let (message, finish, raw_usage) = anthropic_text_from_message(&json_val);
+                Ok(CompletionResult { message, finish_reason: finish, usage: normalize_usage(&raw_usage), ttft_ms: Some((now_ms() - started) as u64), request_started_at: started as u64 })
+            }
+            "gemini" => {
+                let req_body = to_gemini_request(body);
+                let url = protocol_endpoint(&self.kind, &self.base_url, "chat", model_of(body));
+                let resp = self.request_with_retry(reqwest::Method::POST, &url, Some(&req_body), false).await?;
+                let json_val: Value = resp.json().await.map_err(|e| ProviderError::new(format!("Malformed response: {e}")).code("INVALID_JSON"))?;
+                let (message, finish, raw_usage) = gemini_text_from_response(&json_val);
+                Ok(CompletionResult { message, finish_reason: finish, usage: normalize_usage(&raw_usage), ttft_ms: Some((now_ms() - started) as u64), request_started_at: started as u64 })
+            }
+            _ => {
+                let url = protocol_endpoint(&self.kind, &self.base_url, "chat", "");
+                let resp = self.request_with_retry(reqwest::Method::POST, &url, Some(body), false).await?;
+                let json_val: Value = resp.json().await.map_err(|e| ProviderError::new(format!("Malformed response: {e}")).code("INVALID_JSON"))?;
+                Ok(parse_openai_response(&json_val, started))
+            }
+        }
+    }
+
+    pub async fn stream_completion<F, R>(&self, body: &Value, mut on_event: F, mut on_retry: R) -> std::result::Result<CompletionResult, ProviderError>
+    where F: FnMut(StreamEvent), R: FnMut(RetryEvent) {
+        self.check_key()?;
+        let payload = match self.kind.as_str() {
+            "anthropic-compatible" => to_anthropic_request(body),
+            "gemini" => to_gemini_request(body),
+            _ => body.clone(),
+        };
+        let url = match self.kind.as_str() {
+            "gemini" => protocol_endpoint(&self.kind, &self.base_url, "stream", model_of(body)),
+            _ => protocol_endpoint(&self.kind, &self.base_url, "chat", model_of(body)),
+        };

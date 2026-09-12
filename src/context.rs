@@ -582,3 +582,20 @@ impl ContextEngine {
         Ok((text, false, "extractive".into(), Some(reason)))
     }
     async fn consolidate(&mut self) -> std::result::Result<bool, String> {
+        let fold_count = self.state.folds.len();
+        if fold_count < 2 { return Ok(false); }
+        let usable = self.budget.usable as usize;
+        let max_chars = (self.opts.summary_max_tokens * 4).min((usable as f64 * 0.25 * 3.0) as usize).max(1500);
+        let serialized = self.state.folds.iter().enumerate().map(|(i, f)| format!("[chronicle {} · raw {}-{}]\n{}", i + 1, f.from + 1, f.to, f.summary)).collect::<Vec<_>>().join("\n\n");
+        let user = format!("Merge these consecutive chronicles into one compact meta chronicle. Keep every durable fact, file path, decision, error, and open thread; drop repetition.\n\n<chronicles>\n{}\n</chronicles>", truncate_end(&serialized, max_chars * 2, "…"));
+        let key = make_summary_cache_key(&self.summary_model, &user, SUMMARY_PROMPT_VERSION, "consolidate");
+        let fallback: Vec<Message> = self.state.folds.iter().map(|f| Message::user(&format!("Chronicle {}-{}: {}", f.from + 1, f.to, f.summary))).collect();
+        let (text, cache_hit, mode, reason) = match self.call_summary(&key, "You merge HarDeep chronicles. Output only the merged chronicle bullets, no preamble.", &user, &fallback, (max_chars as f64 * 0.8) as usize, None).await { Ok(v) => v, Err(e) => return Err(e) };
+        let fold_end = self.state.fold_end;
+        let covers = self.state.folds.iter().map(|f| f.id.clone()).collect::<Vec<_>>();
+        let meta = Fold { id: format!("fold_meta_{}_{}", self.state.consolidation_count + 1, short_hash(&text, 6)), kind: "meta".into(), from: 0, to: fold_end, summary: text, covers: Some(covers), cache_hit, mode, created_at: now_iso(), source_messages: fold_end, source_chars: 0, model: Some(self.summary_model.clone()), reason };
+        self.state.folds = vec![meta];
+        self.state.consolidation_count += 1;
+        Ok(true)
+    }
+    async fn fold_once(&mut self, system: &str, messages: &[Message], tools: &[Value], force: bool) -> std::result::Result<Option<Fold>, String> {

@@ -1224,3 +1224,26 @@ impl SummaryCache {
             let key = v.get("key").and_then(Value::as_str).unwrap_or("").to_string();
             let value = v.get("value").cloned().unwrap_or(Value::Null);
             if key.is_empty() || value.is_null() { continue; }
+            let expires = v.get("expiresAt").and_then(Value::as_u64).unwrap_or(0);
+            if expires > 0 && expires < now { let _ = fs::remove_file(ent.path()); continue; }
+            entries.push((v.get("createdAt").and_then(Value::as_u64).unwrap_or(0), key, value));
+        }
+        entries.sort_by_key(|e| e.0);
+        let keep: Vec<_> = entries.into_iter().rev().take(self.max_entries).collect();
+        let mut store = self.store.lock().unwrap();
+        for (created, key, value) in keep { store.insert(key, CacheEntry { value, created_at: created, disk: true }); }
+        self.stats.lock().unwrap().size = store.len();
+    }
+    pub fn get(&self, key: &str) -> Option<Value> {
+        if !self.enabled { return None; }
+        let mut store = self.store.lock().unwrap();
+        let Some(entry) = store.get(key).cloned() else { self.stats.lock().unwrap().misses += 1; return None; };
+        let now = now_ms() as u64;
+        if self.ttl_ms > 0 && entry.created_at > 0 && now.saturating_sub(entry.created_at) > self.ttl_ms {
+            store.remove(key);
+            if let Some(f) = self.file(key) { let _ = fs::remove_file(f); }
+            let mut st = self.stats.lock().unwrap(); st.expired += 1; st.misses += 1; return None;
+        }
+        store.remove(key);
+        let mut entry = entry;
+        if entry.disk { entry.disk = false; self.stats.lock().unwrap().disk_hits += 1; }

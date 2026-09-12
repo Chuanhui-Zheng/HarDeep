@@ -26,3 +26,41 @@ pub fn estimate_tokens(text: &str) -> usize {
     (ascii as f64 * 0.3 + non_ascii as f64 * 0.62).ceil() as usize
 }
 pub fn estimate_message_tokens(m: &Message) -> usize {
+    let mut tokens = 4usize;
+    tokens += estimate_tokens_value(&m.content);
+    if let Some(r) = &m.reasoning_content { tokens += estimate_tokens(r); }
+    if let Some(calls) = &m.tool_calls {
+        for call in calls {
+            tokens += estimate_tokens(&call.function.name) + estimate_tokens(&call.function.arguments) + 6;
+        }
+    }
+    if let Some(name) = &m.name { tokens += estimate_tokens(name) + 1; }
+    tokens
+}
+pub fn estimate_messages_tokens(messages: &[Message]) -> usize { messages.iter().map(estimate_message_tokens).sum() }
+pub fn estimate_tools_tokens(tools: &[Value]) -> usize {
+    tools.iter().map(|t| {
+        let f = t.get("function").unwrap_or(t);
+        estimate_tokens(f.get("name").and_then(Value::as_str).unwrap_or(""))
+            + estimate_tokens(f.get("description").and_then(Value::as_str).unwrap_or(""))
+            + estimate_tokens_value(f.get("parameters").unwrap_or(&Value::Null)) + 8
+    }).sum()
+}
+pub fn estimate_request_tokens(system: &str, messages: &[Message], tools: &[Value]) -> usize {
+    (if system.is_empty() { 0 } else { estimate_tokens(system) + 4 }) + estimate_messages_tokens(messages) + estimate_tools_tokens(tools)
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct InputBudget { pub window: u64, pub reserve: u64, pub usable: u64 }
+pub fn input_budget(context_window: u64, max_output: u64) -> InputBudget {
+    let window = context_window.max(4096);
+    let min_reserve = ((window as f64) * 0.04).ceil() as u64;
+    let max_reserve = ((window as f64) * 0.2).ceil() as u64;
+    let reserve = max_output.clamp(min_reserve, max_reserve);
+    InputBudget { window, reserve, usable: (window - reserve).max(1024) }
+}
+pub fn output_request_tokens(max_output: u64) -> u64 { max_output.max(512) }
+
+// ── evidence store ──────────────────────────────────────────────────────
+#[derive(Debug, Clone)]
+pub struct EvidenceInfo { pub id: String, pub chars: usize, pub lines: usize, pub hash: String, pub tool: Option<String> }
+#[derive(Debug, Clone)]

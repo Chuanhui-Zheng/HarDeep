@@ -404,3 +404,36 @@ pub fn glob_to_regex(glob: &str, path_mode: bool) -> regex::Regex {
     while i < chars.len() {
         let c = chars[i];
         if c == '*' {
+            if i + 1 < chars.len() && chars[i + 1] == '*' {
+                if path_mode && i + 2 < chars.len() && chars[i + 2] == '/' {
+                    re.push_str("(?:.*/)?"); i += 3; continue;
+                }
+                re.push_str(".*"); i += 2; continue;
+            }
+            re.push_str(if path_mode { "[^/]*" } else { ".*" }); i += 1; continue;
+        }
+        if c == '?' { re.push_str(if path_mode { "[^/]" } else { "." }); i += 1; continue; }
+        if c == '[' {
+            if let Some(end_rel) = chars[i + 1..].iter().position(|&x| x == ']') {
+                let end = i + 1 + end_rel;
+                if end > i + 1 {
+                    let mut cls: String = chars[i + 1..end].iter().collect();
+                    if cls.starts_with('!') { cls = format!("^{}", &cls[1..]); }
+                    re.push('['); re.push_str(&cls.replace('\\', "\\\\")); re.push(']');
+                    i = end + 1; continue;
+                }
+            }
+        }
+        if c == '{' {
+            if let Some(end_rel) = chars[i + 1..].iter().position(|&x| x == '}') {
+                let end = i + 1 + end_rel;
+                if end > i + 1 {
+                    let opts: Vec<String> = chars[i + 1..end].iter().collect::<String>().split(',').map(|part| regex::escape(part)).collect();
+                    re.push_str("(?:"); re.push_str(&opts.join("|")); re.push(')');
+                    i = end + 1; continue;
+                }
+            }
+        }
+        re.push_str(&regex::escape(&c.to_string()));
+        i += 1;
+    }

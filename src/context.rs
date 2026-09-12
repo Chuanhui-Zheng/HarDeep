@@ -403,3 +403,13 @@ pub struct Ledger {
 }
 #[derive(Debug, Clone)]
 pub struct Assembled { pub messages: Vec<Message>, pub ledger: Ledger }
+
+#[derive(Debug, Clone)]
+pub struct LastUsageInfo { pub input_tokens: u64, pub cache_hit_rate: f64 }
+
+#[async_trait]
+pub trait Summarizer: Send + Sync {
+    async fn summarize(&self, system: &str, user: &str, max_tokens: usize, scope: &str, model: &str) -> std::result::Result<String, String>;
+}
+
+#[derive(Clone)]

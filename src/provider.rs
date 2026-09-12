@@ -163,3 +163,19 @@ impl SseParser {
         Ok(())
     }
     pub fn finish(&mut self, out: &mut Vec<SseEvent>) {
+        if self.carry_cr { self.carry_cr = false; self.buffer.insert(0, '\n'); }
+        if !self.buffer.is_empty() {
+            let rest: Vec<String> = self.buffer.split('\n').map(|s| s.to_string()).collect();
+            self.buffer.clear();
+            for line in rest { self.process_line(&line, out); }
+        }
+        self.dispatch(out);
+    }
+    fn process_line(&mut self, line: &str, out: &mut Vec<SseEvent>) {
+        if line.is_empty() { self.dispatch(out); return; }
+        if line.starts_with(':') { return; }
+        let (field, mut value) = match line.find(':') {
+            Some(i) => (&line[..i], line[i + 1..].to_string()),
+            None => (line, String::new()),
+        };
+        if value.starts_with(' ') { value.remove(0); }

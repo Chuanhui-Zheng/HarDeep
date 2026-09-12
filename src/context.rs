@@ -64,3 +64,18 @@ pub fn output_request_tokens(max_output: u64) -> u64 { max_output.max(512) }
 #[derive(Debug, Clone)]
 pub struct EvidenceInfo { pub id: String, pub chars: usize, pub lines: usize, pub hash: String, pub tool: Option<String> }
 #[derive(Debug, Clone)]
+pub struct RecallResult {
+    pub id: String, pub mode: String, pub query: Option<String>, pub matches: Option<usize>, pub total_lines: usize, pub total_chars: usize, pub truncated: bool, pub text: String,
+}
+#[derive(Clone, Default)]
+pub struct EvidenceStore {
+    dir: Option<PathBuf>,
+    memory: Arc<Mutex<HashMap<String, (EvidenceInfo, String)>>>,
+}
+impl EvidenceStore {
+    pub fn new(dir: Option<PathBuf>) -> Self {
+        if let Some(d) = &dir { let _ = fs::create_dir_all(d); }
+        Self { dir, memory: Arc::new(Mutex::new(HashMap::new())) }
+    }
+    pub fn id_for(content: &str) -> String { format!("ev_{}", &sha256_hex(content)[..16]) }
+    fn valid(id: &str) -> bool {

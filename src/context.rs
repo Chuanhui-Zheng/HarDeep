@@ -547,3 +547,16 @@ impl ContextEngine {
         Assembled { messages: wire, ledger }
     }
 
+    fn max_summary_input_chars(&self) -> usize {
+        let from_budget = ((self.budget.usable as f64) * 0.32 * 3.1).floor() as usize;
+        (self.opts.fold_max_chars.min(from_budget)).max(3000)
+    }
+    async fn call_summary(&mut self, key: &str, system: &str, user: &str, fallback: &[Message], max_chars: usize, signal_aborted: Option<&std::sync::atomic::AtomicBool>) -> std::result::Result<(String, bool, String, Option<String>), String> {
+        if let Some(cache) = &self.summary_cache {
+            if let Some(v) = cache.get(key) {
+                let text = v.get("text").and_then(Value::as_str).map(String::from).or_else(|| v.as_str().map(String::from));
+                if let Some(t) = text { if !t.is_empty() { self.state.summary_cache_hits += 1; return Ok((t, true, "summary".into(), None)); } }
+            }
+        }
+        let mut error: Option<String> = None;
+        if let Some(summarizer) = self.summarizer.clone() {

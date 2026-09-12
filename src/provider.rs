@@ -81,3 +81,35 @@ impl Message {
 pub struct Usage {
     #[serde(default)] pub input_tokens: u64,
     #[serde(default)] pub output_tokens: u64,
+    #[serde(default)] pub total_tokens: u64,
+    #[serde(default)] pub cached_tokens: u64,
+    #[serde(default)] pub cache_miss_tokens: u64,
+    #[serde(default)] pub cache_hit_rate: f64,
+    #[serde(default)] pub cache_reported: bool,
+    #[serde(default)] pub reasoning_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub requests: Option<u64>,
+}
+impl Usage {
+    pub fn is_empty(&self) -> bool { self.input_tokens == 0 && self.output_tokens == 0 && self.total_tokens == 0 }
+}
+
+pub fn normalize_usage(raw: &Value) -> Option<Usage> {
+    let obj = raw.as_object()?;
+    let num = |k: &str| obj.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let input = obj.get("prompt_tokens").and_then(Value::as_u64).or_else(|| obj.get("input_tokens").and_then(Value::as_u64)).or_else(|| obj.get("inputTokens").and_then(Value::as_u64)).unwrap_or(0);
+    let output = obj.get("completion_tokens").and_then(Value::as_u64).or_else(|| obj.get("output_tokens").and_then(Value::as_u64)).or_else(|| obj.get("outputTokens").and_then(Value::as_u64)).unwrap_or(0);
+    let total = obj.get("total_tokens").and_then(Value::as_u64).or_else(|| obj.get("totalTokens").and_then(Value::as_u64)).unwrap_or(input + output);
+    let cache_read = obj.get("prompt_cache_hit_tokens").and_then(Value::as_u64)
+        .or_else(|| obj.get("prompt_tokens_details").and_then(|v| v.get("cached_tokens")).and_then(Value::as_u64))
+        .or_else(|| obj.get("input_tokens_details").and_then(|v| v.get("cached_tokens")).and_then(Value::as_u64))
+        .or_else(|| obj.get("cache_read_input_tokens").and_then(Value::as_u64));
+    let cache_miss_raw = obj.get("prompt_cache_miss_tokens").and_then(Value::as_u64).or_else(|| obj.get("cache_creation_input_tokens").and_then(Value::as_u64));
+    let cached = cache_read.unwrap_or(0);
+    let miss = cache_miss_raw.unwrap_or_else(|| input.saturating_sub(cached));
+    let reasoning = obj.get("completion_tokens_details").and_then(|v| v.get("reasoning_tokens")).and_then(Value::as_u64)
+        .or_else(|| obj.get("output_tokens_details").and_then(|v| v.get("reasoning_tokens")).and_then(Value::as_u64)).unwrap_or(0);
+    let rate = if input > 0 { (cached as f64 / input as f64).min(1.0) } else { 0.0 };
+    let _ = num;
+    Some(Usage { input_tokens: input, output_tokens: output, total_tokens: total, cached_tokens: cached, cache_miss_tokens: miss, cache_hit_rate: rate, cache_reported: cache_read.is_some() || cache_miss_raw.is_some(), reasoning_tokens: reasoning, requests: None })
+}
+pub fn add_usage(a: Option<&Usage>, b: Option<&Usage>) -> Usage {

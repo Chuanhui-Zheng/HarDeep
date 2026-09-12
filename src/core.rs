@@ -923,3 +923,21 @@ pub fn infer_model_info(provider: &str, model_id: &str, cfg: Option<&Config>) ->
             if let Some(v) = layer.get("supportsEffort").and_then(Value::as_bool) { info.supports_effort = v; }
             if let Some(v) = layer.get("defaultEffort").and_then(Value::as_str) { info.default_effort = v.into(); }
             if let Some(arr) = layer.get("efforts").and_then(Value::as_array) { if !arr.is_empty() { info.efforts = arr.iter().filter_map(Value::as_str).map(String::from).collect(); } }
+            if let Some(v) = layer.get("label").and_then(Value::as_str) { info.label = v.into(); }
+        }
+    }
+    if !info.reasoning { info.default_effort = "off".into(); }
+    if !info.efforts.contains(&info.default_effort) { info.default_effort = info.efforts.last().cloned().unwrap_or_else(|| "off".into()); }
+    info
+}
+
+#[derive(Debug, Clone)]
+pub struct Selection {
+    pub provider: String,
+    pub provider_kind: String,
+    pub base_url: String,
+    pub model: String,
+    pub effort: String,
+    pub info: ModelInfo,
+}
+impl Selection {

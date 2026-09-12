@@ -354,3 +354,21 @@ pub fn home_paths(home: &Path) -> HomePaths {
         memory: home.join("memory.jsonl"),
         sessions: home.join("sessions"),
         cache: home.join("cache"),
+        summaries: home.join("cache").join("summaries"),
+        checkpoints: home.join("checkpoints").join("objects"),
+        user_workflows: home.join("workflows"),
+        user_skills: home.join("skills"),
+        logs: home.join("logs"),
+    }
+}
+#[derive(Debug, Clone)]
+pub struct ProjectPaths {
+    pub root: PathBuf,
+    pub state: PathBuf,
+    pub config: PathBuf,
+    pub memory: PathBuf,
+    pub skills: PathBuf,
+    pub agents: PathBuf,
+    pub workflows: PathBuf,
+}
+pub fn project_paths(cwd: &Path) -> ProjectPaths {

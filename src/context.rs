@@ -308,3 +308,24 @@ pub struct Fold {
     pub summary: String,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub covers: Option<Vec<String>>,
     #[serde(default, rename = "cacheHit")] pub cache_hit: bool,
+    #[serde(default)] pub mode: String,
+    #[serde(default, rename = "createdAt")] pub created_at: String,
+    #[serde(default, rename = "sourceMessages")] pub source_messages: usize,
+    #[serde(default, rename = "sourceChars")] pub source_chars: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub reason: Option<String>,
+}
+fn d_fold_kind() -> String { "fold".into() }
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Cumulative {
+    #[serde(default)] pub requests: u64,
+    #[serde(default, rename = "rawTokens")] pub raw_tokens: u64,
+    #[serde(default, rename = "usedTokens")] pub used_tokens: u64,
+    #[serde(default, rename = "savedTokens")] pub saved_tokens: u64,
+    #[serde(default, rename = "foldedMessages")] pub folded_messages: usize,
+    #[serde(default)] pub capsules: u64,
+    #[serde(default)] pub deduped: u64,
+    #[serde(default, rename = "reasoningMessagesDropped")] pub reasoning_messages_dropped: u64,
+    #[serde(default)] pub compactions: u64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]

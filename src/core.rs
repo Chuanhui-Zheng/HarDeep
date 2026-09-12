@@ -372,3 +372,35 @@ pub struct ProjectPaths {
     pub workflows: PathBuf,
 }
 pub fn project_paths(cwd: &Path) -> ProjectPaths {
+    let root = normalize_path(cwd);
+    let state = root.join(".hardeep");
+    ProjectPaths {
+        root: root.clone(), state: state.clone(), config: state.join("config.json"), memory: state.join("memory.jsonl"),
+        skills: state.join("skills"), agents: state.join("agents"), workflows: state.join("workflows"),
+    }
+}
+pub fn ensure_home(home: &Path) -> Result<HomePaths> {
+    let paths = home_paths(home);
+    for d in [&paths.home, &paths.sessions, &paths.summaries, &paths.checkpoints, &paths.user_workflows, &paths.user_skills] {
+        fs::create_dir_all(d)?;
+    }
+    Ok(paths)
+}
+
+pub fn expand_tilde(input: &str) -> PathBuf {
+    if input == "~" { return default_home().parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from(input)); }
+    if let Some(rest) = input.strip_prefix("~/") {
+        if let Some(h) = default_home().parent() { return h.join(rest); }
+    }
+    PathBuf::from(input)
+}
+
+// ── glob ────────────────────────────────────────────────────────────────
+pub fn glob_to_regex(glob: &str, path_mode: bool) -> regex::Regex {
+    let norm = glob.replace('\\', "/");
+    let chars: Vec<char> = norm.chars().collect();
+    let mut re = String::from("^");
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '*' {

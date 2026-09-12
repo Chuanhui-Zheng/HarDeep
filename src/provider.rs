@@ -1016,3 +1016,32 @@ impl ChatClient {
             }
         }
         if !any && !usage_seen && finish.is_none() { return Err(ProviderError::new("Anthropic stream closed without content").code("EMPTY_RESPONSE").retryable(true)); }
+        let mut msg = Message::new("assistant", json!(text));
+        if !reasoning.is_empty() { msg.reasoning_content = Some(reasoning); }
+        if !tools.is_empty() {
+            let calls: Vec<ToolCall> = tools.into_iter().map(|(idx, (id, name, args))| ToolCall { id: if id.is_empty() { make_tool_call_id(&name, &args, idx) } else { id }, kind: "function".into(), function: FunctionCall { name, arguments: if args.is_empty() { "{}".into() } else { args } } }).collect();
+            if finish.is_none() { finish = Some("tool_calls".into()); }
+            msg.tool_calls = Some(calls);
+        }
+        let usage = if usage_seen { normalize_usage(&canonical_anthropic_usage(&Value::Object(raw_usage))) } else { None };
+        Ok(CompletionResult { message: msg, finish_reason: finish, usage, ttft_ms: first_token_at.map(|t| t.saturating_sub(started) as u64), request_started_at: started as u64 })
+    }
+    async fn consume_gemini_stream<F: FnMut(StreamEvent)>(&self, resp: reqwest::Response, started: u128, emit: &mut F) -> std::result::Result<CompletionResult, ProviderError> {
+        let mut stream = Box::pin(resp.bytes_stream());
+        let mut parser = SseParser::new();
+        let mut text = String::new(); let mut reasoning = String::new(); let mut finish: Option<String> = None;
+        let mut usage_meta: Option<Value> = None; let mut first_token_at: Option<u128> = None; let mut any = false;
+        let mut calls: Vec<ToolCall> = Vec::new();
+        loop {
+            let chunk = match Self::next_chunk_text(&mut stream, self.stream_idle_ms).await { Ok(c) => c, Err(e) => return Err(e) };
+            let Some(chunk) = chunk else { break; };
+            let mut events = Vec::new();
+            parser.feed_str_chunk(&chunk, &mut events).map_err(|e| ProviderError::new(e.message).code("STREAM_MALFORMED").retryable(true))?;
+            for ev in events {
+                if ev.data.is_empty() || ev.data.trim() == "[DONE]" { continue; }
+                let Ok(chunk) = serde_json::from_str::<Value>(&ev.data) else { return Err(ProviderError::new(format!("Malformed Gemini SSE chunk: {}", &ev.data.chars().take(160).collect::<String>())).code("STREAM_MALFORMED").retryable(true)); };
+                if let Some(err) = chunk.get("error") {
+                    let status = err.get("status").and_then(Value::as_str).unwrap_or("");
+                    return Err(ProviderError::new(err.get("message").and_then(Value::as_str).unwrap_or("Gemini stream error")).code(status).status(err.get("code").and_then(Value::as_u64).unwrap_or(0) as u16).retryable(matches!(status, "UNAVAILABLE" | "INTERNAL" | "RESOURCE_EXHAUSTED" | "DEADLINE_EXCEEDED")));
+                }
+                if let Some(u) = chunk.get("usageMetadata") { usage_meta = Some(u.clone()); any = true; }

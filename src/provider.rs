@@ -302,3 +302,28 @@ pub fn content_parts(content: &Value) -> Vec<ContentPart> {
                 } else if typ == "image_url" || typ == "input_image" || typ == "image" {
                     let url_str = obj.get("image_url").and_then(|v| v.get("url").and_then(Value::as_str).or_else(|| v.as_str())).or_else(|| obj.get("image_url").and_then(Value::as_str)).or_else(|| obj.get("url").and_then(Value::as_str)).or_else(|| obj.get("source").and_then(|s| s.get("url")).and_then(Value::as_str));
                     if let Some(u) = url_str {
+                        if let Some(rest) = u.strip_prefix("data:") {
+                            if let Some((meta, data)) = rest.split_once(',') {
+                                let mime = meta.split(';').next().unwrap_or("image/png").to_string();
+                                out.push(ContentPart { kind: "image".into(), text: None, mime_type: Some(mime), data: Some(data.to_string()), url: Some(u.to_string()), name: obj.get("name").and_then(Value::as_str).map(String::from) });
+                                continue;
+                            }
+                        }
+                        if u.starts_with("http") {
+                            out.push(ContentPart { kind: "image".into(), text: None, mime_type: obj.get("mime_type").and_then(Value::as_str).map(String::from), data: None, url: Some(u.to_string()), name: None });
+                            continue;
+                        }
+                    }
+                    if let Some(src) = obj.get("source") {
+                        if src.get("type").and_then(Value::as_str) == Some("base64") {
+                            let mime = src.get("media_type").and_then(Value::as_str).unwrap_or("image/png").to_string();
+                            let data = src.get("data").and_then(Value::as_str).unwrap_or("").to_string();
+                            out.push(ContentPart { kind: "image".into(), text: None, mime_type: Some(mime.clone()), data: Some(data.clone()), url: Some(format!("data:{mime};base64,{data}")), name: None });
+                        }
+                    }
+                } else if typ == "file" || typ == "document" {
+                    out.push(ContentPart { kind: "file".into(), text: None, mime_type: obj.get("mime_type").and_then(Value::as_str).map(String::from), data: obj.get("data").and_then(Value::as_str).map(String::from), url: obj.get("url").and_then(Value::as_str).map(String::from), name: obj.get("name").and_then(Value::as_str).map(String::from) });
+                }
+            }
+            out
+        }

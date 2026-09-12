@@ -60,3 +60,24 @@ impl Message {
         Self { role: "tool".into(), content: json!(content), reasoning_content: None, tool_calls: None, tool_call_id: Some(call_id.into()), name: Some(name.into()) }
     }
     pub fn text(&self) -> String { content_to_text(&self.content) }
+    pub fn wire(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("role".into(), json!(self.role));
+        m.insert("content".into(), self.content.clone());
+        if self.role == "assistant" {
+            if let Some(r) = &self.reasoning_content { if !r.is_empty() { m.insert("reasoning_content".into(), json!(r)); } }
+            if let Some(tc) = &self.tool_calls { if !tc.is_empty() { m.insert("tool_calls".into(), serde_json::to_value(tc).unwrap()); } }
+        }
+        if self.role == "tool" {
+            if let Some(id) = &self.tool_call_id { m.insert("tool_call_id".into(), json!(id)); }
+            if let Some(name) = &self.name { m.insert("name".into(), json!(name)); }
+        }
+        Value::Object(m)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    #[serde(default)] pub input_tokens: u64,
+    #[serde(default)] pub output_tokens: u64,

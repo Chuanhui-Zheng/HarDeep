@@ -587,3 +587,27 @@ pub struct Config {
     #[serde(flatten)] pub extra: BTreeMap<String, Value>,
 }
 fn d_config_version() -> u32 { 1 } fn d_mode() -> String { "auto-edit".into() } fn d_theme() -> String { "abyss".into() }
+fn d_toolpack() -> String { "core".into() } fn d_color() -> String { "auto".into() } fn d_schema() -> u32 { 1 }
+impl Default for Config {
+    fn default() -> Self {
+        Self { version: 1, provider: String::new(), model: String::new(), reasoning_effort: String::new(), mode: "auto-edit".into(),
+            theme: "abyss".into(), tool_pack: "core".into(), color: "auto".into(), providers: BTreeMap::new(), context: ContextConfig::default(),
+            provider_runtime: ProviderRuntimeConfig::default(), sandbox: SandboxConfig::default(), approval: ApprovalConfig::default(),
+            exec: ExecConfig::default(), goals: GoalsConfig::default(), subagents: SubagentsConfig::default(), cache: CacheConfig::default(),
+            tui: TuiConfig::default(), mcp: McpConfig::default(), extensions: ExtensionsConfig::default(), multimodal: MultimodalConfig::default(),
+            models: BTreeMap::new(), schema: 1, extra: BTreeMap::new() }
+    }
+}
+
+pub const PROVIDER_KINDS: [&str; 5] = ["auto", "openai-compatible", "anthropic-compatible", "deepseek", "gemini"];
+pub const MODES: [&str; 4] = ["plan", "suggest", "auto-edit", "full-auto"];
+
+pub fn provider_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "openai-compatible" => "OpenAI-compatible",
+        "anthropic-compatible" => "Anthropic-compatible",
+        "deepseek" => "DeepSeek official",
+        "gemini" => "Gemini",
+        _ => "Auto-detect",
+    }
+}

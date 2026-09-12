@@ -640,3 +640,14 @@ impl From<ProviderError> for HarDeepError { fn from(e: ProviderError) -> Self { 
 pub fn parse_retry_after(value: &str, now_ms: u128) -> Option<u64> {
     let text = value.trim();
     if text.is_empty() { return None; }
+    if text.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        if let Ok(v) = text.parse::<f64>() { return Some((v * 1000.0).max(0.0).round() as u64); }
+    }
+    // RFC 7231 date; support common GMT format via httpdate-like manual parse
+    if let Some(ms) = parse_http_date_ms(text) { return Some(ms.saturating_sub(now_ms as u64)); }
+    None
+}
+fn parse_http_date_ms(s: &str) -> Option<u64> {
+    // e.g. Wed, 21 Oct 2015 07:28:00 GMT
+    let parts: Vec<&str> = s.split_whitespace().collect();
+    if parts.len() < 5 { return None; }

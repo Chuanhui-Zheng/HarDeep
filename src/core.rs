@@ -66,3 +66,37 @@ fn civil_from_unix(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
     let mp = (5 * doy + 2) / 153;
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    let y = if m <= 2 { y + 1 } else { y };
+    (y, m, d, (rem / 3600) as u32, ((rem % 3600) / 60) as u32, (rem % 60) as u32)
+}
+
+pub fn parse_iso_to_secs(s: &str) -> Option<i64> {
+    // Accepts YYYY-MM-DDTHH:MM:SS(.sss)?(Z|+hh:mm)
+    if s.len() < 19 { return None; }
+    let y: i64 = s.get(0..4)?.parse().ok()?;
+    let mo: u32 = s.get(5..7)?.parse().ok()?;
+    let d: u32 = s.get(8..10)?.parse().ok()?;
+    let h: i64 = s.get(11..13)?.parse().ok()?;
+    let mi: i64 = s.get(14..16)?.parse().ok()?;
+    let se: i64 = s.get(17..19)?.parse().ok()?;
+    let days = days_from_civil(y, mo, d);
+    let mut total = days * 86400 + h * 3600 + mi * 60 + se;
+    let rest = s.get(19..).unwrap_or("");
+    if let Some(idx) = rest.find('+') {
+        if let Some(tz) = rest.get(idx + 1..idx + 6) {
+            if let Some((hh, mm)) = tz.split_once(':') {
+                if let (Ok(hh), Ok(mm)) = (hh.parse::<i64>(), mm.parse::<i64>()) { total -= hh * 3600 + mm * 60; }
+            }
+        }
+    } else if let Some(idx) = rest.rfind('-') {
+        if idx >= 1 {
+            if let Some(tz) = rest.get(idx + 1..idx + 6) {
+                if let Some((hh, mm)) = tz.split_once(':') {
+                    if let (Ok(hh), Ok(mm)) = (hh.parse::<i64>(), mm.parse::<i64>()) { total += hh * 3600 + mm * 60; }
+                }
+            }
+        }
+    }
+    Some(total)
+}
+

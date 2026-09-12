@@ -327,3 +327,43 @@ pub fn content_parts(content: &Value) -> Vec<ContentPart> {
             }
             out
         }
+        other => vec![ContentPart { kind: "text".into(), text: Some(other.to_string()), mime_type: None, data: None, url: None, name: None }],
+    }
+}
+pub fn content_to_text(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        _ => content_parts(content).iter().map(|p| match p.kind.as_str() {
+            "text" => p.text.clone().unwrap_or_default(),
+            "image" => format!("[image{}]", p.name.as_ref().map(|n| format!(": {n}")).unwrap_or_default()),
+            "file" => format!("[document{}]", p.name.as_ref().map(|n| format!(": {n}")).unwrap_or_default()),
+            _ => String::new(),
+        }).collect::<Vec<_>>().join("\n"),
+    }
+}
+
+fn parse_args_object(raw: &Value) -> Value {
+    if raw.is_object() { return raw.clone(); }
+    if let Some(s) = raw.as_str() { if let Ok(v) = serde_json::from_str::<Value>(s) { if v.is_object() { return v; } } }
+    json!({})
+}
+
+pub fn to_anthropic_request(body: &Value) -> Value {
+    let messages = body.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut system_chunks = Vec::new();
+    let mut converted: Vec<(String, Vec<Value>)> = Vec::new();
+    for msg in &messages {
+        let role = msg.get("role").and_then(Value::as_str).unwrap_or("user");
+        match role {
+            "system" => { let t = content_to_text(msg.get("content").unwrap_or(&Value::Null)); if !t.is_empty() { system_chunks.push(t); } }
+            "tool" => {
+                let id = msg.get("tool_call_id").and_then(Value::as_str).unwrap_or("tool");
+                let content = content_to_text(msg.get("content").unwrap_or(&Value::Null));
+                let content = if content.is_empty() { "(no output)".to_string() } else { content };
+                converted.push(("user".into(), vec![json!({"type": "tool_result", "tool_use_id": id, "content": content})]));
+            }
+            "assistant" => {
+                let mut blocks = Vec::new();
+                for p in content_parts(msg.get("content").unwrap_or(&Value::Null)) {
+                    if p.kind == "text" { if let Some(t) = p.text { if !t.is_empty() { blocks.push(json!({"type": "text", "text": t})); } } }

@@ -1184,3 +1184,13 @@ pub fn make_summary_cache_key(model: &str, content: &str, prompt_version: &str, 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SummaryCacheStats {
     #[serde(default)] pub hits: u64,
+    #[serde(default)] pub misses: u64,
+    #[serde(default)] pub stores: u64,
+    #[serde(default)] pub evictions: u64,
+    #[serde(default)] pub expired: u64,
+    #[serde(default)] pub disk_hits: u64,
+    #[serde(default)] pub size: usize,
+    #[serde(default)] pub max_entries: usize,
+}
+#[derive(Debug, Clone)]
+struct CacheEntry { value: Value, created_at: u64, disk: bool }

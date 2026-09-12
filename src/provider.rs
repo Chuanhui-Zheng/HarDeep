@@ -273,3 +273,32 @@ pub fn urlencode(s: &str) -> String {
     out
 }
 pub fn normalize_base_url(base_url: &str) -> String {
+    let base = trim_slash(base_url);
+    let re = Regex::new(r"(?i)/(chat/completions|models)$").unwrap();
+    if re.is_match(&base) { trim_slash(&re.replace(&base, "")) } else { base }
+}
+
+#[derive(Debug, Clone)]
+pub struct ContentPart {
+    pub kind: String,
+    pub text: Option<String>,
+    pub mime_type: Option<String>,
+    pub data: Option<String>,
+    pub url: Option<String>,
+    pub name: Option<String>,
+}
+pub fn content_parts(content: &Value) -> Vec<ContentPart> {
+    match content {
+        Value::Null => vec![],
+        Value::String(s) => if s.is_empty() { vec![] } else { vec![ContentPart { kind: "text".into(), text: Some(s.clone()), mime_type: None, data: None, url: None, name: None }] },
+        Value::Array(items) => {
+            let mut out = Vec::new();
+            for part in items {
+                if let Some(s) = part.as_str() { out.push(ContentPart { kind: "text".into(), text: Some(s.into()), mime_type: None, data: None, url: None, name: None }); continue; }
+                let Some(obj) = part.as_object() else { continue; };
+                let typ = obj.get("type").and_then(Value::as_str).unwrap_or("");
+                if typ == "text" || typ == "input_text" {
+                    out.push(ContentPart { kind: "text".into(), text: Some(obj.get("text").and_then(Value::as_str).unwrap_or("").into()), mime_type: None, data: None, url: None, name: None });
+                } else if typ == "image_url" || typ == "input_image" || typ == "image" {
+                    let url_str = obj.get("image_url").and_then(|v| v.get("url").and_then(Value::as_str).or_else(|| v.as_str())).or_else(|| obj.get("image_url").and_then(Value::as_str)).or_else(|| obj.get("url").and_then(Value::as_str)).or_else(|| obj.get("source").and_then(|s| s.get("url")).and_then(Value::as_str));
+                    if let Some(u) = url_str {

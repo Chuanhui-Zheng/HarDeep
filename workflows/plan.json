@@ -1,0 +1,18 @@
+{
+  "name": "plan",
+  "description": "Read-only planning: investigate the task and produce a concrete implementation plan",
+  "steps": [
+    {
+      "id": "survey",
+      "role": "explorer",
+      "mode": "plan",
+      "prompt": "Investigate the workspace for this task without modifying files. Return the relevant files, symbols, constraints, and existing patterns a plan must respect.\n\nTask: {{task}}"
+    },
+    {
+      "id": "plan",
+      "role": "general",
+      "mode": "plan",
+      "prompt": "Write a concrete, ordered implementation plan for the task using the survey below. For each step name the files or symbols involved and how to verify it. Call out risks and anything still unknown. Do not edit files.\n\nTask: {{task}}\n\nSurvey:\n{{steps.survey}}"
+    }
+  ]
+}

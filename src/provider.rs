@@ -218,3 +218,39 @@ pub fn infer_kind_from_url(base_url: &str) -> String {
     "openai-compatible".into()
 }
 pub fn candidate_kinds_for_url(base_url: &str) -> Vec<String> {
+    let hinted = infer_kind_from_url(base_url);
+    let mut order = vec![hinted.clone()];
+    if hinted == "deepseek" { order.push("openai-compatible".into()); }
+    else if hinted == "openai-compatible" { order.extend(["anthropic-compatible", "gemini"].map(String::from)); }
+    else { order.extend(["openai-compatible", "anthropic-compatible", "gemini"].map(String::from)); }
+    let mut out = Vec::new();
+    for k in order { if !out.contains(&k) { out.push(k); } }
+    out
+}
+pub fn normalize_base_for_kind(kind: &str, base_url: &str) -> String {
+    let mut base = trim_slash(base_url);
+    let strip_re = |s: &str, re: &str| Regex::new(re).unwrap().replace(s, "").to_string();
+    base = strip_re(&base, r"(?i)/(chat/completions|messages|models)$");
+    match kind {
+        "anthropic-compatible" => {
+            base = strip_re(&base, r"(?i)/v1/messages$");
+            base = strip_re(&base, r"(?i)/v1/models$");
+            base = strip_re(&base, r"(?i)/v1$");
+        }
+        "gemini" => {
+            base = strip_re(&base, r"(?i)/v1beta/(models/[^/]+:)?[a-z]+$");
+            base = strip_re(&base, r"(?i)/v1beta$");
+            base = strip_re(&base, r"(?i)/v1$");
+        }
+        "deepseek" => { base = strip_re(&base, r"(?i)/v1$"); }
+        _ => {}
+    }
+    base
+}
+pub fn protocol_endpoint(kind: &str, base_url: &str, endpoint: &str, model: &str) -> String {
+    let base = normalize_base_for_kind(kind, base_url);
+    if kind == "anthropic-compatible" {
+        if endpoint == "chat" { return format!("{base}/v1/messages"); }
+        if endpoint == "models" { return format!("{base}/v1/models"); }
+    }
+    if kind == "gemini" {

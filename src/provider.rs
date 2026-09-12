@@ -844,3 +844,45 @@ impl ChatClient {
             "gemini" => protocol_endpoint(&self.kind, &self.base_url, "stream", model_of(body)),
             _ => protocol_endpoint(&self.kind, &self.base_url, "chat", model_of(body)),
         };
+        let mut last_err = ProviderError::new("stream failed");
+        for attempt in 0..=self.max_retries {
+            let started = now_ms();
+            let headers = self.build_headers(true);
+            let mut req = self.http.request(reqwest::Method::POST, &url);
+            req = self.apply_headers(req, &headers);
+            req = req.json(&payload);
+            let resp = match req.send().await {
+                Ok(r) if r.status().is_success() => r,
+                Ok(r) => {
+                    let err = self.http_error(r).await;
+                    let retryable = err.retryable && attempt < self.max_retries;
+                    let retry_after = err.retry_after_ms;
+                    last_err = err;
+                    if !retryable { break; }
+                    let delay = compute_backoff(attempt as u32, self.base_delay_ms, self.max_delay_ms, 0.1, pseudo_random(attempt), retry_after);
+                    on_retry(RetryEvent { attempt: attempt + 1, max_retries: self.max_retries, delay_ms: delay, error: last_err.clone() });
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    continue;
+                }
+                Err(e) => {
+                    last_err = ProviderError::new(format!("Network error contacting {}: {e}", if self.provider.is_empty() { self.kind.clone() } else { self.provider.clone() })).code("NETWORK").retryable(true);
+                    if attempt >= self.max_retries { break; }
+                    let delay = compute_backoff(attempt as u32, self.base_delay_ms, self.max_delay_ms, 0.1, pseudo_random(attempt), None);
+                    on_retry(RetryEvent { attempt: attempt + 1, max_retries: self.max_retries, delay_ms: delay, error: last_err.clone() });
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    continue;
+                }
+            };
+            // Retry only before any output delta reaches the caller.
+            let mut emitted = false;
+            let mut emit = |ev: StreamEvent| { emitted = true; on_event(ev); };
+            let result = self.consume_stream(resp, started, &mut emit).await;
+            match result {
+                Ok(r) => return Ok(r),
+                Err(err) if err.retryable && !emitted && attempt < self.max_retries => {
+                    let retry_after = err.retry_after_ms;
+                    let delay = compute_backoff(attempt as u32, self.base_delay_ms, self.max_delay_ms, 0.1, pseudo_random(attempt), retry_after);
+                    on_retry(RetryEvent { attempt: attempt + 1, max_retries: self.max_retries, delay_ms: delay, error: err.clone() });
+                    last_err = err;
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                }

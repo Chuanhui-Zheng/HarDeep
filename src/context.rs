@@ -271,3 +271,40 @@ pub fn extractive_fold(messages: &[Message], max_chars: usize) -> String {
                     let line = truncate_end(&line.split_whitespace().collect::<Vec<_>>().join(" "), 200, "…");
                     evidence.push(format!("{}: {line}", m.name.clone().unwrap_or_else(|| "tool".into())));
                 }
+            }
+            _ => {}
+        }
+    }
+    let compact = |items: &[String], limit: usize| -> String {
+        let mut seen = BTreeSet::new();
+        let mut uniq = Vec::new();
+        for i in items { if seen.insert(i.clone()) { uniq.push(i.clone()); } }
+        uniq.iter().rev().take(limit).cloned().collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("; ")
+    };
+    let mut sections = Vec::new();
+    if !objective.is_empty() { sections.push(format!("Objective: {}", compact(&objective, 3))); }
+    if !actions.is_empty() { sections.push(format!("Actions: {}", compact(&actions, 12))); }
+    if !evidence.is_empty() { sections.push(format!("Evidence: {}", compact(&evidence, 8))); }
+    if !paths.is_empty() { sections.push(format!("Files: {}", paths.iter().rev().take(14).cloned().collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(", "))); }
+    if sections.is_empty() { sections.push(format!("Messages folded: {}", messages.iter().map(|m| m.role.clone()).collect::<Vec<_>>().join(", "))); }
+    let text = format!("[local extractive fold — summary model unavailable, details may be missing]\n{}", sections.join("\n"));
+    truncate_end(&text, max_chars, "…")
+}
+fn calls_empty(m: &Message) -> bool { m.tool_calls.as_ref().map(|c| c.is_empty()).unwrap_or(true) }
+pub fn normalize_summary(text: &str, max_chars: usize) -> String {
+    let mut clean = text.trim().to_string();
+    let re = Regex::new(r"(?is)^```(?:markdown|md)?\s*\n(.*?)\n```$").unwrap();
+    if let Some(c) = re.captures(&clean) { clean = c[1].trim().to_string(); }
+    truncate_end(&clean, max_chars, "…")
+}
+
+// ── engine ──────────────────────────────────────────────────────────────
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Fold {
+    pub id: String,
+    #[serde(default = "d_fold_kind")] pub kind: String,
+    pub from: usize,
+    pub to: usize,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub covers: Option<Vec<String>>,
+    #[serde(default, rename = "cacheHit")] pub cache_hit: bool,

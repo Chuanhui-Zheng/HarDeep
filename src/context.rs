@@ -135,3 +135,32 @@ impl EvidenceStore {
             let rendered = format!("{:>4} │ {}", n, truncate_end(line, 600, "…"));
             let rlen = rendered.chars().count();
             if used + rlen + 1 > max_chars { truncated = true; break; }
+            out.push(rendered); used += rlen + 1;
+        }
+        Some(RecallResult { id: id.into(), mode, query: if query.is_empty() { None } else { Some(query.into()) }, matches: None, total_lines: all_lines.len(), total_chars: text.chars().count(), truncated, text: out.join("\n") })
+    }
+}
+
+pub fn describe_exit(content: &str) -> &'static str {
+    let t = content.trim();
+    if t.starts_with("Error:") || t.starts_with("Tool error:") || t.starts_with("Permission denied") { return "error"; }
+    let re = Regex::new(r"(?i)(?:exit code|exit status)[:=\s]+(-?\d+)").unwrap();
+    if let Some(c) = re.captures(content) {
+        if let Ok(n) = c[1].parse::<i32>() { return if n == 0 { "ok" } else { "error" }; }
+    }
+    if content.lines().any(|l| { let l = l.trim_start(); l.starts_with("FAIL") || l.starts_with("Traceback (most recent call last)") || l.starts_with("panic:") || l.starts_with("fatal:") }) { return "error"; }
+    "ok"
+}
+pub fn extract_key_lines(content: &str, max_lines: usize, max_chars: usize) -> String {
+    let lines: Vec<&str> = content.split('\n').map(|l| l.trim_end()).collect();
+    let non_empty: Vec<(usize, &str)> = lines.iter().enumerate().filter(|(_, l)| !l.trim().is_empty()).map(|(i, l)| (i + 1, *l)).collect();
+    if non_empty.is_empty() { return String::new(); }
+    if non_empty.len() <= max_lines {
+        let text = non_empty.iter().map(|(n, l)| format!("{}│ {}", n, l)).collect::<Vec<_>>().join("\n");
+        return truncate_end(&text, max_chars, "…");
+    }
+    let key_re = Regex::new(r"(?i)(error|fail(?:ed|ure)?|exception|traceback|assert|expected|received|panic|fatal|denied|not found|no such file|cannot|unable|timed? ?out|warning|\bwarn\b|passed|exit code|✗|✘|×)").unwrap();
+    let mut picked: Vec<(usize, &str)> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for item in non_empty.iter().take(3) { if seen.insert(item.0) { picked.push(*item); } }
+    for item in non_empty.iter().rev().take(3) { if seen.insert(item.0) { picked.push(*item); } }

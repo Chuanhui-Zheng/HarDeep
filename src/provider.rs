@@ -442,3 +442,20 @@ pub fn canonical_anthropic_usage(usage: &Value) -> Value {
     Value::Object(m)
 }
 pub fn anthropic_text_from_message(json_val: &Value) -> (Message, Option<String>, Value) {
+    let mut text = String::new(); let mut reasoning = String::new(); let mut calls = Vec::new();
+    if let Some(blocks) = json_val.get("content").and_then(Value::as_array) {
+        for (i, b) in blocks.iter().enumerate() {
+            match b.get("type").and_then(Value::as_str).unwrap_or("") {
+                "text" => text.push_str(b.get("text").and_then(Value::as_str).unwrap_or("")),
+                "thinking" => reasoning.push_str(b.get("thinking").and_then(Value::as_str).unwrap_or("")),
+                "tool_use" => {
+                    let name = b.get("name").and_then(Value::as_str).unwrap_or("tool");
+                    let input = b.get("input").cloned().unwrap_or(json!({}));
+                    calls.push(ToolCall { id: b.get("id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| make_tool_call_id(name, &input.to_string(), i)), kind: "function".into(), function: FunctionCall { name: name.into(), arguments: input.to_string() } });
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut msg = Message::new("assistant", json!(text));
+    if !reasoning.is_empty() { msg.reasoning_content = Some(reasoning); }

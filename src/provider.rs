@@ -668,3 +668,21 @@ fn parse_http_date_ms(s: &str) -> Option<u64> {
     Some((days * 86400 + h * 3600 + mi * 60 + se).max(0) as u64 * 1000)
 }
 pub fn compute_backoff(attempt: u32, base_delay_ms: u64, max_delay_ms: u64, jitter: f64, random: f64, retry_after_ms: Option<u64>) -> u64 {
+    if let Some(r) = retry_after_ms { return (r as f64).clamp(0.0, max_delay_ms as f64).round() as u64; }
+    let exp = ((base_delay_ms as f64) * 2f64.powi(attempt as i32)).min(max_delay_ms as f64);
+    let spread = exp * jitter;
+    (exp - spread + random * spread * 2.0).clamp(0.0, max_delay_ms as f64).round() as u64
+}
+pub fn is_retryable_status(status: u16) -> bool { matches!(status, 408 | 409 | 425 | 429 | 500 | 502 | 503 | 504) }
+
+#[derive(Debug, Clone)]
+pub struct ChatClient {
+    pub provider: String,
+    pub kind: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub extra_headers: BTreeMap<String, String>,
+    pub session_id: Option<String>,
+    pub affinity_header: Option<String>,
+    pub max_retries: usize,
+    pub base_delay_ms: u64,

@@ -654,3 +654,35 @@ impl ContextEngine {
             }
             let force_now = force && !manual_done;
             if !force_now {
+                if ledger.ratio >= self.opts.critical_at { /* compact */ }
+                else {
+                    let extended = self.opts.critical_at.min(self.opts.compact_at + self.opts.defer_growth.max(0.0));
+                    let warm = usage.map(|u| u.cache_hit_rate >= 0.35 && u.input_tokens > 0).unwrap_or(false);
+                    if self.opts.cache_aware && warm && ledger.ratio < extended { deferred = true; deferred_reason = Some("warm-prefix-hold".into()); break; }
+                }
+            }
+            match self.fold_once(system, messages, tools, force_now).await {
+                Ok(Some(_)) => { if force_now { manual_done = true; } compacted = true; assembled = self.build_provider_messages(system, messages, tools); }
+                Ok(None) => break,
+                Err(e) => return Err(e),
+            }
+        }
+        let mut ledger = assembled.ledger.clone();
+        ledger.compacted = compacted; ledger.deferred = deferred; ledger.defer_reason = deferred_reason;
+        ledger.cache_hit_rate = usage.and_then(|u| if u.input_tokens > 0 { Some(u.cache_hit_rate) } else { None });
+        ledger.summary = Some(SummaryWork { calls: self.state.summary_calls, cache_hits: self.state.summary_cache_hits, extractive: self.state.extractive_folds, compactions: self.state.compaction_count, consolidations: self.state.consolidation_count });
+        ledger.folds = self.state.folds.iter().map(|f| FoldInfo { id: f.id.clone(), kind: f.kind.clone(), from: f.from, to: f.to, tokens: estimate_message_tokens(&fold_message(f)), cache_hit: f.cache_hit, mode: f.mode.clone() }).collect();
+        let c = &mut self.state.cumulative;
+        c.requests += 1; c.raw_tokens += ledger.raw_used_tokens as u64; c.used_tokens += ledger.used_tokens as u64; c.saved_tokens += ledger.saved_tokens as u64;
+        c.capsules += ledger.counts.capsules as u64; c.deduped += ledger.counts.deduped as u64; c.reasoning_messages_dropped += ledger.counts.reasoning_messages_dropped as u64;
+        c.folded_messages = self.state.fold_end; c.compactions = self.state.compaction_count as u64;
+        self.state.last_ledger = Some(serde_json::to_value(&ledger).unwrap_or(Value::Null));
+        assembled.ledger = ledger;
+        Ok(assembled)
+    }
+    pub async fn compact(&mut self, system: &str, messages: &[Message], tools: &[Value]) -> std::result::Result<Assembled, String> {
+        self.prepare(system, messages, tools, None, true).await
+    }
+}
+
+pub fn choose_fold_cut(messages: &[Message], start: usize, tokens: &[usize], tail_budget: usize, min_messages: usize) -> Option<usize> {

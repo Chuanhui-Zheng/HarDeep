@@ -491,3 +491,18 @@ pub struct SandboxConfig {
     #[serde(default = "d_true")] pub enabled: bool,
     #[serde(default)] pub network: bool,
     #[serde(default)] pub writable_paths: Vec<String>,
+}
+impl Default for SandboxConfig { fn default() -> Self { Self { enabled: true, network: false, writable_paths: vec![] } } }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApprovalRule { #[serde(default = "d_star")] pub tool: String, #[serde(default = "d_star")] pub pattern: String, #[serde(default)] pub decision: String }
+fn d_star() -> String { "*".into() }
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ApprovalConfig { #[serde(default)] pub rules: Vec<ApprovalRule> }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecConfig { #[serde(default = "d_max_steps")] pub max_steps: usize, #[serde(default = "d_verify")] pub verifier_rounds: usize }
+fn d_max_steps() -> usize { 48 } fn d_verify() -> usize { 2 }
+impl Default for ExecConfig { fn default() -> Self { Self { max_steps: 48, verifier_rounds: 2 } } }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalsConfig { #[serde(default = "d_auto_turns")] pub max_auto_turns: usize, #[serde(default)] pub default_token_budget: u64 }

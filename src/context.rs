@@ -188,3 +188,20 @@ pub fn render_capsule(id: &str, content: &str, tool_name: &str, chars: usize, li
     format!("[evidence capsule {id}] tool={tool_name} status={status} chars={chars} lines={lines}\nkey lines (line│ text):\n{}\nfull output: {id} — call evidence_recall({{id:\"{id}\", query?: \"regex\", offset?: line, limit?: lines}}) to retrieve it.", if key.is_empty() { "(no notable lines)" } else { &key })
 }
 pub fn render_duplicate_notice(id: &str, first_index: usize, tool_name: &str, chars: usize, lines: usize) -> String {
+    format!("[duplicate tool output → see message #{}] tool={tool_name} chars={chars} lines={lines} content_id={id}. Identical evidence was already present; call evidence_recall({{id:\"{id}\"}}) if it is needed again.", first_index + 1)
+}
+
+// ── summary helpers ─────────────────────────────────────────────────────
+fn safe_args(args: &str) -> String {
+    let compact = args.split_whitespace().collect::<Vec<_>>().join(" ");
+    if compact.chars().count() > 420 { format!("{}…", compact.chars().take(417).collect::<String>()) } else { compact }
+}
+pub fn serialize_for_fold(messages: &[Message], max_chars: usize) -> (String, bool) {
+    let count = messages.len().max(1);
+    let per_message = (max_chars / count).saturating_sub(40).clamp(700, 6000);
+    let mut sections = Vec::new();
+    let mut used = 0usize;
+    let mut truncated = false;
+    for (i, m) in messages.iter().enumerate() {
+        let mut parts: Vec<String> = Vec::new();
+        match m.role.as_str() {

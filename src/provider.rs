@@ -538,3 +538,25 @@ pub fn to_gemini_request(body: &Value) -> Value {
     let mut merged: Vec<(String, Vec<Value>)> = Vec::new();
     for (role, mut parts) in contents {
         if let Some(last) = merged.last_mut() { if last.0 == role { last.1.append(&mut parts); continue; } }
+        merged.push((role, parts));
+    }
+    if merged.is_empty() { merged.push(("user".into(), vec![json!({"text": " "})])); }
+    let mut req = Map::new();
+    req.insert("contents".into(), Value::Array(merged.into_iter().map(|(role, parts)| json!({"role": role, "parts": parts})).collect()));
+    if !system_chunks.is_empty() { req.insert("systemInstruction".into(), json!({"parts": [{"text": system_chunks.join("\n\n")}]})); }
+    if let Some(tools) = body.get("tools").and_then(Value::as_array) {
+        if !tools.is_empty() {
+            let decls: Vec<Value> = tools.iter().map(|t| {
+                let f = t.get("function").unwrap_or(t);
+                json!({"name": f.get("name").cloned().unwrap_or(json!("")), "description": f.get("description").cloned().unwrap_or(json!("")), "parameters": sanitize_schema(f.get("parameters").unwrap_or(&json!({"type": "object", "properties": {}})))})
+            }).collect();
+            req.insert("tools".into(), json!([{"functionDeclarations": decls}]));
+        }
+    }
+    let mut gc = Map::new();
+    if let Some(mt) = body.get("max_tokens").and_then(Value::as_u64) { if mt > 0 { gc.insert("maxOutputTokens".into(), json!(mt)); } }
+    if let Some(t) = body.get("temperature").filter(|v| !v.is_null()) { gc.insert("temperature".into(), t.clone()); }
+    if !gc.is_empty() { req.insert("generationConfig".into(), Value::Object(gc)); }
+    Value::Object(req)
+}
+pub fn gemini_finish_reason(reason: &str, has_tools: bool) -> Option<String> {

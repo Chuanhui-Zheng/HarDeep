@@ -560,3 +560,25 @@ impl ContextEngine {
         }
         let mut error: Option<String> = None;
         if let Some(summarizer) = self.summarizer.clone() {
+            match summarizer.summarize(system, user, self.opts.summary_max_tokens, "fold", &self.summary_model).await {
+                Ok(raw) => {
+                    let text = normalize_summary(&raw, max_chars);
+                    if text.chars().count() >= 12 {
+                        self.state.summary_calls += 1;
+                        if let Some(cache) = &self.summary_cache { cache.set(key, json!({"text": text})); }
+                        return Ok((text, false, "summary".into(), None));
+                    }
+                    error = Some("summary model returned empty text".into());
+                }
+                Err(e) => {
+                    if e == "ABORTED" || signal_aborted.map(|a| a.load(std::sync::atomic::Ordering::SeqCst)).unwrap_or(false) { return Err("ABORTED".into()); }
+                    error = Some(e);
+                }
+            }
+        }
+        self.state.extractive_folds += 1;
+        let text = extractive_fold(fallback, max_chars);
+        let reason = error.map(|e| format!("summary-failed: {}", truncate_end(&e, 160, "…"))).unwrap_or_else(|| "no-summarizer".into());
+        Ok((text, false, "extractive".into(), Some(reason)))
+    }
+    async fn consolidate(&mut self) -> std::result::Result<bool, String> {

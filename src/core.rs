@@ -941,3 +941,30 @@ pub struct Selection {
     pub info: ModelInfo,
 }
 impl Selection {
+    pub fn to_json(&self) -> Value {
+        json!({"provider": self.provider, "providerKind": self.provider_kind, "baseUrl": self.base_url, "model": self.model, "effort": self.effort, "info": self.info.to_json()})
+    }
+}
+pub fn resolve_selection(cfg: &Config, provider_override: Option<&str>, model_override: Option<&str>, effort_override: Option<&str>, base_url_override: Option<&str>) -> Option<Selection> {
+    let mut provider_id = provider_override.filter(|s| !s.is_empty()).unwrap_or(&cfg.provider).to_string();
+    let mut requested = model_override.filter(|s| !s.is_empty()).unwrap_or(&cfg.model).to_string();
+    if let Some((maybe_provider, rest)) = requested.split_once('/') {
+        if cfg.providers.contains_key(maybe_provider) { provider_id = maybe_provider.to_string(); requested = rest.to_string(); }
+    }
+    let pc = cfg.providers.get(&provider_id)?;
+    if requested.is_empty() { requested = pc.models.first().cloned().unwrap_or_default(); }
+    if requested.is_empty() { return None; }
+    let base_url = base_url_override.filter(|s| !s.is_empty()).unwrap_or(&pc.base_url).trim_end_matches('/').to_string();
+    let info = infer_model_info(&provider_id, &requested, Some(cfg));
+    let configured_effort = if provider_id == cfg.provider && requested == cfg.model { Some(cfg.reasoning_effort.as_str()) } else { None };
+    let raw_effort = effort_override.filter(|s| !s.is_empty()).or(configured_effort).unwrap_or(&info.default_effort);
+    let effort = if !info.reasoning { "off".into() } else if info.efforts.iter().any(|e| e == raw_effort) { raw_effort.to_string() } else { info.default_effort.clone() };
+    Some(Selection { provider: provider_id, provider_kind: if pc.kind.is_empty() { "auto".into() } else { pc.kind.clone() }, base_url, model: requested, effort, info })
+}
+
+pub fn enabled_model_entries(cfg: &Config) -> Vec<(String, String, ModelInfo)> {
+    let mut out = Vec::new();
+    for (pid, p) in &cfg.providers {
+        if !p.enabled { continue; }
+        for id in &p.models {
+            if id.contains('/') { continue; }

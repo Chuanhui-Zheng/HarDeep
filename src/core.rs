@@ -546,3 +546,23 @@ pub struct ProviderConfig {
     #[serde(default = "d_auto")] pub kind: String,
     #[serde(default)] pub label: String,
     #[serde(default)] pub base_url: String,
+    #[serde(default = "d_true")] pub enabled: bool,
+    #[serde(default)] pub models: Vec<String>,
+    #[serde(default)] pub model_meta: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub api_key_env: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub use_generic_key_env: Option<bool>,
+    #[serde(flatten)] pub extra: BTreeMap<String, Value>,
+}
+fn d_auto() -> String { "auto".into() }
+impl Default for ProviderConfig {
+    fn default() -> Self { Self { kind: "auto".into(), label: String::new(), base_url: String::new(), enabled: true, models: vec![], model_meta: BTreeMap::new(), api_key_env: None, use_generic_key_env: None, extra: BTreeMap::new() } }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Config {
+    #[serde(default = "d_config_version")] pub version: u32,
+    #[serde(default)] pub provider: String,
+    #[serde(default)] pub model: String,
+    #[serde(default)] pub reasoning_effort: String,
+    #[serde(default = "d_mode")] pub mode: String,

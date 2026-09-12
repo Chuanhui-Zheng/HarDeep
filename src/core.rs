@@ -968,3 +968,30 @@ pub fn enabled_model_entries(cfg: &Config) -> Vec<(String, String, ModelInfo)> {
         if !p.enabled { continue; }
         for id in &p.models {
             if id.contains('/') { continue; }
+            out.push((pid.clone(), id.clone(), infer_model_info(pid, id, Some(cfg))));
+        }
+    }
+    out
+}
+pub fn derive_provider_id(base_url: &str, kind: &str, existing: &BTreeMap<String, ProviderConfig>) -> String {
+    let host = url::Url::parse(base_url).ok().and_then(|u| u.host_str().map(|h| h.to_string())).unwrap_or_default();
+    let host = host.trim_start_matches("www.").trim_start_matches("api.").to_string();
+    let mut raw;
+    if !kind.is_empty() && kind != "auto" && kind != "openai-compatible" { raw = kind.to_string(); }
+    else {
+        let first = host.split('.').next().unwrap_or("");
+        raw = if first.is_empty() || first == "localhost" || first.chars().all(|c| c.is_ascii_digit()) {
+            if kind == "auto" { "provider".into() } else { kind.into() }
+        } else { first.into() };
+    }
+    raw = raw.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
+    if raw.is_empty() { raw = "provider".into(); }
+    let base: String = raw.chars().take(24).collect();
+    if !existing.contains_key(&base) { return base; }
+    for n in 2..1000 { let c = format!("{base}{n}"); if !existing.contains_key(&c) { return c; } }
+    format!("{}{}", base, now_secs() % 1000)
+}
+
+pub fn validate_json_keys(v: &Value) -> HashSet<String> {
+    v.as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default()
+}

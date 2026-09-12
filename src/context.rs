@@ -619,3 +619,38 @@ impl ContextEngine {
         let Some(cut) = choose_fold_cut(messages, start, &tail_tokens, tail_budget, min_messages) else { return Ok(None); };
         let folded_wire_tokens: usize = tail_tokens[..cut - start].iter().sum();
         if folded_wire_tokens < 100 && !force { return Ok(None); }
+        let summary_entries: Vec<Message> = transform.entries.iter().filter(|e| e.raw_index >= start && e.raw_index < cut).map(|e| e.message.clone()).collect();
+        if summary_entries.len() < min_messages { return Ok(None); }
+        let source_chars: usize = summary_entries.iter().map(|m| if let Some(s) = m.content.as_str() { s.chars().count() } else { 0 }).sum();
+        let (sys, user, _trunc) = build_fold_prompt(&summary_entries, self.max_summary_input_chars());
+        let key = make_summary_cache_key(&self.summary_model, &user, SUMMARY_PROMPT_VERSION, "fold");
+        let max_chars = ((self.opts.summary_max_tokens as f64) * 3.6).floor() as usize;
+        let (text, cache_hit, mode, reason) = match self.call_summary(&key, &sys, &user, &summary_entries, max_chars.max(800), None).await { Ok(v) => v, Err(e) => return Err(e) };
+        let fold = Fold {
+            id: format!("fold_{:02}_{}", self.state.compaction_count + 1, short_hash(format!("{start}:{cut}:{text}"), 6)),
+            kind: "fold".into(), from: start, to: cut, summary: text.clone(), covers: None, cache_hit, mode, created_at: now_iso(),
+            source_messages: cut - start, source_chars, model: Some(self.summary_model.clone()), reason: reason.or_else(|| if force { Some("manual".into()) } else { None }),
+        };
+        self.state.folds.push(fold.clone());
+        self.state.fold_end = cut;
+        self.state.compaction_count += 1;
+        self.state.last_compaction_at = Some(fold.created_at.clone());
+        Ok(Some(fold))
+    }
+
+    pub async fn prepare(&mut self, system: &str, messages: &[Message], tools: &[Value], usage: Option<&LastUsageInfo>, force: bool) -> std::result::Result<Assembled, String> {
+        let mut compacted = false; let mut deferred = false; let mut deferred_reason: Option<String> = None; let mut manual_done = false;
+        let mut assembled = self.build_provider_messages(system, messages, tools);
+        for _round in 0..6 {
+            let ledger = assembled.ledger.clone();
+            let compact_at = self.opts.compact_at;
+            let should_attempt = if force { !manual_done || ledger.ratio >= compact_at } else { ledger.ratio >= compact_at };
+            if !should_attempt { break; }
+            let fold_budget = (self.opts.fold_budget_ratio as usize) * ledger.usable as usize;
+            if !self.state.folds.is_empty() && (self.state.folds.len() >= self.opts.max_folds || ledger.fold_tokens > fold_budget) {
+                if self.state.folds.len() >= 2 {
+                    match self.consolidate().await { Ok(true) => { assembled = self.build_provider_messages(system, messages, tools); continue; }, Ok(false) => {}, Err(e) => return Err(e) }
+                }
+            }
+            let force_now = force && !manual_done;
+            if !force_now {

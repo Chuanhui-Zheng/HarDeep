@@ -20,3 +20,27 @@ pub const SUMMARY_PROMPT_VERSION: &str = "tide-fold-v1";
 pub struct FunctionCall {
     pub name: String,
     #[serde(default)]
+    pub arguments: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ToolCall {
+    #[serde(default)]
+    pub id: String,
+    #[serde(rename = "type", default = "d_function")]
+    pub kind: String,
+    pub function: FunctionCall,
+}
+fn d_function() -> String { "function".into() }
+impl ToolCall {
+    pub fn new(name: &str, args: &str, index: usize) -> Self {
+        let id = make_tool_call_id(name, args, index);
+        Self { id, kind: "function".into(), function: FunctionCall { name: name.into(), arguments: args.into() } }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Message {
+    pub role: String,
+    #[serde(default)]
+    pub content: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]

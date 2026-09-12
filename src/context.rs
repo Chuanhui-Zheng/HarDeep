@@ -503,3 +503,47 @@ impl ContextEngine {
         TransformResult { entries, counters }
     }
 
+    pub fn build_provider_messages(&mut self, system: &str, messages: &[Message], tools: &[Value]) -> Assembled {
+        if self.state.fold_end > messages.len() {
+            self.state.folds.clear();
+            self.state.fold_end = 0;
+        }
+        let fold_end = self.state.fold_end;
+        self.state.folds.retain(|f| f.to <= fold_end);
+        let fold_msgs: Vec<Message> = self.state.folds.iter().map(fold_message).collect();
+        let start = self.state.fold_end;
+        let transform = self.transform_tail(messages, start);
+        let outbound_tail: Vec<Message> = transform.entries.iter().map(|e| e.message.clone()).collect();
+        let mut outbound = fold_msgs.clone();
+        outbound.extend(outbound_tail.clone());
+        let mut wire = Vec::new();
+        if !system.is_empty() { wire.push(Message::system(system)); }
+        wire.extend(outbound);
+        let system_tokens = if system.is_empty() { 0 } else { estimate_tokens(system) + 4 };
+        let tool_tokens = estimate_tools_tokens(tools);
+        let ft = fold_tokens(&self.state.folds);
+        let tail_tokens = estimate_messages_tokens(&outbound_tail);
+        let raw_tail_tokens = estimate_messages_tokens(&messages[start.min(messages.len())..]);
+        let used_tokens = system_tokens + tool_tokens + ft + tail_tokens;
+        let raw_messages_tokens = estimate_messages_tokens(messages);
+        let raw_used_tokens = system_tokens + tool_tokens + raw_messages_tokens;
+        let usable = self.budget.usable as usize;
+        let ratio = used_tokens as f64 / usable as f64;
+        let (compact_at, critical_at) = (self.opts.compact_at, self.opts.critical_at);
+        let watermark = if ratio >= critical_at { "critical" } else if ratio >= compact_at { "compact" } else if ratio >= compact_at * 0.82 { "warm" } else { "ok" };
+        let ledger = Ledger {
+            window: self.budget.window, usable: self.budget.usable, reserve: self.budget.reserve,
+            system_tokens, tool_tokens, fold_tokens: ft, tail_tokens, raw_tail_tokens, raw_fold_tokens: 0,
+            used_tokens, raw_used_tokens, raw_tokens: raw_used_tokens, saved_tokens: raw_used_tokens.saturating_sub(used_tokens),
+            ratio, raw_ratio: raw_used_tokens as f64 / usable as f64, remaining_tokens: usable.saturating_sub(used_tokens),
+            watermark: watermark.into(),
+            thresholds: LedgerThresholds { compact_at, critical_at, target: self.opts.target, defer_growth: self.opts.defer_growth, cache_aware: self.opts.cache_aware },
+            counts: LedgerCounts { raw_messages: messages.len(), outbound_messages: wire.len(), folded_messages: self.state.fold_end, folds: self.state.folds.len(), capsules: transform.counters.capsules, deduped: transform.counters.deduped, reasoning_messages_dropped: transform.counters.reasoning_messages_dropped },
+            savings: LedgerSavings { capsules: transform.counters.capsule_saved_tokens, deduped: transform.counters.dedupe_saved_tokens, reasoning_dropped: transform.counters.reasoning_tokens_dropped, folded: raw_tail_tokens.saturating_sub(ft + tail_tokens) },
+            raw_message_tokens: raw_messages_tokens,
+            folds: self.state.folds.iter().map(|f| FoldInfo { id: f.id.clone(), kind: f.kind.clone(), from: f.from, to: f.to, cache_hit: f.cache_hit, mode: f.mode.clone(), tokens: estimate_message_tokens(&fold_message(f)) }).collect(),
+            compacted: false, deferred: false, defer_reason: None, cache_hit_rate: None, summary: None,
+        };
+        Assembled { messages: wire, ledger }
+    }
+

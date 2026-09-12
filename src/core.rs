@@ -833,3 +833,25 @@ pub fn is_trusted(cwd: &Path, home: &Path) -> Result<bool> {
     Ok(data["workspaces"].get(&real).is_some() || data["workspaces"].get(&raw).is_some())
 }
 pub fn trust_workspace(cwd: &Path, home: &Path) -> Result<String> {
+    let mut data = read_trust(home)?;
+    let real = real_or_normal(cwd).to_string_lossy().to_string();
+    data["workspaces"][&real] = json!({"trustedAt": now_iso()});
+    ensure_home(home)?;
+    atomic_write(&home_paths(home).trust, format!("{}\n", json_pretty(&data)).as_bytes(), 0o600)?;
+    Ok(real)
+}
+pub fn untrust_workspace(cwd: &Path, home: &Path) -> Result<String> {
+    let mut data = read_trust(home)?;
+    let real = real_or_normal(cwd).to_string_lossy().to_string();
+    let raw = normalize_path(cwd).to_string_lossy().to_string();
+    if let Some(ws) = data["workspaces"].as_object_mut() { ws.remove(&real); ws.remove(&raw); }
+    ensure_home(home)?;
+    atomic_write(&home_paths(home).trust, format!("{}\n", json_pretty(&data)).as_bytes(), 0o600)?;
+    Ok(real)
+}
+pub fn read_project_instructions(cwd: &Path, trusted: bool) -> (String, Vec<String>) {
+    if !trusted { return (String::new(), vec![]); }
+    let mut chunks = Vec::new();
+    let mut loaded = Vec::new();
+    for name in ["HARDEEP.md", "AGENTS.md"] {
+        if let Ok(raw) = fs::read_to_string(cwd.join(name)) {

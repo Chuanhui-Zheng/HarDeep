@@ -787,3 +787,19 @@ impl ChatClient {
         let resp = self.request_with_retry(reqwest::Method::GET, &url, None, false).await?;
         let json_val: Value = resp.json().await.map_err(|e| ProviderError::new(format!("Malformed model list response: {e}")).code("INVALID_JSON"))?;
         if let Some(err) = json_val.get("error") { return Err(ProviderError::new(err.get("message").and_then(Value::as_str).unwrap_or("Provider returned an error")).status(500)); }
+        let mut out = Vec::new();
+        if self.kind == "gemini" {
+            if json_val.get("models").and_then(Value::as_array).is_none() && json_val.get("data").and_then(Value::as_array).is_none() {
+                return Err(ProviderError::new("Unexpected Gemini model list shape").code("INVALID_JSON"));
+            }
+            for id in gemini_model_ids(&json_val) { out.push(json!({"id": id})); }
+        } else {
+            let list = json_val.get("data").and_then(Value::as_array).or_else(|| json_val.get("models").and_then(Value::as_array)).ok_or_else(|| ProviderError::new("Unexpected model list shape").code("INVALID_JSON"))?;
+            for m in list {
+                let id = m.as_str().map(String::from).or_else(|| m.get("id").and_then(Value::as_str).map(String::from)).or_else(|| m.get("name").and_then(Value::as_str).map(|s| s.trim_start_matches("models/").to_string())).unwrap_or_default();
+                if !id.is_empty() { out.push(json!({"id": id, "owned_by": m.get("owned_by").cloned().or_else(|| m.get("ownedBy").cloned()).unwrap_or(Value::Null)})); }
+            }
+        }
+        Ok(out)
+    }
+

@@ -989,3 +989,30 @@ impl ChatClient {
                                 let id = block.get("id").and_then(Value::as_str).unwrap_or("").to_string();
                                 let name = block.get("name").and_then(Value::as_str).unwrap_or("tool").to_string();
                                 tools.insert(idx, (id.clone(), name.clone(), String::new()));
+                                emit(StreamEvent::ToolCallStart { index: idx, id, name });
+                            }
+                            _ => {}
+                        }
+                    }
+                    "content_block_delta" => {
+                        any = true;
+                        let idx = data.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        let delta = data.get("delta").cloned().unwrap_or_else(|| json!({}));
+                        match delta.get("type").and_then(Value::as_str).unwrap_or("") {
+                            "text_delta" => { if let Some(t) = delta.get("text").and_then(Value::as_str) { text.push_str(t); if first_token_at.is_none() { first_token_at = Some(now_ms()); } emit(StreamEvent::Text(t.to_string())); } }
+                            "thinking_delta" => { if let Some(t) = delta.get("thinking").and_then(Value::as_str) { reasoning.push_str(t); if first_token_at.is_none() { first_token_at = Some(now_ms()); } emit(StreamEvent::Reasoning(t.to_string())); } }
+                            "input_json_delta" => { if let Some(p) = delta.get("partial_json").and_then(Value::as_str) { if let Some(item) = tools.get_mut(&idx) { item.2.push_str(p); } } }
+                            _ => {}
+                        }
+                    }
+                    "message_delta" => {
+                        any = true;
+                        if let Some(sr) = data.get("delta").and_then(|d| d.get("stop_reason")).and_then(Value::as_str) { finish = Some(anthropic_stop_reason(sr)); }
+                        if let Some(u) = data.get("usage").and_then(Value::as_object) { for (k, v) in u { raw_usage.insert(k.clone(), v.clone()); } usage_seen = true; }
+                    }
+                    "message_stop" => break 'outer,
+                    _ => {}
+                }
+            }
+        }
+        if !any && !usage_seen && finish.is_none() { return Err(ProviderError::new("Anthropic stream closed without content").code("EMPTY_RESPONSE").retryable(true)); }

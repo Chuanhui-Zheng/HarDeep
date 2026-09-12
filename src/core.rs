@@ -463,3 +463,16 @@ pub struct ContextConfig {
     #[serde(default = "d_true")] pub cache_aware: bool,
     #[serde(default = "d_defer")] pub defer_growth: f64,
     #[serde(default = "d_recent")] pub preserve_recent_ratio: f64,
+}
+fn d_compact_at() -> f64 { 0.68 } fn d_critical_at() -> f64 { 0.86 } fn d_target() -> f64 { 0.32 }
+fn d_capsule_chars() -> usize { 2600 } fn d_duplicate_chars() -> usize { 160 } fn d_fold_min() -> usize { 4 }
+fn d_fold_max() -> usize { 64000 } fn d_summary_max() -> usize { 1200 } fn d_max_folds() -> usize { 24 }
+fn d_fold_budget() -> f64 { 0.32 } fn d_true() -> bool { true } fn d_defer() -> f64 { 0.08 } fn d_recent() -> f64 { 0.16 }
+impl Default for ContextConfig {
+    fn default() -> Self {
+        Self { compact_at: 0.68, critical_at: 0.86, target: 0.32, capsule_chars: 2600, duplicate_chars: 160,
+            fold_min_messages: 4, fold_max_chars: 64000, summary_max_tokens: 1200, max_folds: 24,
+            fold_budget_ratio: 0.32, cache_aware: true, defer_growth: 0.08, preserve_recent_ratio: 0.16 }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]

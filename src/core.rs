@@ -126,3 +126,20 @@ pub fn sha256_hex(value: impl AsRef<[u8]>) -> String {
     hasher.finalize().iter().map(|b| format!("{:02x}", b)).collect()
 }
 pub fn short_hash(value: impl AsRef<[u8]>, length: usize) -> String {
+    sha256_hex(value).chars().take(length).collect()
+}
+
+pub fn random_id(prefix: &str, bytes: usize) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let mut buf = vec![0u8; bytes];
+    getrandom_bytes(&mut buf);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    if buf.iter().all(|b| *b == 0) {
+        let x = now_ms() as u64 ^ (n.wrapping_mul(0x9E3779B97F4A7C15)) ^ (std::process::id() as u64);
+        for (i, b) in buf.iter_mut().enumerate() { *b = ((x >> ((i * 7) % 56)) & 0xff) as u8; }
+    }
+    let hex: String = buf.iter().map(|b| format!("{:02x}", b)).collect();
+    format!("{}{}", prefix, hex)
+}
+

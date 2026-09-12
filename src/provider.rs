@@ -924,3 +924,13 @@ impl ChatClient {
                 let Ok(chunk) = serde_json::from_str::<Value>(&ev.data) else { return Err(ProviderError::new(format!("Malformed OpenAI SSE chunk: {}", &ev.data.chars().take(120).collect::<String>())).code("STREAM_MALFORMED").retryable(true)); };
                 if let Some(err) = chunk.get("error") { return Err(ProviderError::new(err.get("message").and_then(Value::as_str).unwrap_or("Stream error")).code("PROVIDER_STREAM_ERROR")); }
                 if let Some(u) = chunk.get("usage").filter(|v| v.is_object()) { raw_usage = Some(u.clone()); any = true; }
+                if let Some(choice) = chunk.get("choices").and_then(|c| c.get(0)) {
+                    let delta = choice.get("delta").cloned().unwrap_or_else(|| json!({}));
+                    any = true;
+                    if let Some(r) = delta.get("reasoning_content").and_then(Value::as_str) {
+                        if !r.is_empty() { reasoning.push_str(r); if first_token_at.is_none() { first_token_at = Some(now_ms()); } emit(StreamEvent::Reasoning(r.to_string())); }
+                    }
+                    if let Some(t) = delta.get("content").and_then(Value::as_str) {
+                        if !t.is_empty() { text.push_str(t); if first_token_at.is_none() { first_token_at = Some(now_ms()); } emit(StreamEvent::Text(t.to_string())); }
+                    }
+                    if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {

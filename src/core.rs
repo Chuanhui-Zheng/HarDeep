@@ -29,3 +29,40 @@ impl HarDeepError {
     }
 }
 
+impl std::fmt::Display for HarDeepError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "{}", self.message) }
+}
+impl std::error::Error for HarDeepError {}
+pub type Result<T> = std::result::Result<T, HarDeepError>;
+
+impl From<std::io::Error> for HarDeepError {
+    fn from(e: std::io::Error) -> Self { Self::new(e.to_string()) }
+}
+impl From<serde_json::Error> for HarDeepError {
+    fn from(e: serde_json::Error) -> Self { Self::new(format!("Invalid JSON: {e}")) }
+}
+
+// ── util ────────────────────────────────────────────────────────────────
+pub fn now_ms() -> u128 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()
+}
+pub fn now_secs() -> u64 { now_ms() as u64 / 1000 }
+
+pub fn now_iso() -> String {
+    let secs = now_secs() as i64;
+    let (y, mo, d, h, mi, s) = civil_from_unix(secs);
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.000Z", y, mo, d, h, mi, s)
+}
+
+fn civil_from_unix(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
+    let days = secs.div_euclid(86400);
+    let rem = secs.rem_euclid(86400);
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;

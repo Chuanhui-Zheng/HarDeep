@@ -437,3 +437,29 @@ pub fn glob_to_regex(glob: &str, path_mode: bool) -> regex::Regex {
         re.push_str(&regex::escape(&c.to_string()));
         i += 1;
     }
+    re.push('$');
+    regex::RegexBuilder::new(&re).dot_matches_new_line(true).build().unwrap_or_else(|_| regex::Regex::new("^$").unwrap())
+}
+pub fn normalize_search_glob(pattern: &str) -> String {
+    let raw = pattern.replace('\\', "/").trim_start_matches("./").to_string();
+    if raw.is_empty() { return "**".into(); }
+    if !raw.contains('/') && !raw.starts_with("**") { format!("**/{raw}") } else { raw }
+}
+
+// ── config / models ─────────────────────────────────────────────────────
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextConfig {
+    #[serde(default = "d_compact_at")] pub compact_at: f64,
+    #[serde(default = "d_critical_at")] pub critical_at: f64,
+    #[serde(default = "d_target")] pub target: f64,
+    #[serde(default = "d_capsule_chars")] pub capsule_chars: usize,
+    #[serde(default = "d_duplicate_chars")] pub duplicate_chars: usize,
+    #[serde(default = "d_fold_min")] pub fold_min_messages: usize,
+    #[serde(default = "d_fold_max")] pub fold_max_chars: usize,
+    #[serde(default = "d_summary_max")] pub summary_max_tokens: usize,
+    #[serde(default = "d_max_folds")] pub max_folds: usize,
+    #[serde(default = "d_fold_budget")] pub fold_budget_ratio: f64,
+    #[serde(default = "d_true")] pub cache_aware: bool,
+    #[serde(default = "d_defer")] pub defer_growth: f64,
+    #[serde(default = "d_recent")] pub preserve_recent_ratio: f64,

@@ -97,3 +97,41 @@ impl EvidenceStore {
     pub fn get(&self, id: &str) -> Option<String> {
         if !Self::valid(id) { return None; }
         if let Some(file) = self.file_for(id) { if let Ok(s) = fs::read_to_string(file) { return Some(s); } }
+        self.memory.lock().unwrap().get(id).map(|(_, t)| t.clone())
+    }
+    pub fn has(&self, id: &str) -> bool {
+        if !Self::valid(id) { return false; }
+        if self.memory.lock().unwrap().contains_key(id) { return true; }
+        self.file_for(id).map(|f| f.exists()).unwrap_or(false)
+    }
+    pub fn recall(&self, id: &str, query: &str, offset: usize, limit: usize, max_chars: usize) -> Option<RecallResult> {
+        let text = self.get(id)?;
+        let all_lines: Vec<&str> = text.split('\n').collect();
+        let start = offset.max(1);
+        let count = limit.max(1);
+        let (selected, mode): (Vec<(usize, &str)>, String);
+        if !query.is_empty() {
+            let re = Regex::new(query).or_else(|_| Regex::new(&regex::escape(query))).ok()?;
+            let mut hit_indexes = Vec::new();
+            for (i, line) in all_lines.iter().enumerate() { if re.is_match(line) { hit_indexes.push(i); } }
+            if hit_indexes.is_empty() {
+                return Some(RecallResult { id: id.into(), mode: "search".into(), query: Some(query.into()), matches: Some(0), total_lines: all_lines.len(), total_chars: text.chars().count(), truncated: false, text: format!("No lines matched /{query}/ in {id} ({} lines).", all_lines.len()) });
+            }
+            let mut include = BTreeSet::new();
+            for hit in hit_indexes.iter().take(40) {
+                let from = hit.saturating_sub(2);
+                let to = (*hit + 2).min(all_lines.len() - 1);
+                for j in from..=to { include.insert(j); }
+            }
+            selected = include.into_iter().map(|i| (i + 1, all_lines[i])).collect();
+            mode = "search".into();
+        } else {
+            let end = (start - 1 + count).min(all_lines.len());
+            selected = if start - 1 < all_lines.len() { (start - 1..end).map(|i| (i + 1, all_lines[i])).collect() } else { vec![] };
+            mode = "page".into();
+        }
+        let mut out = Vec::new(); let mut used = 0usize; let mut truncated = false;
+        for (n, line) in &selected {
+            let rendered = format!("{:>4} │ {}", n, truncate_end(line, 600, "…"));
+            let rlen = rendered.chars().count();
+            if used + rlen + 1 > max_chars { truncated = true; break; }

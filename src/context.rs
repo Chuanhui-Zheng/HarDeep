@@ -686,3 +686,19 @@ impl ContextEngine {
 }
 
 pub fn choose_fold_cut(messages: &[Message], start: usize, tokens: &[usize], tail_budget: usize, min_messages: usize) -> Option<usize> {
+    let n = messages.len();
+    let length = n.checked_sub(start)?;
+    if tokens.len() != length { return None; }
+    let first = min_messages.max(2);
+    if first > length.saturating_sub(1) { return None; }
+    let mut suffix = vec![0usize; tokens.len() + 1];
+    for i in (0..tokens.len()).rev() { suffix[i] = suffix[i + 1] + tokens[i]; }
+    for local in first..=length - 1 {
+        if messages.get(start + local).map(|m| m.role.as_str()) == Some("tool") { continue; }
+        if suffix[local] <= tail_budget { return Some(start + local); }
+    }
+    for local in (first..=length - 1).rev() {
+        if messages.get(start + local).map(|m| m.role.as_str()) != Some("tool") { return Some(start + local); }
+    }
+    None
+}

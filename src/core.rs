@@ -315,3 +315,42 @@ pub fn read_json_file(file: &Path) -> Result<Option<Value>> {
     }
 }
 
+pub fn json_pretty(value: &Value) -> String { serde_json::to_string_pretty(value).unwrap_or_else(|_| "null".into()) }
+
+// ── paths ───────────────────────────────────────────────────────────────
+pub fn default_home() -> PathBuf {
+    if let Some(v) = std::env::var_os("HOME") { return PathBuf::from(v).join(".hardeep"); }
+    if let Some(v) = std::env::var_os("USERPROFILE") { return PathBuf::from(v).join(".hardeep"); }
+    PathBuf::from(".hardeep")
+}
+pub fn hardeep_home(override_home: Option<&str>) -> PathBuf {
+    if let Some(v) = override_home { if !v.is_empty() { return normalize_path(Path::new(v)); } }
+    if let Ok(v) = std::env::var("HARDEEP_HOME") { if !v.is_empty() { return normalize_path(Path::new(&v)); } }
+    default_home()
+}
+#[derive(Debug, Clone)]
+pub struct HomePaths {
+    pub home: PathBuf,
+    pub config: PathBuf,
+    pub auth: PathBuf,
+    pub trust: PathBuf,
+    pub goals: PathBuf,
+    pub memory: PathBuf,
+    pub sessions: PathBuf,
+    pub cache: PathBuf,
+    pub summaries: PathBuf,
+    pub checkpoints: PathBuf,
+    pub user_workflows: PathBuf,
+    pub user_skills: PathBuf,
+    pub logs: PathBuf,
+}
+pub fn home_paths(home: &Path) -> HomePaths {
+    HomePaths {
+        home: home.to_path_buf(),
+        config: home.join("config.json"),
+        auth: home.join("auth.json"),
+        trust: home.join("trust.json"),
+        goals: home.join("goals.json"),
+        memory: home.join("memory.jsonl"),
+        sessions: home.join("sessions"),
+        cache: home.join("cache"),

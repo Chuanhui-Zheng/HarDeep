@@ -161,3 +161,23 @@ pub fn truncate_end(text: &str, max_chars: usize, marker: &str) -> String {
     format!("{}{}", text.chars().take(keep).collect::<String>(), marker)
 }
 pub fn truncate_middle(text: &str, max_chars: usize, marker: &str) -> String {
+    let count = text.chars().count();
+    if count <= max_chars { return text.to_string(); }
+    let keep = max_chars.saturating_sub(marker.chars().count());
+    let head = (keep as f64 * 0.62).ceil() as usize;
+    let tail = keep.saturating_sub(head);
+    let h: String = text.chars().take(head).collect();
+    let t: String = text.chars().skip(count - tail).collect();
+    format!("{h}{marker}{t}")
+}
+
+pub fn format_tokens(count: f64) -> String {
+    let n = if count.is_finite() { count } else { 0.0 };
+    let a = n.abs();
+    if a >= 1_000_000.0 { format!("{:.2}M", n / 1_000_000.0) }
+    else if a >= 100_000.0 { format!("{:.0}k", n / 1_000.0) }
+    else if a >= 10_000.0 { format!("{:.1}k", n / 1_000.0) }
+    else if a >= 1_000.0 { format!("{:.2}k", n / 1_000.0) }
+    else { format!("{}", n.round() as i64) }
+}
+

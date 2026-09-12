@@ -686,3 +686,27 @@ pub struct ChatClient {
     pub affinity_header: Option<String>,
     pub max_retries: usize,
     pub base_delay_ms: u64,
+    pub max_delay_ms: u64,
+    pub stream_idle_ms: u64,
+    pub allow_keyless: bool,
+    pub user_agent: String,
+    http: reqwest::Client,
+}
+impl ChatClient {
+    pub fn new(kind: &str, base_url: &str, api_key: &str, provider: &str) -> Self {
+        install_crypto();
+        let mut kind = if kind.is_empty() || kind == "auto" { infer_kind_from_url(base_url) } else { kind.to_string() };
+        if kind == "auto" { kind = infer_kind_from_url(base_url); }
+        let base_url = normalize_base_for_kind(&kind, base_url);
+        let affinity_header = infer_affinity_header(base_url.as_str()).or_else(|| infer_affinity_header(base_url.as_str()));
+        let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(20)).build().unwrap_or_else(|_| reqwest::Client::new());
+        Self { provider: provider.into(), kind, base_url: base_url.clone(), api_key: api_key.to_string(), extra_headers: BTreeMap::new(), session_id: None, affinity_header, max_retries: 3, base_delay_ms: 500, max_delay_ms: 15000, stream_idle_ms: 300000, allow_keyless: is_local_base_url(&base_url), user_agent: format!("hardeep/{VERSION}"), http }
+    }
+    pub fn with_session(&self, session_id: &str) -> Self { let mut c = self.clone(); c.session_id = Some(session_id.into()); c }
+    pub fn with_runtime(&mut self, runtime: &ProviderRuntimeConfig) { self.max_retries = runtime.max_retries; self.base_delay_ms = runtime.base_delay_ms; self.max_delay_ms = runtime.max_delay_ms; self.stream_idle_ms = runtime.stream_idle_ms; }
+    pub fn endpoint(&self, path: &str) -> String {
+        if path == "/chat/completions" || path == "chat/completions" { return protocol_endpoint(&self.kind, &self.base_url, "chat", ""); }
+        if path == "/models" || path == "models" { return protocol_endpoint(&self.kind, &self.base_url, "models", ""); }
+        format!("{}{}", self.base_url, if path.starts_with('/') { path.to_string() } else { format!("/{path}") })
+    }
+    pub fn build_headers(&self, stream: bool) -> BTreeMap<String, String> {

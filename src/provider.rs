@@ -1160,3 +1160,27 @@ pub async fn discover_provider(kind: &str, base_url: &str, api_key: &str, runtim
             Err(e) => {
                 attempts.push(DiscoverAttempt { kind: cand.clone(), code: Some(e.code.clone()), status: e.status, message: e.message.clone() });
                 if kind != "auto" { return Err(e); }
+            }
+        }
+    }
+    let summary = attempts.iter().map(|a| format!("{}: {}", a.kind, a.message)).collect::<Vec<_>>().join(" | ");
+    let mut err = ProviderError::new(format!("Could not detect a provider protocol for {base_url}. Tried {}: {summary}", candidates.join(", "))).code("KIND_DETECTION_FAILED");
+    let _ = &mut err;
+    Err(err)
+}
+
+pub fn create_client_for_selection(sel: &Selection, api_key: &str, session_id: Option<&str>, runtime: &ProviderRuntimeConfig) -> ChatClient {
+    let kind = if sel.provider_kind == "auto" || sel.provider_kind.is_empty() { infer_kind_from_url(&sel.base_url) } else { sel.provider_kind.clone() };
+    let mut client = ChatClient::new(&kind, &sel.base_url, api_key, &sel.provider);
+    client.with_runtime(runtime);
+    if let Some(sid) = session_id { client = client.with_session(sid); }
+    client
+}
+
+// ── summary cache ───────────────────────────────────────────────────────
+pub fn make_summary_cache_key(model: &str, content: &str, prompt_version: &str, scope: &str) -> String {
+    format!("sum_{}", short_hash(format!("{prompt_version}\0{scope}\0{model}\0{content}"), 40))
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SummaryCacheStats {
+    #[serde(default)] pub hits: u64,

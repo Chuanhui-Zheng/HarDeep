@@ -244,3 +244,42 @@ pub fn parse_args_line(line: &str) -> Vec<String> {
             continue;
         }
         if ch == '"' || ch == '\'' { quote = Some(ch); continue; }
+        if ch.is_whitespace() {
+            if !cur.is_empty() { args.push(std::mem::take(&mut cur)); }
+            continue;
+        }
+        cur.push(ch);
+    }
+    if !cur.is_empty() { args.push(cur); }
+    args
+}
+
+pub fn is_path_inside(parent: &Path, child: &Path) -> bool {
+    let p = normalize_path(parent);
+    let c = normalize_path(child);
+    c == p || c.starts_with(&p)
+}
+pub fn normalize_path(path: &Path) -> PathBuf {
+    let abs = if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(path) };
+    let mut out = PathBuf::new();
+    for comp in abs.components() {
+        use std::path::Component::*;
+        match comp {
+            Prefix(p) => out.push(p.as_os_str()),
+            RootDir => out.push("/"),
+            CurDir => {}
+            ParentDir => { out.pop(); }
+            Normal(p) => out.push(p),
+        }
+    }
+    out
+}
+pub fn real_or_normal(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| normalize_path(path))
+}
+pub fn display_path(target: &Path, cwd: &Path) -> String {
+    let rel = pathdiff(target, cwd);
+    if let Some(r) = rel { if !r.starts_with("..") { return r; } }
+    target.to_string_lossy().to_string()
+}
+fn pathdiff(target: &Path, base: &Path) -> Option<String> {

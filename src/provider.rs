@@ -127,3 +127,39 @@ pub fn effective_cost(u: &Usage) -> f64 {
     cached * 0.1 + miss + u.output_tokens as f64 * 4.0
 }
 pub fn make_tool_call_id(name: &str, args: &str, index: usize) -> String {
+    format!("call_{}", short_hash(format!("{name}:{args}:{index}"), 16))
+}
+pub fn format_usage_line(u: &Usage) -> String {
+    format!("in {} (cache {:.0}%) · out {}{}", u.input_tokens, u.cache_hit_rate * 100.0, u.output_tokens, if u.reasoning_tokens > 0 { format!(" (think {})", u.reasoning_tokens) } else { String::new() })
+}
+
+// ── SSE parser ──────────────────────────────────────────────────────────
+#[derive(Debug, Clone, PartialEq)]
+pub struct SseEvent { pub event: String, pub data: String, pub id: Option<String> }
+#[derive(Default)]
+pub struct SseParser {
+    buffer: String,
+    carry_cr: bool,
+    event: String,
+    data_lines: Vec<String>,
+    last_id: Option<String>,
+    max_buffer: usize,
+}
+impl SseParser {
+    pub fn new() -> Self { Self { max_buffer: 8_000_000, ..Default::default() } }
+    pub fn feed_str_chunk(&mut self, text: &str, out: &mut Vec<SseEvent>) -> Result<()> {
+        let mut chunk = text.to_string();
+        if self.carry_cr { self.carry_cr = false; if !chunk.starts_with('\n') { chunk.insert(0, '\n'); } }
+        if chunk.ends_with('\r') { self.carry_cr = true; chunk.pop(); }
+        let chunk = chunk.replace("\r\n", "\n").replace('\r', "\n");
+        self.buffer.push_str(&chunk);
+        if self.buffer.len() > self.max_buffer { return Err(HarDeepError::new("SSE event exceeded maximum buffered size")); }
+        let mut lines = Vec::new();
+        while let Some(idx) = self.buffer.find('\n') {
+            lines.push(self.buffer[..idx].to_string());
+            self.buffer.drain(..=idx);
+        }
+        for line in lines { self.process_line(&line, out); }
+        Ok(())
+    }
+    pub fn finish(&mut self, out: &mut Vec<SseEvent>) {

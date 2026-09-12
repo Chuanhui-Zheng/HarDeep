@@ -179,3 +179,42 @@ impl SseParser {
             None => (line, String::new()),
         };
         if value.starts_with(' ') { value.remove(0); }
+        match field {
+            "data" => self.data_lines.push(value),
+            "event" => self.event = value,
+            "id" => self.last_id = Some(value),
+            _ => {}
+        }
+    }
+    fn dispatch(&mut self, out: &mut Vec<SseEvent>) {
+        if !self.data_lines.is_empty() {
+            let data = self.data_lines.join("\n");
+            let event = if self.event.is_empty() { "message".into() } else { std::mem::take(&mut self.event) };
+            out.push(SseEvent { event, data, id: self.last_id.clone() });
+        }
+        self.event.clear();
+        self.data_lines.clear();
+    }
+}
+
+// ── protocols ───────────────────────────────────────────────────────────
+pub fn trim_slash(url: &str) -> String { url.trim().trim_end_matches('/').to_string() }
+pub fn is_local_base_url(base_url: &str) -> bool {
+    Regex::new(r"(?i)^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(/|$)").unwrap().is_match(base_url)
+}
+pub fn infer_affinity_header(base_url: &str) -> Option<String> {
+    let host = url::Url::parse(base_url).ok()?.host_str()?.to_lowercase();
+    if host == "opencode.ai" || host.ends_with(".opencode.ai") { Some("x-opencode-session".into()) } else { None }
+}
+pub fn infer_kind_from_url(base_url: &str) -> String {
+    let url = match url::Url::parse(base_url) { Ok(u) => u, Err(_) => return "openai-compatible".into() };
+    let host = url.host_str().unwrap_or("").to_lowercase();
+    let path = url.path().to_lowercase();
+    if host == "deepseek.com" || host.ends_with(".deepseek.com") { return "deepseek".into(); }
+    if host == "anthropic.com" || host.ends_with(".anthropic.com") { return "anthropic-compatible".into(); }
+    if host == "generativelanguage.googleapis.com" || (host.ends_with(".googleapis.com") && (host.contains("gemini") || host.contains("generativelanguage"))) { return "gemini".into(); }
+    if Regex::new(r"/messages/?$").unwrap().is_match(&path) || host.contains("anthropic") || host.contains("claude") { return "anthropic-compatible".into(); }
+    if path.contains("/v1beta") || path.contains("generatecontent") { return "gemini".into(); }
+    "openai-compatible".into()
+}
+pub fn candidate_kinds_for_url(base_url: &str) -> Vec<String> {

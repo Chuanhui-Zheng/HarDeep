@@ -1,0 +1,13 @@
+node_modules/
+.DS_Store
+__pycache__/
+*.pyc
+*.tgz
+coverage/
+.hardeep/
+.env
+.env.*
+*.log
+target/
+npm/bin/
+site/.wrangler/

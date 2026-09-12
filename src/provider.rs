@@ -254,3 +254,22 @@ pub fn protocol_endpoint(kind: &str, base_url: &str, endpoint: &str, model: &str
         if endpoint == "models" { return format!("{base}/v1/models"); }
     }
     if kind == "gemini" {
+        if endpoint == "chat" { return format!("{base}/v1beta/models/{}:generateContent", urlencode(model)); }
+        if endpoint == "stream" { return format!("{base}/v1beta/models/{}:streamGenerateContent?alt=sse", urlencode(model)); }
+        if endpoint == "models" { return format!("{base}/v1beta/models"); }
+    }
+    match endpoint {
+        "chat" => format!("{base}/chat/completions"),
+        "models" => format!("{base}/models"),
+        _ => base,
+    }
+}
+pub fn urlencode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') { out.push(b as char); }
+        else { out.push_str(&format!("%{:02X}", b)); }
+    }
+    out
+}
+pub fn normalize_base_url(base_url: &str) -> String {

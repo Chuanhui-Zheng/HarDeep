@@ -599,3 +599,23 @@ impl ContextEngine {
         Ok(true)
     }
     async fn fold_once(&mut self, system: &str, messages: &[Message], tools: &[Value], force: bool) -> std::result::Result<Option<Fold>, String> {
+        let n = messages.len();
+        let start = self.state.fold_end;
+        let available = n.saturating_sub(start);
+        let configured_min = self.opts.fold_min_messages.max(2);
+        let min_messages = if force && available >= 3 && available <= configured_min { 2usize.max(available - 1) } else { configured_min };
+        if available < min_messages + 1 { return Ok(None); }
+        let assembled = self.build_provider_messages(system, messages, tools);
+        let ledger = assembled.ledger;
+        let usable = ledger.usable as usize;
+        let target_ratio = if force { self.opts.target.min((ledger.ratio * 0.62).max(0.18)) } else { self.opts.target };
+        let estimated_fold_tokens = (self.opts.summary_max_tokens.min(560)) + 40;
+        let fixed = ledger.system_tokens + ledger.tool_tokens + ledger.fold_tokens;
+        let tail_budget = ((usable as f64 * target_ratio) as usize).saturating_sub(fixed + estimated_fold_tokens + 64);
+        // tail token index for raw messages starting at fold_end, after transform (note: use messages directly estimate; original transforms tail too)
+        let transform = self.transform_tail(messages, start);
+        let tail_tokens: Vec<usize> = transform.entries.iter().map(|e| e.tokens).collect();
+        if tail_tokens.len() != available { return Ok(None); }
+        let Some(cut) = choose_fold_cut(messages, start, &tail_tokens, tail_budget, min_messages) else { return Ok(None); };
+        let folded_wire_tokens: usize = tail_tokens[..cut - start].iter().sum();
+        if folded_wire_tokens < 100 && !force { return Ok(None); }

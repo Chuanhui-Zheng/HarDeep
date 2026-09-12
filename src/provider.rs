@@ -459,3 +459,29 @@ pub fn anthropic_text_from_message(json_val: &Value) -> (Message, Option<String>
     }
     let mut msg = Message::new("assistant", json!(text));
     if !reasoning.is_empty() { msg.reasoning_content = Some(reasoning); }
+    if !calls.is_empty() { msg.tool_calls = Some(calls); }
+    let finish = json_val.get("stop_reason").and_then(Value::as_str).map(anthropic_stop_reason);
+    (msg, finish, canonical_anthropic_usage(json_val.get("usage").unwrap_or(&json!({}))))
+}
+
+fn sanitize_schema(schema: &Value) -> Value {
+    match schema {
+        Value::Array(a) => Value::Array(a.iter().map(sanitize_schema).collect()),
+        Value::Object(o) => {
+            let mut out = Map::new();
+            for (k, v) in o {
+                if matches!(k.as_str(), "additionalProperties" | "$schema" | "default" | "title") { continue; }
+                out.insert(k.clone(), sanitize_schema(v));
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+fn gemini_parts(content: &Value) -> Vec<Value> {
+    let mut parts = Vec::new();
+    for p in content_parts(content) {
+        match p.kind.as_str() {
+            "text" => if let Some(t) = p.text { if !t.is_empty() { parts.push(json!({"text": t})); } },
+            "image" => {
+                if let Some(data) = p.data { parts.push(json!({"inlineData": {"mimeType": p.mime_type.unwrap_or_else(|| "image/png".into()), "data": data}})); }

@@ -1247,3 +1247,31 @@ impl SummaryCache {
         store.remove(key);
         let mut entry = entry;
         if entry.disk { entry.disk = false; self.stats.lock().unwrap().disk_hits += 1; }
+        store.insert(key.to_string(), entry.clone());
+        drop(store);
+        self.stats.lock().unwrap().hits += 1;
+        Some(entry.value)
+    }
+    pub fn set(&self, key: &str, value: Value) {
+        if !self.enabled { return; }
+        let now = now_ms() as u64;
+        let mut entry = CacheEntry { value: value.clone(), created_at: now, disk: false };
+        if let Some(file) = self.file(key) {
+            let payload = json!({"key": key, "value": value, "createdAt": now, "expiresAt": if self.ttl_ms > 0 { now + self.ttl_ms } else { 0 }});
+            if atomic_write(&file, payload.to_string().as_bytes(), 0o600).is_ok() { entry.disk = true; }
+        }
+        let mut store = self.store.lock().unwrap();
+        store.remove(key);
+        store.insert(key.to_string(), entry);
+        self.stats.lock().unwrap().stores += 1;
+        while store.len() > self.max_entries {
+            let oldest = store.keys().next().cloned();
+            if let Some(k) = oldest {
+                store.remove(&k);
+                self.stats.lock().unwrap().evictions += 1;
+                if let Some(f) = self.file(&k) { let _ = fs::remove_file(f); }
+            } else { break; }
+        }
+        self.stats.lock().unwrap().size = store.len();
+    }
+    pub fn has(&self, key: &str) -> bool { self.store.lock().unwrap().contains_key(key) }

@@ -283,3 +283,35 @@ pub fn display_path(target: &Path, cwd: &Path) -> String {
     target.to_string_lossy().to_string()
 }
 fn pathdiff(target: &Path, base: &Path) -> Option<String> {
+    let t = normalize_path(target);
+    let b = normalize_path(base);
+    if let Ok(stripped) = t.strip_prefix(&b) {
+        let s = stripped.to_string_lossy().replace('\\', "/");
+        Some(if s.is_empty() { ".".into() } else { s })
+    } else { None }
+}
+
+pub fn atomic_write(file: &Path, data: &[u8], mode: u32) -> Result<()> {
+    if let Some(dir) = file.parent() { fs::create_dir_all(dir)?; }
+    let tmp = file.with_file_name(format!(".{}.{}.{}.tmp", file.file_name().unwrap_or_default().to_string_lossy(), std::process::id(), random_id("", 4)));
+    {
+        let mut f = fs::OpenOptions::new().create_new(true).write(true).open(&tmp)?;
+        f.write_all(data)?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(mode));
+    }
+    fs::rename(&tmp, file)?;
+    Ok(())
+}
+
+pub fn read_json_file(file: &Path) -> Result<Option<Value>> {
+    match fs::read_to_string(file) {
+        Ok(s) => Ok(Some(serde_json::from_str(&s)?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+

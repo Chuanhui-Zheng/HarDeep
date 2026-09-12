@@ -181,3 +181,39 @@ pub fn format_tokens(count: f64) -> String {
     else { format!("{}", n.round() as i64) }
 }
 
+pub fn compact_token(value: f64) -> String {
+    let n = value.max(0.0);
+    let fmt = |v: f64| if (v - v.round()).abs() < 1e-9 { format!("{}", v.round() as i64) } else { format!("{:.1}", v) };
+    if n >= 1_000_000.0 { format!("{}M", fmt((n / 1_000_000.0 * 10.0).round() / 10.0)) }
+    else if n >= 1_000.0 { format!("{}k", fmt((n / 1_000.0 * 10.0).round() / 10.0)) }
+    else { format!("{}", n.round() as i64) }
+}
+
+pub fn format_duration(ms: f64) -> String {
+    let value = ms.max(0.0);
+    if value < 1000.0 { format!("{}ms", value.round() as i64) }
+    else if value < 60_000.0 { format!("{:.2}s", value / 1000.0) }
+    else {
+        let minutes = (value / 60_000.0).floor() as i64;
+        let seconds = ((value % 60_000.0) / 1000.0).round() as i64;
+        format!("{}m{:02}s", minutes, seconds)
+    }
+}
+
+pub fn title_from_prompt(content: &Value, max_len: usize) -> String {
+    let text = content_to_text_light(content);
+    let compact: String = text.chars().map(|c| if "#>*`[]()".contains(c) { ' ' } else { c }).collect();
+    let compact = compact.split_whitespace().collect::<Vec<_>>().join(" ");
+    if compact.is_empty() { return "Untitled session".into(); }
+    if compact.chars().count() <= max_len { compact }
+    else {
+        let cut: String = compact.chars().take(max_len.saturating_sub(1)).collect();
+        format!("{}…", cut.trim_end())
+    }
+}
+
+fn content_to_text_light(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts.iter().filter_map(|p| {
+            if let Some(s) = p.as_str() { Some(s.to_string()) }

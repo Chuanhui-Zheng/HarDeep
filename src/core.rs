@@ -820,3 +820,16 @@ pub fn mask_secret(secret: &str) -> String {
     format!("{}…{} ({} chars)", chars[..4].iter().collect::<String>(), chars[chars.len() - 4..].iter().collect::<String>(), chars.len())
 }
 
+// ── trust ───────────────────────────────────────────────────────────────
+pub fn read_trust(home: &Path) -> Result<Value> {
+    let v = read_json_file(&home_paths(home).trust)?.unwrap_or_else(|| json!({"workspaces": {}}));
+    if !v.get("workspaces").map(Value::is_object).unwrap_or(false) { return Ok(json!({"workspaces": {}})); }
+    Ok(v)
+}
+pub fn is_trusted(cwd: &Path, home: &Path) -> Result<bool> {
+    let data = read_trust(home)?;
+    let real = real_or_normal(cwd).to_string_lossy().to_string();
+    let raw = normalize_path(cwd).to_string_lossy().to_string();
+    Ok(data["workspaces"].get(&real).is_some() || data["workspaces"].get(&raw).is_some())
+}
+pub fn trust_workspace(cwd: &Path, home: &Path) -> Result<String> {

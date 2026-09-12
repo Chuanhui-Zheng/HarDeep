@@ -667,3 +667,37 @@ pub fn normalize_config(raw: &Value) -> Config {
     }
     cfg.providers = providers;
     if !cfg.provider.is_empty() && !cfg.providers.contains_key(&cfg.provider) { cfg.provider.clear(); cfg.model.clear(); }
+    if cfg.provider.is_empty() {
+        for (id, p) in &cfg.providers {
+            if p.enabled && !p.models.is_empty() { cfg.provider = id.clone(); cfg.model = p.models[0].clone(); break; }
+        }
+    }
+    if !cfg.provider.is_empty() {
+        if let Some(p) = cfg.providers.get(&cfg.provider) {
+            if !p.models.contains(&cfg.model) { cfg.model = p.models.first().cloned().unwrap_or_default(); }
+            if cfg.model.is_empty() { cfg.provider.clear(); }
+        }
+    } else { cfg.model.clear(); }
+    // clamp context options
+    let c = &mut cfg.context;
+    for v in [&mut c.compact_at, &mut c.critical_at, &mut c.target, &mut c.defer_growth, &mut c.fold_budget_ratio, &mut c.preserve_recent_ratio] {
+        if !v.is_finite() || *v <= 0.0 { *v = 0.1; }
+        *v = clamp_f64(*v, 0.001, 0.999);
+    }
+    c.capsule_chars = c.capsule_chars.max(800);
+    c.duplicate_chars = c.duplicate_chars.max(40);
+    c.fold_min_messages = c.fold_min_messages.max(2);
+    c.fold_max_chars = c.fold_max_chars.max(4000);
+    c.summary_max_tokens = c.summary_max_tokens.max(128);
+    c.max_folds = c.max_folds.max(3);
+    cfg
+}
+
+pub fn validate_config(cfg: &Config) -> Result<()> {
+    let mut errors = Vec::new();
+    if !MODES.contains(&cfg.mode.as_str()) { errors.push(format!("mode must be plan|suggest|auto-edit|full-auto (got {})", cfg.mode)); }
+    if !["core", "all"].contains(&cfg.tool_pack.as_str()) { errors.push(format!("toolPack must be core|all (got {})", cfg.tool_pack)); }
+    for (name, v) in [("compactAt", cfg.context.compact_at), ("criticalAt", cfg.context.critical_at), ("target", cfg.context.target), ("deferGrowth", cfg.context.defer_growth), ("preserveRecentRatio", cfg.context.preserve_recent_ratio), ("foldBudgetRatio", cfg.context.fold_budget_ratio)] {
+        if !v.is_finite() || v <= 0.0 || v >= 1.0 { errors.push(format!("context.{name} must be between 0 and 1")); }
+    }
+    if cfg.context.critical_at <= cfg.context.compact_at { errors.push("context.criticalAt must be greater than context.compactAt".into()); }

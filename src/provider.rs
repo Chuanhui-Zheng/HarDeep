@@ -1124,3 +1124,39 @@ pub fn build_chat_body(model: &str, messages: &[Message], tools: Option<&[Value]
     Value::Object(body)
 }
 
+#[derive(Debug, Clone)]
+pub enum StreamEvent {
+    Reasoning(String),
+    Text(String),
+    ToolCallStart { index: usize, id: String, name: String },
+}
+#[derive(Debug, Clone)]
+pub struct RetryEvent { pub attempt: usize, pub max_retries: usize, pub delay_ms: u64, pub error: ProviderError }
+#[derive(Debug, Clone)]
+pub struct CompletionResult { pub message: Message, pub finish_reason: Option<String>, pub usage: Option<Usage>, pub ttft_ms: Option<u64>, pub request_started_at: u64 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoverAttempt { pub kind: String, pub code: Option<String>, pub status: Option<u16>, pub message: String }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoverResult { pub kind: String, pub models: Vec<String>, pub attempts: Vec<DiscoverAttempt> }
+
+pub async fn discover_provider(kind: &str, base_url: &str, api_key: &str, runtime: &ProviderRuntimeConfig) -> std::result::Result<DiscoverResult, ProviderError> {
+    if api_key.is_empty() && !is_local_base_url(base_url) {
+        return Err(ProviderError::new(format!("No API key configured for {base_url}. Add a key in onboarding or /provider.")).code("MISSING_API_KEY").status(401));
+    }
+    let candidates = if !kind.is_empty() && kind != "auto" { vec![kind.to_string()] } else { candidate_kinds_for_url(base_url) };
+    let mut attempts = Vec::new();
+    for cand in &candidates {
+        let mut client = ChatClient::new(cand, base_url, api_key, "");
+        client.max_retries = runtime.max_retries.min(1);
+        client.base_delay_ms = runtime.base_delay_ms.min(200);
+        client.max_delay_ms = runtime.max_delay_ms.min(1000);
+        match client.list_models().await {
+            Ok(models) => {
+                let mut ids: Vec<String> = models.iter().filter_map(|m| m.get("id").and_then(Value::as_str).map(String::from)).collect();
+                ids.sort(); ids.dedup();
+                return Ok(DiscoverResult { kind: cand.clone(), models: ids, attempts });
+            }
+            Err(e) => {
+                attempts.push(DiscoverAttempt { kind: cand.clone(), code: Some(e.code.clone()), status: e.status, message: e.message.clone() });
+                if kind != "auto" { return Err(e); }

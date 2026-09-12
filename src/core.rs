@@ -231,3 +231,16 @@ pub fn strip_ansi(text: &str) -> String {
     regex::Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").unwrap().replace_all(text, "").into_owned()
 }
 
+pub fn parse_args_line(line: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for ch in line.chars() {
+        if escaped { cur.push(ch); escaped = false; continue; }
+        if ch == '\\' && quote != Some('\'') { escaped = true; continue; }
+        if let Some(q) = quote {
+            if ch == q { quote = None; } else { cur.push(ch); }
+            continue;
+        }
+        if ch == '"' || ch == '\'' { quote = Some(ch); continue; }

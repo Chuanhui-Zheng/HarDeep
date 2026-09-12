@@ -560,3 +560,29 @@ pub fn to_gemini_request(body: &Value) -> Value {
     Value::Object(req)
 }
 pub fn gemini_finish_reason(reason: &str, has_tools: bool) -> Option<String> {
+    if has_tools { return Some("tool_calls".into()); }
+    if reason.is_empty() { return None; }
+    match reason {
+        "MAX_TOKENS" => Some("length".into()),
+        "STOP" => Some("stop".into()),
+        "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII" => Some("content_filter".into()),
+        other => Some(other.to_lowercase()),
+    }
+}
+pub fn canonical_gemini_usage(meta: &Value) -> Value {
+    let prompt = meta.get("promptTokenCount").and_then(Value::as_u64).unwrap_or(0);
+    let cand = meta.get("candidatesTokenCount").and_then(Value::as_u64).unwrap_or(0);
+    let thoughts = meta.get("thoughtsTokenCount").and_then(Value::as_u64).unwrap_or(0);
+    let cached = meta.get("cachedContentTokenCount").and_then(Value::as_u64);
+    let mut m = Map::new();
+    m.insert("prompt_tokens".into(), json!(prompt));
+    m.insert("completion_tokens".into(), json!(cand + thoughts));
+    m.insert("total_tokens".into(), json!(meta.get("totalTokenCount").and_then(Value::as_u64).unwrap_or(prompt + cand + thoughts)));
+    if let Some(c) = cached { m.insert("prompt_tokens_details".into(), json!({"cached_tokens": c})); }
+    if thoughts > 0 { m.insert("completion_tokens_details".into(), json!({"reasoning_tokens": thoughts})); }
+    Value::Object(m)
+}
+pub fn gemini_text_from_response(json_val: &Value) -> (Message, Option<String>, Value) {
+    let candidate = json_val.get("candidates").and_then(|c| c.get(0)).cloned().unwrap_or_else(|| json!({}));
+    let mut text = String::new(); let mut reasoning = String::new(); let mut calls = Vec::new();
+    if let Some(parts) = candidate.get("content").and_then(|c| c.get("parts")).and_then(Value::as_array) {

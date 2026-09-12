@@ -239,3 +239,35 @@ pub fn serialize_for_fold(messages: &[Message], max_chars: usize) -> (String, bo
     (sections.join("\n\n"), truncated)
 }
 pub fn build_fold_prompt(messages: &[Message], max_chars: usize) -> (String, String, bool) {
+    let (text, truncated) = serialize_for_fold(messages, max_chars);
+    let user = format!("Compress the following transcript segment. It will replace messages 0..{} in the active context.{} Some tail content was omitted for budget; summarize what is present.\n\n<transcript>\n{text}\n</transcript>", messages.len().saturating_sub(1), if truncated { "" } else { "" });
+    (FOLD_SYSTEM_PROMPT.into(), user, truncated)
+}
+pub fn extractive_fold(messages: &[Message], max_chars: usize) -> String {
+    let path_re = Regex::new(r#"(?:^|[\s"'`(])((?:\.?\.?\/)?(?:[\w.-]+\/)*[\w.-]+\.(?:js|mjs|cjs|ts|tsx|jsx|json|md|py|rs|go|java|rb|sh|yml|yaml|toml|css|html|sql|txt))(?:[\s"'`),:;]|$)"#).unwrap();
+    let mut objective = Vec::new(); let mut actions = Vec::new(); let mut evidence = Vec::new(); let mut paths = BTreeSet::new();
+    for m in messages {
+        match m.role.as_str() {
+            "user" => { let text: String = m.text().split_whitespace().collect::<Vec<_>>().join(" "); let text: String = truncate_end(&text, 260, "…"); if !text.is_empty() { objective.push(text); } }
+            "assistant" => {
+                if let Some(calls) = &m.tool_calls {
+                    for call in calls {
+                        let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or_else(|_| json!({}));
+                        let target = args.get("path").or_else(|| args.get("file")).or_else(|| args.get("pattern")).or_else(|| args.get("command")).or_else(|| args.get("url")).and_then(Value::as_str).unwrap_or("");
+                        actions.push(format!("{}({})", call.function.name, truncate_end(target, 120, "…")));
+                        for cap in path_re.captures_iter(target) { if let Some(p) = cap.get(1) { paths.insert(p.as_str().to_string()); } }
+                    }
+                }
+                if calls_empty(&m) {
+                    let text: String = truncate_end(&m.text().split_whitespace().collect::<Vec<_>>().join(" "), 260, "…");
+                    if !text.is_empty() { evidence.push(text); }
+                }
+            }
+            "tool" => {
+                let text = m.text();
+                for cap in path_re.captures_iter(&text) { if let Some(p) = cap.get(1) { paths.insert(p.as_str().to_string()); } }
+                let re = Regex::new(r"(?i)error|fail|exception|assert|exit code|passed|denied|not found").unwrap();
+                for line in text.split('\n').filter(|l| re.is_match(l)).take(3) {
+                    let line = truncate_end(&line.split_whitespace().collect::<Vec<_>>().join(" "), 200, "…");
+                    evidence.push(format!("{}: {line}", m.name.clone().unwrap_or_else(|| "tool".into())));
+                }

@@ -893,3 +893,33 @@ pub fn infer_model_info(provider: &str, model_id: &str, cfg: Option<&Config>) ->
         "deepseek-reasoner" => Some(("DeepSeek Reasoner", 131_072, 65_536, true, false, "high", vec!["high"], "DeepSeek Reasoner")),
         "claude-sonnet-4-5" => Some(("Claude Sonnet 4.5", 200_000, 64_000, true, false, "high", vec!["low", "high"], "Anthropic Claude model")),
         "gemini-2.5-pro" => Some(("Gemini 2.5 Pro", 1_048_576, 65_536, true, false, "high", vec!["low", "high"], "Google Gemini 2.5 Pro")),
+        "gemini-2.5-flash" => Some(("Gemini 2.5 Flash", 1_048_576, 65_536, true, false, "high", vec!["low", "high"], "Google Gemini 2.5 Flash")),
+        _ => None,
+    };
+    let mut info = if let Some((label, cw, mo, reasoning, supports, def, efforts, note)) = known {
+        ModelInfo { id: clean.clone(), label: label.into(), provider: provider.into(), context_window: cw, max_output: mo, reasoning, supports_effort: supports, default_effort: def.into(), efforts: efforts.into_iter().map(String::from).collect(), note: note.into() }
+    } else {
+        let lower = clean.to_lowercase();
+        let is_ds = lower.contains("deepseek");
+        let looks_v4 = is_ds && (lower.contains("v4") || lower.contains("flash"));
+        let is_claude = lower.contains("claude"); let is_gemini = lower.contains("gemini");
+        let reasoning = if is_ds { !lower.contains("chat") } else { is_claude || is_gemini };
+        let cw = if is_claude { 200_000 } else if is_gemini { 1_048_576 } else if looks_v4 { 1_000_000 } else { 131_072 };
+        let mo = if is_claude { 64_000 } else if is_gemini { 65_536 } else if looks_v4 { 65_536 } else { 16_384 };
+        let supports = is_ds && looks_v4;
+        let efforts = if reasoning { if supports { vec!["low", "high", "max"] } else { vec!["high"] } } else { vec!["off"] };
+        let def = if reasoning { if supports { "max" } else { "high" } } else { "off" };
+        ModelInfo { id: clean.clone(), label: clean.clone(), provider: provider.into(), context_window: cw, max_output: mo, reasoning, supports_effort: supports, default_effort: def.into(), efforts: efforts.into_iter().map(String::from).collect(), note: "Unlisted model: using conservative defaults; override contextWindow in config if needed".into() }
+    };
+    if let Some(cfg) = cfg {
+        let mut layers: Vec<Value> = Vec::new();
+        if let Some(v) = cfg.providers.get(provider).and_then(|p| p.model_meta.get(&clean)) { layers.push(v.clone()); }
+        if let Some(v) = cfg.models.get(&clean) { layers.push(v.clone()); }
+        if let Some(v) = cfg.extra.get("modelOverrides").and_then(|m| m.get(&clean)) { layers.push(v.clone()); }
+        for layer in layers {
+            if let Some(v) = layer.get("contextWindow").and_then(Value::as_u64) { if v > 0 { info.context_window = v; } }
+            if let Some(v) = layer.get("maxOutput").and_then(Value::as_u64) { if v > 0 { info.max_output = v; } }
+            if let Some(v) = layer.get("reasoning").and_then(Value::as_bool) { info.reasoning = v; }
+            if let Some(v) = layer.get("supportsEffort").and_then(Value::as_bool) { info.supports_effort = v; }
+            if let Some(v) = layer.get("defaultEffort").and_then(Value::as_str) { info.default_effort = v.into(); }
+            if let Some(arr) = layer.get("efforts").and_then(Value::as_array) { if !arr.is_empty() { info.efforts = arr.iter().filter_map(Value::as_str).map(String::from).collect(); } }

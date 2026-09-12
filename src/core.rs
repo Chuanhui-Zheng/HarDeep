@@ -100,3 +100,29 @@ pub fn parse_iso_to_secs(s: &str) -> Option<i64> {
     Some(total)
 }
 
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 } as i64;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+pub fn format_clock(iso: Option<&str>) -> String {
+    if let Some(s) = iso {
+        if s.len() >= 16 && s.as_bytes().get(13) == Some(&b':') {
+            return s.get(11..16).unwrap_or("--:--").to_string();
+        }
+    }
+    let (_, _, _, h, mi, _) = civil_from_unix(now_secs() as i64);
+    format!("{:02}:{:02}", h, mi)
+}
+
+pub fn sha256_hex(value: impl AsRef<[u8]>) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(value.as_ref());
+    hasher.finalize().iter().map(|b| format!("{:02x}", b)).collect()
+}
+pub fn short_hash(value: impl AsRef<[u8]>, length: usize) -> String {

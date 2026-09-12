@@ -205,3 +205,37 @@ pub fn serialize_for_fold(messages: &[Message], max_chars: usize) -> (String, bo
     for (i, m) in messages.iter().enumerate() {
         let mut parts: Vec<String> = Vec::new();
         match m.role.as_str() {
+            "user" => { parts.push(format!("[{i}] USER:")); parts.push(truncate_middle(&content_to_text(&m.content), per_message, "\n… [truncated] …\n")); }
+            "assistant" => {
+                parts.push(format!("[{i}] ASSISTANT:"));
+                if !m.content.is_null() && !m.text().is_empty() { parts.push(truncate_middle(&m.text(), per_message, "\n… [truncated] …\n")); }
+                if let Some(calls) = &m.tool_calls {
+                    if !calls.is_empty() {
+                        let labels = calls.iter().map(|c| format!("{}({})", c.function.name, safe_args(&c.function.arguments))).collect::<Vec<_>>().join(" | ");
+                        parts.push(format!("TOOL CALLS: {labels}"));
+                    }
+                }
+                if m.text().is_empty() && m.tool_calls.as_ref().map(|c| c.is_empty()).unwrap_or(true) {
+                    if let Some(r) = &m.reasoning_content { parts.push(format!("(reasoning only) {}", truncate_end(r, 1000.min(per_message), "…"))); }
+                }
+            }
+            "tool" => {
+                parts.push(format!("[{i}] TOOL RESULT {}{}:", m.name.clone().unwrap_or_default(), m.tool_call_id.as_ref().map(|id| format!(" ({id})")).unwrap_or_default()));
+                parts.push(truncate_middle(&m.text(), per_message.min(2400), "\n… [truncated] …\n"));
+            }
+            other => { parts.push(format!("[{i}] {}:", other.to_uppercase())); parts.push(truncate_middle(&m.text(), per_message, "\n… [truncated] …\n")); }
+        }
+        let block = parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n");
+        if used + block.len() + 2 > max_chars {
+            truncated = true;
+            let remaining = max_chars.saturating_sub(used + 80);
+            if remaining > 300 { sections.push(truncate_end(&block, remaining, "…")); }
+            sections.push(format!("[{} later messages omitted from this summary input]", messages.len() - i));
+            break;
+        }
+        used += block.len() + 2;
+        sections.push(block);
+    }
+    (sections.join("\n\n"), truncated)
+}
+pub fn build_fold_prompt(messages: &[Message], max_chars: usize) -> (String, String, bool) {

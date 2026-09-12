@@ -755,3 +755,37 @@ pub fn get_config_value<'a>(cfg: &'a Value, dotted: &str) -> Option<&'a Value> {
     Some(cur)
 }
 pub fn set_config_value(cfg: &mut Value, dotted: &str, value: Value) -> Result<Config> {
+    let parts: Vec<&str> = dotted.split('.').filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() { return Err(HarDeepError::with_code("Config key is required", "CONFIG", 2)); }
+    if parts.iter().any(|p| matches!(*p, "__proto__" | "prototype" | "constructor")) { return Err(HarDeepError::with_code("Unsafe config key", "CONFIG", 2)); }
+    let mut cur: &mut Value = &mut *cfg;
+    for part in &parts[..parts.len() - 1] {
+        if !cur.get(*part).map(Value::is_object).unwrap_or(false) { cur[*part] = json!({}); }
+        cur = cur.get_mut(*part).unwrap();
+    }
+    cur[parts[parts.len() - 1]] = value;
+    let normalized = normalize_config(cfg);
+    validate_config(&normalized)?;
+    Ok(normalized)
+}
+pub fn parse_config_value(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|_| json!(text))
+}
+
+pub fn read_auth(home: &Path) -> Result<Value> {
+    let raw = read_json_file(&home_paths(home).auth)?.unwrap_or_else(|| json!({}));
+    let mut v = if raw.is_object() { raw } else { json!({}) };
+    if !v.get("providers").map(Value::is_object).unwrap_or(false) { v["providers"] = json!({}); }
+    Ok(v)
+}
+pub fn write_auth(auth: &Value, home: &Path) -> Result<()> {
+    ensure_home(home)?;
+    atomic_write(&home_paths(home).auth, format!("{}\n", json_pretty(auth)).as_bytes(), 0o600)
+}
+pub fn set_provider_key(provider_id: &str, api_key: &str, home: &Path) -> Result<()> {
+    let mut auth = read_auth(home)?;
+    if !auth["providers"][provider_id].is_object() { auth["providers"][provider_id] = json!({}); }
+    auth["providers"][provider_id]["apiKey"] = json!(api_key);
+    write_auth(&auth, home)
+}
+pub fn remove_provider_key(provider_id: &str, home: &Path) -> Result<()> {

@@ -467,3 +467,39 @@ impl ContextEngine {
                 let chars = content.chars().count();
                 let lines = if chars == 0 { 0 } else { content.split('\n').count() };
                 let tool_name = out.name.clone().unwrap_or_else(|| "tool".into());
+                let mut handled = false;
+                if chars >= dup_chars {
+                    let digest = sha256_hex(&content);
+                    if let Some(previous) = seen.get(&digest) {
+                        let id = EvidenceStore::id_for(&content);
+                        self.evidence.put(&content, Some(&tool_name));
+                        let notice = render_duplicate_notice(&id, *previous, &tool_name, chars, lines);
+                        let before = estimate_message_tokens(&out);
+                        out.content = json!(notice);
+                        let after = estimate_message_tokens(&out);
+                        counters.deduped += 1;
+                        counters.dedupe_saved_tokens += before.saturating_sub(after);
+                        handled = true;
+                    } else {
+                        seen.insert(digest, i);
+                    }
+                }
+                if !handled && chars > capsule_chars {
+                    let id = EvidenceStore::id_for(&content);
+                    self.evidence.put(&content, Some(&tool_name));
+                    let capsule = render_capsule(&id, &content, &tool_name, chars, lines);
+                    let before = estimate_message_tokens(&out);
+                    out.content = json!(capsule);
+                    let after = estimate_message_tokens(&out);
+                    counters.capsules += 1;
+                    counters.capsule_saved_tokens += before.saturating_sub(after);
+                    entries.push(TailEntry { raw_index: i, raw_content: content, message: out.clone(), tokens: after });
+                    continue;
+                }
+            }
+            let tokens = estimate_message_tokens(&out);
+            entries.push(TailEntry { raw_index: i, raw_content: original.text(), message: out, tokens });
+        }
+        TransformResult { entries, counters }
+    }
+

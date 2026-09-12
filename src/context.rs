@@ -164,3 +164,27 @@ pub fn extract_key_lines(content: &str, max_lines: usize, max_chars: usize) -> S
     let mut seen = BTreeSet::new();
     for item in non_empty.iter().take(3) { if seen.insert(item.0) { picked.push(*item); } }
     for item in non_empty.iter().rev().take(3) { if seen.insert(item.0) { picked.push(*item); } }
+    let mut scored: Vec<(usize, &str, f64)> = non_empty.iter().enumerate().filter(|(_, (_, l))| key_re.is_match(l)).map(|(idx, (n, l))| {
+        let score = 10.0 + if l.chars().count() < 220 { 1.0 } else { 0.0 } + (idx as f64 / non_empty.len() as f64);
+        (*n, *l, score)
+    }).collect();
+    scored.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+    for (n, l, _) in scored { if picked.len() >= max_lines.saturating_sub(2) { break; } if seen.insert(n) { picked.push((n, l)); } }
+    picked.sort_by_key(|(n, _)| *n);
+    picked.truncate(max_lines);
+    let mut out = Vec::new(); let mut used = 0usize; let mut prev: Option<usize> = None;
+    for (n, line) in picked {
+        let prefix = if prev.map(|p| n > p + 1).unwrap_or(false) { "  …\n" } else { "" };
+        let rendered = format!("{}{}│ {}", prefix, format!("{:>4}", n), truncate_end(line, 360, "…"));
+        let rlen = rendered.chars().count();
+        if used + rlen + 1 > max_chars { break; }
+        out.push(rendered); used += rlen + 1; prev = Some(n);
+    }
+    out.join("\n")
+}
+pub fn render_capsule(id: &str, content: &str, tool_name: &str, chars: usize, lines: usize) -> String {
+    let status = describe_exit(content);
+    let key = extract_key_lines(content, 14, 1200);
+    format!("[evidence capsule {id}] tool={tool_name} status={status} chars={chars} lines={lines}\nkey lines (line│ text):\n{}\nfull output: {id} — call evidence_recall({{id:\"{id}\", query?: \"regex\", offset?: line, limit?: lines}}) to retrieve it.", if key.is_empty() { "(no notable lines)" } else { &key })
+}
+pub fn render_duplicate_notice(id: &str, first_index: usize, tool_name: &str, chars: usize, lines: usize) -> String {

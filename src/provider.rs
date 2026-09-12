@@ -1079,3 +1079,14 @@ impl ChatClient {
     }
 }
 
+fn model_of(body: &Value) -> &str { body.get("model").and_then(Value::as_str).unwrap_or("") }
+fn pseudo_random(attempt: usize) -> f64 {
+    let x = (now_ms() as u64) ^ (attempt as u64).wrapping_mul(0x9E3779B97F4A7C15);
+    0.5 + (((x % 1000) as f64) / 1000.0 - 0.5) * 0.2
+}
+fn status_text(status: u16) -> &'static str {
+    match status { 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 408 => "Request Timeout", 409 => "Conflict", 425 => "Too Early", 429 => "Too Many Requests", 500 => "Internal Server Error", 502 => "Bad Gateway", 503 => "Service Unavailable", 504 => "Gateway Timeout", _ => "Error" }
+}
+
+fn parse_openai_response(json_val: &Value, started: u128) -> CompletionResult {
+    if let Some(err) = json_val.get("error") {

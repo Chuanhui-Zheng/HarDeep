@@ -349,3 +349,18 @@ impl Default for ContextState {
     }
 }
 pub fn render_fold_message(fold: &Fold) -> String {
+    let kind = if fold.kind == "meta" { "meta chronicle" } else { "chronicle" };
+    format!("[{kind} {} · raw messages {}-{} · preserved context]\n{}", fold.id, fold.from + 1, fold.to, fold.summary)
+}
+fn fold_message(fold: &Fold) -> Message { Message::user(&render_fold_message(fold)) }
+fn fold_tokens(folds: &[Fold]) -> usize { folds.iter().map(|f| estimate_message_tokens(&fold_message(f))).sum() }
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LedgerThresholds { pub compact_at: f64, pub critical_at: f64, pub target: f64, pub defer_growth: f64, pub cache_aware: bool }
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LedgerCounts { pub raw_messages: usize, pub outbound_messages: usize, pub folded_messages: usize, pub folds: usize, pub capsules: usize, pub deduped: usize, pub reasoning_messages_dropped: usize }
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LedgerSavings { pub capsules: usize, pub deduped: usize, pub reasoning_dropped: usize, pub folded: usize }

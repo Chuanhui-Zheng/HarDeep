@@ -611,3 +611,25 @@ pub fn provider_kind_label(kind: &str) -> &'static str {
         _ => "Auto-detect",
     }
 }
+pub fn provider_kind_base_url(kind: &str) -> &'static str {
+    match kind {
+        "anthropic-compatible" => "https://api.anthropic.com",
+        "deepseek" => "https://api.deepseek.com",
+        "gemini" => "https://generativelanguage.googleapis.com",
+        _ => "",
+    }
+}
+pub fn provider_kind_key_env(kind: &str) -> &'static str {
+    match kind {
+        "anthropic-compatible" => "ANTHROPIC_API_KEY",
+        "deepseek" => "DEEPSEEK_API_KEY",
+        "gemini" => "GEMINI_API_KEY",
+        _ => "HARDEEP_API_KEY",
+    }
+}
+
+pub fn deep_merge(base: &mut Value, over: &Value) {
+    match (base, over) {
+        (Value::Object(b), Value::Object(o)) => {
+            for (k, v) in o {
+                if matches!(k.as_str(), "__proto__" | "prototype" | "constructor") { continue; }

@@ -760,3 +760,30 @@ impl ChatClient {
             let mut req = self.http.request(method.clone(), url);
             req = self.apply_headers(req, &headers);
             if let Some(b) = body { req = req.json(b); }
+            match req.send().await {
+                Ok(resp) => {
+                    if resp.status().is_success() { return Ok(resp); }
+                    let err = self.http_error(resp).await;
+                    let retry_after = err.retry_after_ms;
+                    let retryable = err.retryable;
+                    last_err = err;
+                    if !retryable || attempt >= self.max_retries { break; }
+                    let delay = compute_backoff(attempt as u32, self.base_delay_ms, self.max_delay_ms, 0.1, pseudo_random(attempt), retry_after);
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                }
+                Err(e) => {
+                    last_err = ProviderError::new(format!("Network error contacting {}: {e}", if self.provider.is_empty() { self.kind.clone() } else { self.provider.clone() })).code("NETWORK").retryable(true);
+                    if attempt >= self.max_retries { break; }
+                    let delay = compute_backoff(attempt as u32, self.base_delay_ms, self.max_delay_ms, 0.1, pseudo_random(attempt), None);
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                }
+            }
+        }
+        Err(last_err)
+    }
+
+    pub async fn list_models(&self) -> std::result::Result<Vec<Value>, ProviderError> {
+        let url = protocol_endpoint(&self.kind, &self.base_url, "models", "");
+        let resp = self.request_with_retry(reqwest::Method::GET, &url, None, false).await?;
+        let json_val: Value = resp.json().await.map_err(|e| ProviderError::new(format!("Malformed model list response: {e}")).code("INVALID_JSON"))?;
+        if let Some(err) = json_val.get("error") { return Err(ProviderError::new(err.get("message").and_then(Value::as_str).unwrap_or("Provider returned an error")).status(500)); }

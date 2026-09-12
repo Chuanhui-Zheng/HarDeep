@@ -485,3 +485,35 @@ fn gemini_parts(content: &Value) -> Vec<Value> {
             "text" => if let Some(t) = p.text { if !t.is_empty() { parts.push(json!({"text": t})); } },
             "image" => {
                 if let Some(data) = p.data { parts.push(json!({"inlineData": {"mimeType": p.mime_type.unwrap_or_else(|| "image/png".into()), "data": data}})); }
+                else if let Some(u) = p.url { if u.starts_with("http") { parts.push(json!({"fileData": {"mimeType": p.mime_type.unwrap_or_else(|| "image/jpeg".into()), "fileUri": u}})); } }
+            }
+            "file" => {
+                if let Some(data) = p.data { parts.push(json!({"inlineData": {"mimeType": p.mime_type.unwrap_or_else(|| "application/pdf".into()), "data": data}})); }
+                else { parts.push(json!({"text": format!("[document: {}]", p.name.unwrap_or_else(|| "document".into()))})); }
+            }
+            _ => {}
+        }
+    }
+    parts
+}
+pub fn to_gemini_request(body: &Value) -> Value {
+    let messages = body.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut system_chunks = Vec::new();
+    let mut contents: Vec<(String, Vec<Value>)> = Vec::new();
+    let mut tool_names: HashMap<String, String> = HashMap::new();
+    for msg in &messages {
+        let role = msg.get("role").and_then(Value::as_str).unwrap_or("user");
+        match role {
+            "system" => { let t = content_to_text(msg.get("content").unwrap_or(&Value::Null)); if !t.is_empty() { system_chunks.push(t); } }
+            "tool" => {
+                let id = msg.get("tool_call_id").and_then(Value::as_str).unwrap_or("");
+                let name = msg.get("name").and_then(Value::as_str).map(String::from).or_else(|| tool_names.get(id).cloned()).unwrap_or_else(|| "tool".into());
+                let text = content_to_text(msg.get("content").unwrap_or(&Value::Null));
+                let parsed: Value = serde_json::from_str(&text).ok().filter(Value::is_object).unwrap_or_else(|| json!({"result": text}));
+                let payload = if parsed.as_object().map(|m| m.is_empty()).unwrap_or(true) { json!({"result": text}) } else { parsed };
+                contents.push(("user".into(), vec![json!({"functionResponse": {"name": name, "response": payload}})]));
+            }
+            "assistant" => {
+                let mut parts = Vec::new();
+                let text = content_to_text(msg.get("content").unwrap_or(&Value::Null));
+                if !text.is_empty() { parts.push(json!({"text": text})); }

@@ -934,3 +934,28 @@ impl ChatClient {
                         if !t.is_empty() { text.push_str(t); if first_token_at.is_none() { first_token_at = Some(now_ms()); } emit(StreamEvent::Text(t.to_string())); }
                     }
                     if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
+                        for (fallback_idx, tc) in tcs.iter().enumerate() {
+                            let idx = tc.get("index").and_then(Value::as_u64).map(|v| v as usize).unwrap_or(fallback_idx);
+                            let entry = tool_map.entry(idx).or_insert((String::new(), String::new(), String::new()));
+                            if let Some(id) = tc.get("id").and_then(Value::as_str) { entry.0 = id.to_string(); }
+                            if let Some(f) = tc.get("function") {
+                                if let Some(n) = f.get("name").and_then(Value::as_str) { if entry.1.is_empty() { emit(StreamEvent::ToolCallStart { index: idx, id: entry.0.clone(), name: n.to_string() }); } entry.1.push_str(n); }
+                                if let Some(a) = f.get("arguments").and_then(Value::as_str) { entry.2.push_str(a); }
+                            }
+                        }
+                    }
+                    if let Some(fr) = choice.get("finish_reason").and_then(Value::as_str) { finish = Some(fr.to_string()); }
+                }
+            }
+        }
+        if !any && finish.is_none() { return Err(ProviderError::new("OpenAI stream closed without content").code("EMPTY_RESPONSE").retryable(true)); }
+        let mut msg = Message::new("assistant", json!(text));
+        if !reasoning.is_empty() { msg.reasoning_content = Some(reasoning); }
+        if !tool_map.is_empty() {
+            let calls: Vec<ToolCall> = tool_map.into_iter().map(|(idx, (id, name, args))| ToolCall { id: if id.is_empty() { make_tool_call_id(&name, &args, idx) } else { id }, kind: "function".into(), function: FunctionCall { name, arguments: if args.is_empty() { "{}".into() } else { args } } }).collect();
+            if finish.is_none() { finish = Some("tool_calls".into()); }
+            msg.tool_calls = Some(calls);
+        }
+        Ok(CompletionResult { message: msg, finish_reason: finish, usage: raw_usage.as_ref().and_then(normalize_usage), ttft_ms: first_token_at.map(|t| t.saturating_sub(started) as u64), request_started_at: started as u64 })
+    }
+    async fn consume_anthropic_stream<F: FnMut(StreamEvent)>(&self, resp: reqwest::Response, started: u128, emit: &mut F) -> std::result::Result<CompletionResult, ProviderError> {

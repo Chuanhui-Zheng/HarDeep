@@ -113,3 +113,17 @@ pub fn normalize_usage(raw: &Value) -> Option<Usage> {
     Some(Usage { input_tokens: input, output_tokens: output, total_tokens: total, cached_tokens: cached, cache_miss_tokens: miss, cache_hit_rate: rate, cache_reported: cache_read.is_some() || cache_miss_raw.is_some(), reasoning_tokens: reasoning, requests: None })
 }
 pub fn add_usage(a: Option<&Usage>, b: Option<&Usage>) -> Usage {
+    let mut r = a.cloned().unwrap_or_default();
+    if let Some(b) = b {
+        r.input_tokens += b.input_tokens; r.output_tokens += b.output_tokens; r.total_tokens += b.total_tokens;
+        r.cached_tokens += b.cached_tokens; r.cache_miss_tokens += b.cache_miss_tokens; r.reasoning_tokens += b.reasoning_tokens;
+        r.requests = Some(r.requests.unwrap_or(0) + 1);
+    }
+    r
+}
+pub fn effective_cost(u: &Usage) -> f64 {
+    let cached = u.cached_tokens as f64;
+    let miss = if u.cache_miss_tokens > 0 { u.cache_miss_tokens as f64 } else { (u.input_tokens as f64 - cached).max(0.0) };
+    cached * 0.1 + miss + u.output_tokens as f64 * 4.0
+}
+pub fn make_tool_call_id(name: &str, args: &str, index: usize) -> String {

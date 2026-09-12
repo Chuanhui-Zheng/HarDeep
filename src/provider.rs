@@ -409,3 +409,36 @@ pub fn to_anthropic_request(body: &Value) -> Value {
     req.insert("messages".into(), Value::Array(merged.into_iter().map(|(role, content)| json!({"role": role, "content": content})).collect()));
     req.insert("stream".into(), json!(body.get("stream").and_then(Value::as_bool).unwrap_or(false)));
     if !system_chunks.is_empty() { req.insert("system".into(), json!(system_chunks.join("\n\n"))); }
+    if let Some(tools) = body.get("tools").and_then(Value::as_array) {
+        if !tools.is_empty() {
+            let mapped: Vec<Value> = tools.iter().map(|t| {
+                let f = t.get("function").unwrap_or(t);
+                json!({"name": f.get("name").cloned().unwrap_or(json!("")), "description": f.get("description").cloned().unwrap_or(json!("")), "input_schema": f.get("parameters").cloned().unwrap_or(json!({"type": "object", "properties": {}}))})
+            }).collect();
+            req.insert("tools".into(), Value::Array(mapped));
+        }
+    }
+    if let Some(t) = body.get("temperature").filter(|v| !v.is_null()) { req.insert("temperature".into(), t.clone()); }
+    Value::Object(req)
+}
+
+pub fn anthropic_stop_reason(r: &str) -> String {
+    match r { "max_tokens" => "length", "tool_use" => "tool_calls", "stop_sequence" | "end_turn" => "stop", "refusal" => "content_filter", other => other }.into()
+}
+pub fn canonical_anthropic_usage(usage: &Value) -> Value {
+    let input = usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+    let cache_read = usage.get("cache_read_input_tokens").and_then(Value::as_u64);
+    let cache_create = usage.get("cache_creation_input_tokens").and_then(Value::as_u64);
+    let total_in = input + cache_read.unwrap_or(0) + cache_create.unwrap_or(0);
+    let out = usage.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+    let mut m = Map::new();
+    m.insert("prompt_tokens".into(), json!(total_in));
+    m.insert("completion_tokens".into(), json!(out));
+    m.insert("total_tokens".into(), json!(total_in + out));
+    if cache_read.is_some() || cache_create.is_some() {
+        m.insert("prompt_tokens_details".into(), json!({"cached_tokens": cache_read.unwrap_or(0)}));
+        m.insert("cache_creation_input_tokens".into(), json!(cache_create.unwrap_or(0)));
+    }
+    Value::Object(m)
+}
+pub fn anthropic_text_from_message(json_val: &Value) -> (Message, Option<String>, Value) {

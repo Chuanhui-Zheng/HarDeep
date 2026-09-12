@@ -651,3 +651,20 @@ fn parse_http_date_ms(s: &str) -> Option<u64> {
     // e.g. Wed, 21 Oct 2015 07:28:00 GMT
     let parts: Vec<&str> = s.split_whitespace().collect();
     if parts.len() < 5 { return None; }
+    let day: u32 = parts[1].parse().ok()?;
+    let month = match parts[2].to_lowercase().as_str() { "jan" => 1, "feb" => 2, "mar" => 3, "apr" => 4, "may" => 5, "jun" => 6, "jul" => 7, "aug" => 8, "sep" => 9, "oct" => 10, "nov" => 11, "dec" => 12, _ => return None };
+    let year: i64 = parts[3].parse().ok()?;
+    let hms: Vec<&str> = parts[4].split(':').collect();
+    if hms.len() != 3 { return None; }
+    let h: i64 = hms[0].parse().ok()?; let mi: i64 = hms[1].parse().ok()?; let se: i64 = hms[2].parse().ok()?;
+    // days_from_civil simplified
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if month > 2 { month as i64 - 3 } else { month as i64 + 9 };
+    let doy = (153 * mp + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    Some((days * 86400 + h * 3600 + mi * 60 + se).max(0) as u64 * 1000)
+}
+pub fn compute_backoff(attempt: u32, base_delay_ms: u64, max_delay_ms: u64, jitter: f64, random: f64, retry_after_ms: Option<u64>) -> u64 {

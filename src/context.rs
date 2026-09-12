@@ -413,3 +413,19 @@ pub trait Summarizer: Send + Sync {
 }
 
 #[derive(Clone)]
+pub struct ContextEngine {
+    pub info: ModelInfo,
+    pub opts: ContextConfig,
+    pub summary_cache: Option<SummaryCache>,
+    pub summarizer: Option<Arc<dyn Summarizer>>,
+    pub evidence: EvidenceStore,
+    pub state: ContextState,
+    pub summary_model: String,
+    pub budget: InputBudget,
+}
+#[derive(Clone)]
+struct TailEntry { raw_index: usize, raw_content: String, message: Message, tokens: usize }
+#[derive(Default)]
+struct TransformCounters { capsules: usize, deduped: usize, reasoning_messages_dropped: usize, reasoning_tokens_dropped: usize, capsule_saved_tokens: usize, dedupe_saved_tokens: usize }
+struct TransformResult { entries: Vec<TailEntry>, counters: TransformCounters }
+

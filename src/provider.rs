@@ -44,3 +44,19 @@ pub struct Message {
     #[serde(default)]
     pub content: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<ToolCall>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+impl Message {
+    pub fn new(role: &str, content: Value) -> Self { Self { role: role.into(), content, reasoning_content: None, tool_calls: None, tool_call_id: None, name: None } }
+    pub fn user(text: &str) -> Self { Self::new("user", json!(text)) }
+    pub fn system(text: &str) -> Self { Self::new("system", json!(text)) }
+    pub fn tool(call_id: &str, name: &str, content: &str) -> Self {
+        Self { role: "tool".into(), content: json!(content), reasoning_content: None, tool_calls: None, tool_call_id: Some(call_id.into()), name: Some(name.into()) }
+    }
+    pub fn text(&self) -> String { content_to_text(&self.content) }

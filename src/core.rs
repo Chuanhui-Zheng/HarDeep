@@ -717,3 +717,41 @@ pub fn sanitize_project_config(raw: &Value) -> Map<String, Value> {
         if !theme.is_empty() && theme.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') { out.insert("theme".into(), json!(theme)); }
     }
     if let Some(tp) = raw.get("toolPack").and_then(Value::as_str) {
+        if tp == "core" || tp == "all" { out.insert("toolPack".into(), json!(tp)); }
+    }
+    out
+}
+
+pub fn load_config(home: &Path, cwd: &Path, trusted: bool) -> Result<Config> {
+    let user = load_raw_user_config(home)?;
+    let mut merged = user.clone();
+    if trusted {
+        if let Some(p) = read_json_file(&project_paths(cwd).config)? {
+            let safe = sanitize_project_config(&p);
+            if !safe.is_empty() {
+                deep_merge(&mut merged, &Value::Object(safe));
+            }
+        }
+    }
+    let cfg = normalize_config(&merged);
+    validate_config(&cfg)?;
+    Ok(cfg)
+}
+
+pub fn save_config(cfg: &Config, home: &Path) -> Result<Config> {
+    ensure_home(home)?;
+    let value = serde_json::to_value(cfg).unwrap();
+    let normalized = normalize_config(&value);
+    validate_config(&normalized)?;
+    atomic_write(&home_paths(home).config, format!("{}\n", json_pretty(&serde_json::to_value(&normalized).unwrap())).as_bytes(), 0o600)?;
+    Ok(normalized)
+}
+
+pub fn get_config_value<'a>(cfg: &'a Value, dotted: &str) -> Option<&'a Value> {
+    let mut cur = cfg;
+    for part in dotted.split('.').filter(|p| !p.is_empty()) {
+        cur = cur.get(part)?;
+    }
+    Some(cur)
+}
+pub fn set_config_value(cfg: &mut Value, dotted: &str, value: Value) -> Result<Config> {

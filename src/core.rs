@@ -633,3 +633,37 @@ pub fn deep_merge(base: &mut Value, over: &Value) {
         (Value::Object(b), Value::Object(o)) => {
             for (k, v) in o {
                 if matches!(k.as_str(), "__proto__" | "prototype" | "constructor") { continue; }
+                if let Some(bv) = b.get_mut(k) {
+                    if bv.is_object() && v.is_object() { deep_merge(bv, v); } else { *bv = v.clone(); }
+                } else { b.insert(k.clone(), v.clone()); }
+            }
+        }
+        (b, o) => *b = o.clone(),
+    }
+}
+
+pub fn normalize_config(raw: &Value) -> Config {
+    let mut base = serde_json::to_value(Config::default()).unwrap();
+    deep_merge(&mut base, raw);
+    let mut cfg: Config = serde_json::from_value(base).unwrap_or_default();
+    // providers come from raw only; never invent one
+    let mut providers = BTreeMap::new();
+    if let Some(obj) = raw.get("providers").and_then(Value::as_object) {
+        for (id, v) in obj {
+            let id = id.trim().to_string();
+            if id.is_empty() || !v.is_object() { continue; }
+            let mut p: ProviderConfig = serde_json::from_value(v.clone()).unwrap_or_default();
+            if !PROVIDER_KINDS.contains(&p.kind.as_str()) { p.kind = "auto".into(); }
+            if p.label.is_empty() { p.label = provider_kind_label(&p.kind).into(); }
+            p.base_url = p.base_url.trim().trim_end_matches('/').to_string();
+            let mut models = Vec::new();
+            for m in &p.models {
+                let clean = m.rsplit_once('/').map(|(_, m)| m).unwrap_or(m).trim().to_string();
+                if !clean.is_empty() && !models.contains(&clean) { models.push(clean); }
+            }
+            p.models = models;
+            providers.insert(id, p);
+        }
+    }
+    cfg.providers = providers;
+    if !cfg.provider.is_empty() && !cfg.providers.contains_key(&cfg.provider) { cfg.provider.clear(); cfg.model.clear(); }

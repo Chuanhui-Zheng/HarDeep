@@ -1275,3 +1275,17 @@ impl SummaryCache {
         self.stats.lock().unwrap().size = store.len();
     }
     pub fn has(&self, key: &str) -> bool { self.store.lock().unwrap().contains_key(key) }
+    pub fn clear(&self, disk: bool) {
+        self.store.lock().unwrap().clear();
+        if disk { if let Some(dir) = &self.dir { if let Ok(rd) = fs::read_dir(dir) { for e in rd.flatten() { if e.path().extension().and_then(|s| s.to_str()) == Some("json") { let _ = fs::remove_file(e.path()); } } } } }
+    }
+    pub fn snapshot_stats(&self) -> SummaryCacheStats {
+        let mut st = self.stats.lock().unwrap().clone();
+        st.size = self.store.lock().unwrap().len();
+        st.max_entries = self.max_entries;
+        st
+    }
+    pub fn len(&self) -> usize { self.store.lock().unwrap().len() }
+}
+
+// pre-v0.9.0 baseline revision

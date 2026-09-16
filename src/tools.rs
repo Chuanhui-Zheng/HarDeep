@@ -54,3 +54,24 @@ pub fn normalize_rules(rules: &[ApprovalRule]) -> Vec<ApprovalRule> {
     }).collect()
 }
 fn rule_matches(rule: &ApprovalRule, tool: &str, target: &str) -> bool {
+    if rule.tool != "*" && rule.tool != tool { return false; }
+    let re = glob_to_regex(&rule.pattern, false);
+    re.is_match(target) || re.is_match(&format!("\"{target}\""))
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PolicyDecision { pub decision: String, pub reason: String }
+pub fn decide_policy(mode: &str, risk: &str, tool: &str, args: &Value, rules: &[ApprovalRule]) -> PolicyDecision {
+    let normalized = normalize_rules(rules);
+    let target = tool_target(tool, args);
+    if mode == "plan" {
+        if risk == "read" || risk == "meta" { return PolicyDecision { decision: "allow".into(), reason: "read-only plan mode".into() }; }
+        if risk == "agent" && tool == "agent" { return PolicyDecision { decision: "allow".into(), reason: "plan-mode subagents inherit the read-only ceiling".into() }; }
+        return PolicyDecision { decision: "deny".into(), reason: format!("plan mode is a hard read-only ceiling ({tool} is {risk})") };
+    }
+    let matches: Vec<&ApprovalRule> = normalized.iter().filter(|r| rule_matches(r, tool, &target)).collect();
+    if matches.iter().any(|r| r.decision == "deny") {
+        return PolicyDecision { decision: "deny".into(), reason: format!("denied by user rule for {tool} ({})", truncate_end(&target, 80, "…")) };
+    }
+    if risk == "read" || risk == "meta" { return PolicyDecision { decision: "allow".into(), reason: "read/meta capability".into() }; }
+    if risk == "agent" { return PolicyDecision { decision: "allow".into(), reason: "subagent orchestration".into() }; }
+    if matches.iter().any(|r| r.decision == "allow") { return PolicyDecision { decision: "allow".into(), reason: format!("pre-approved by user rule for {tool}") }; }

@@ -75,3 +75,19 @@ pub fn decide_policy(mode: &str, risk: &str, tool: &str, args: &Value, rules: &[
     if risk == "read" || risk == "meta" { return PolicyDecision { decision: "allow".into(), reason: "read/meta capability".into() }; }
     if risk == "agent" { return PolicyDecision { decision: "allow".into(), reason: "subagent orchestration".into() }; }
     if matches.iter().any(|r| r.decision == "allow") { return PolicyDecision { decision: "allow".into(), reason: format!("pre-approved by user rule for {tool}") }; }
+    if mode == "full-auto" { return PolicyDecision { decision: "allow".into(), reason: "full-auto mode".into() }; }
+    if mode == "auto-edit" && risk == "write" { return PolicyDecision { decision: "allow".into(), reason: "auto-edit workspace write".into() }; }
+    PolicyDecision { decision: "ask".into(), reason: format!("approval required in {mode} mode for {risk} action") }
+}
+
+// ── sandbox ─────────────────────────────────────────────────────────────
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SandboxDetection { pub backend: String, pub available: bool, pub path: Option<String> }
+pub fn detect_sandbox() -> SandboxDetection {
+    if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists() {
+        return SandboxDetection { backend: "seatbelt".into(), available: true, path: Some("/usr/bin/sandbox-exec".into()) };
+    }
+    if cfg!(target_os = "linux") {
+        let candidates = [std::env::var("HARDEEP_BWRAP").ok(), Some("/usr/bin/bwrap".into()), Some("/usr/local/bin/bwrap".into()), Some("/bin/bwrap".into())];
+        for cand in candidates.into_iter().flatten() {
+            if !cand.is_empty() && Path::new(&cand).exists() { return SandboxDetection { backend: "bubblewrap".into(), available: true, path: Some(cand) }; }

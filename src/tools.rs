@@ -91,3 +91,13 @@ pub fn detect_sandbox() -> SandboxDetection {
         let candidates = [std::env::var("HARDEEP_BWRAP").ok(), Some("/usr/bin/bwrap".into()), Some("/usr/local/bin/bwrap".into()), Some("/bin/bwrap".into())];
         for cand in candidates.into_iter().flatten() {
             if !cand.is_empty() && Path::new(&cand).exists() { return SandboxDetection { backend: "bubblewrap".into(), available: true, path: Some(cand) }; }
+        }
+    }
+    SandboxDetection { backend: "none".into(), available: false, path: None }
+}
+fn resolve_writable_path(cwd: &Path, p: &str) -> PathBuf {
+    let expanded = expand_tilde(p);
+    let abs = if expanded.is_absolute() { expanded } else { cwd.join(expanded) };
+    real_or_normal(&abs)
+}
+pub fn build_seatbelt_profile(cwd: &Path, network: bool, writable_paths: &[String]) -> String {

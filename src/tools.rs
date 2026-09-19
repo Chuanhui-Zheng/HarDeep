@@ -101,3 +101,30 @@ fn resolve_writable_path(cwd: &Path, p: &str) -> PathBuf {
     real_or_normal(&abs)
 }
 pub fn build_seatbelt_profile(cwd: &Path, network: bool, writable_paths: &[String]) -> String {
+    let root = real_or_normal(cwd);
+    let mut writes: Vec<PathBuf> = vec![root, PathBuf::from("/private/tmp"), PathBuf::from("/tmp")];
+    let tmp = std::env::temp_dir();
+    let real_tmp = fs::canonicalize(&tmp).unwrap_or(tmp);
+    writes.push(real_tmp);
+    for p in writable_paths { writes.push(resolve_writable_path(cwd, p)); }
+    let escaped = |p: &Path| p.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    let mut lines = vec!["(version 1)".to_string(), "(allow default)".into(), "(deny file-write*)".into()];
+    let subs = writes.iter().map(|p| format!("(subpath \"{}\")", escaped(p))).collect::<Vec<_>>().join(" ");
+    lines.push(format!("(allow file-write* {subs})"));
+    lines.push("(allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))".into());
+    if !network { lines.push("(deny network*)".into()); }
+    format!("{}\n", lines.join("\n"))
+}
+#[derive(Debug, Clone)]
+pub struct SandboxCommand { pub file: String, pub args: Vec<String>, pub backend: String, pub sandboxed: bool, pub network: bool, pub reason: Option<String> }
+pub fn shell_for_platform(platform: &str) -> (String, Vec<String>) {
+    if platform == "win32" {
+        let cmd = std::env::var("ComSpec").unwrap_or_else(|_| "cmd.exe".into());
+        (cmd, vec!["/d".into(), "/s".into(), "/c".into()])
+    } else if platform == "darwin" && Path::new("/bin/zsh").exists() {
+        ("/bin/zsh".into(), vec!["-lc".into()])
+    } else {
+        (std::env::var("SHELL").ok().filter(|s| ["/bin/zsh", "/bin/bash", "/bin/sh"].contains(&s.as_str())).unwrap_or_else(|| "/bin/sh".into()), vec!["-lc".into()])
+    }
+}
+pub fn build_sandboxed_command(command: &str, cwd: &Path, sandbox: &SandboxConfig) -> SandboxCommand {

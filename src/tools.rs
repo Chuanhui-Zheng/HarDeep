@@ -128,3 +128,14 @@ pub fn shell_for_platform(platform: &str) -> (String, Vec<String>) {
     }
 }
 pub fn build_sandboxed_command(command: &str, cwd: &Path, sandbox: &SandboxConfig) -> SandboxCommand {
+    let platform = if cfg!(target_os = "macos") { "darwin" } else if cfg!(target_os = "windows") { "win32" } else { "linux" };
+    let detection = detect_sandbox();
+    let (shell_file, shell_prefix) = shell_for_platform(platform);
+    let mut shell_args = shell_prefix; shell_args.push(command.to_string());
+    if !sandbox.enabled {
+        return SandboxCommand { file: shell_file, args: shell_args, backend: "none".into(), sandboxed: false, network: sandbox.network, reason: Some("sandbox disabled in configuration".into()) };
+    }
+    if !detection.available {
+        return SandboxCommand { file: shell_file, args: shell_args, backend: "none".into(), sandboxed: false, network: sandbox.network, reason: Some(format!("no OS sandbox backend on {platform}")) };
+    }
+    if detection.backend == "seatbelt" {

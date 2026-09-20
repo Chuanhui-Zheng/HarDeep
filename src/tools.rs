@@ -139,3 +139,23 @@ pub fn build_sandboxed_command(command: &str, cwd: &Path, sandbox: &SandboxConfi
         return SandboxCommand { file: shell_file, args: shell_args, backend: "none".into(), sandboxed: false, network: sandbox.network, reason: Some(format!("no OS sandbox backend on {platform}")) };
     }
     if detection.backend == "seatbelt" {
+        let profile = build_seatbelt_profile(cwd, sandbox.network, &sandbox.writable_paths);
+        let mut args = vec!["-p".into(), profile, shell_file.clone()]; args.extend(shell_args);
+        return SandboxCommand { file: detection.path.unwrap(), args, backend: "seatbelt".into(), sandboxed: true, network: sandbox.network, reason: None };
+    }
+    let root = real_or_normal(cwd);
+    let mut args = vec!["--die-with-parent".into(), "--ro-bind".into(), "/".into(), "/".into(), "--dev".into(), "/dev".into(), "--proc".into(), "/proc".into(), "--tmpfs".into(), "/tmp".into(), "--bind".into(), root.to_string_lossy().to_string(), root.to_string_lossy().to_string(), "--chdir".into(), root.to_string_lossy().to_string()];
+    for extra in &sandbox.writable_paths { let abs = resolve_writable_path(cwd, extra); args.extend(["--bind".into(), abs.to_string_lossy().to_string(), abs.to_string_lossy().to_string()]); }
+    if !sandbox.network { args.push("--unshare-net".into()); }
+    args.push("--".into()); args.push(shell_file); args.extend(shell_args);
+    SandboxCommand { file: detection.path.unwrap(), args, backend: "bubblewrap".into(), sandboxed: true, network: sandbox.network, reason: None }
+}
+pub fn probe_sandbox(cwd: &Path) -> SandboxDetection {
+    let mut det = detect_sandbox();
+    if !det.available { return det; }
+    let spec = build_sandboxed_command("printf hardeep-sandbox-ok", cwd, &SandboxConfig { enabled: true, network: false, writable_paths: vec![] });
+    let out = Command::new(&spec.file).args(&spec.args).current_dir(cwd).output();
+    det.available = out.map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("hardeep-sandbox-ok")).unwrap_or(false);
+    det
+}
+

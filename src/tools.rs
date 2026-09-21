@@ -200,3 +200,24 @@ pub async fn run_shell_command(file: &str, args: &[String], cwd: &Path, env: &BT
     let output = if text.chars().count() > max_output_chars { truncated = true; format!("{}\n[output truncated after {max_output_chars} characters]", text.chars().take(max_output_chars).collect::<String>()) } else { text };
     let signal = if out.status.code().is_none() { Some("signal".into()) } else { None };
     Ok(ShellResult { exit_code: out.status.code(), signal, timed_out: false, duration_ms: started.elapsed().as_millis() as u64, output, truncated, error: None })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskView { pub id: String, pub kind: String, pub command: String, pub label: String, pub session_id: Option<String>, pub status: String, pub exit_code: Option<i32>, pub signal: Option<String>, pub pid: Option<u32>, pub started_at: u64, pub ended_at: Option<u64>, pub error: Option<String>, pub truncated: bool, pub output_chars: usize }
+struct TaskState { view: TaskView, output: String, stopped: bool, done: bool }
+#[derive(Clone)]
+pub struct TaskManager {
+    max_output_chars: usize,
+    tasks: Arc<Mutex<BTreeMap<String, Arc<Mutex<TaskState>>>>>,
+    counter: Arc<Mutex<u64>>,
+}
+impl TaskManager {
+    pub fn new(max_output_chars: usize) -> Self { Self { max_output_chars, tasks: Arc::new(Mutex::new(BTreeMap::new())), counter: Arc::new(Mutex::new(0)) } }
+    pub fn spawn_bash(&self, command: &str, cwd: &Path, spec: &SandboxCommand, env: &BTreeMap<String, String>, session_id: Option<String>, label: Option<String>) -> TaskView {
+        let id = { let mut c = self.counter.lock().unwrap(); *c += 1; format!("task_{:02}", *c) };
+        let view = TaskView { id: id.clone(), kind: "bash".into(), command: command.into(), label: label.unwrap_or_else(|| command.lines().next().unwrap_or("").chars().take(80).collect()), session_id, status: "running".into(), exit_code: None, signal: None, pid: None, started_at: now_ms() as u64, ended_at: None, error: None, truncated: false, output_chars: 0 };
+        let state = Arc::new(Mutex::new(TaskState { view, output: String::new(), stopped: false, done: false }));
+        self.tasks.lock().unwrap().insert(id.clone(), state.clone());
+        let mut cmd = Command::new(&spec.file);
+        cmd.args(&spec.args).current_dir(cwd).env_clear().envs(env).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(unix)]

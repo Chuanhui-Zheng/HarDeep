@@ -159,3 +159,44 @@ pub fn probe_sandbox(cwd: &Path) -> SandboxDetection {
     det
 }
 
+// ── shell tasks ─────────────────────────────────────────────────────────
+pub fn tool_shell_env(base: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let secret_re = Regex::new(r"(?i)^(DEEPSEEK|OPENAI|OPENCODE|ANTHROPIC|HARDEEP|GEMINI|GROQ|MISTRAL|OPENROUTER|XAI)[A-Z0-9_]*?(KEY|TOKEN|SECRET)$").unwrap();
+    let mut env = BTreeMap::new();
+    for (k, v) in base { if secret_re.is_match(k) { continue; } if k == "HARDEEP_HOME" { env.insert(k.clone(), v.clone()); continue; } env.insert(k.clone(), v.clone()); }
+    env.insert("HARDEEP_AGENT".into(), "1".into());
+    env.insert("PAGER".into(), "cat".into());
+    env.insert("GIT_PAGER".into(), "cat".into());
+    env.entry("NO_COLOR".into()).or_insert_with(|| "1".into());
+    env
+}
+pub fn env_from_process() -> BTreeMap<String, String> { std::env::vars().collect() }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShellResult { pub exit_code: Option<i32>, pub signal: Option<String>, pub timed_out: bool, pub duration_ms: u64, pub output: String, pub truncated: bool, pub error: Option<String> }
+
+pub async fn run_shell_command(file: &str, args: &[String], cwd: &Path, env: &BTreeMap<String, String>, timeout_ms: u64, max_output_chars: usize) -> Result<ShellResult> {
+    let started = Instant::now();
+    let mut cmd = tokio::process::Command::new(file);
+    cmd.args(args).current_dir(cwd).env_clear().envs(env).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.as_std_mut().process_group(0);
+    }
+    let child = cmd.spawn().map_err(|e| HarDeepError::with_code(format!("Failed to run command: {e}"), "SPAWN_FAILED", 1))?;
+    let fut = child.wait_with_output();
+    let out = match tokio::time::timeout(Duration::from_millis(timeout_ms.max(1)), fut).await {
+        Ok(Ok(o)) => o,
+        Ok(Err(e)) => return Ok(ShellResult { exit_code: Some(127), signal: None, timed_out: false, duration_ms: started.elapsed().as_millis() as u64, output: String::new(), truncated: false, error: Some(e.to_string()) }),
+        Err(_) => {
+            return Ok(ShellResult { exit_code: Some(124), signal: None, timed_out: true, duration_ms: started.elapsed().as_millis() as u64, output: String::from_utf8_lossy(&[]).to_string(), truncated: false, error: Some(format!("timed out after {timeout_ms}ms")) });
+        }
+    };
+    let mut combined = Vec::new();
+    combined.extend_from_slice(&out.stdout); combined.extend_from_slice(&out.stderr);
+    let text = String::from_utf8_lossy(&combined).to_string();
+    let mut truncated = false;
+    let output = if text.chars().count() > max_output_chars { truncated = true; format!("{}\n[output truncated after {max_output_chars} characters]", text.chars().take(max_output_chars).collect::<String>()) } else { text };
+    let signal = if out.status.code().is_none() { Some("signal".into()) } else { None };
+    Ok(ShellResult { exit_code: out.status.code(), signal, timed_out: false, duration_ms: started.elapsed().as_millis() as u64, output, truncated, error: None })

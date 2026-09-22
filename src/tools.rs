@@ -257,3 +257,38 @@ impl TaskManager {
                     let st = st_err.clone();
                     std::thread::spawn(move || {
                         use std::io::Read;
+                        let mut buf = [0u8; 4096];
+                        loop {
+                            match s.read(&mut buf) {
+                                Ok(0) | Err(_) => break,
+                                Ok(n) => {
+                                    let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                                    append_task_output(&st, &text, max);
+                                }
+                            }
+                        }
+                    })
+                });
+                let st_wait = state.clone();
+                std::thread::spawn(move || {
+                    let status = child.wait();
+                    if let Some(h) = read_out { let _ = h.join(); }
+                    if let Some(h) = read_err { let _ = h.join(); }
+                    let mut st = st_wait.lock().unwrap();
+                    st.view.exit_code = status.as_ref().ok().and_then(|s| s.code());
+                    st.view.signal = if status.as_ref().map(|s| s.code().is_none()).unwrap_or(false) { Some("signal".into()) } else { None };
+                    if status.is_err() { st.view.error = Some(status.err().unwrap().to_string()); }
+                    st.view.status = if st.stopped { "stopped".into() } else if st.view.exit_code == Some(0) && st.view.error.is_none() { "done".into() } else { "failed".into() };
+                    st.view.ended_at = Some(now_ms() as u64);
+                    st.view.output_chars = st.output.chars().count();
+                    st.done = true;
+                });
+            }
+        }
+        let out = state.lock().unwrap().view.clone();
+        out
+    }
+    pub fn list(&self, session_id: Option<&str>) -> Vec<TaskView> {
+        self.tasks.lock().unwrap().values().filter_map(|s| { let st = s.lock().unwrap(); if session_id.map(|sid| st.view.session_id.as_deref() == Some(sid)).unwrap_or(true) { Some(st.view.clone()) } else { None } }).collect()
+    }
+    pub fn get(&self, id: &str) -> Option<TaskView> { self.tasks.lock().unwrap().get(id).map(|s| s.lock().unwrap().view.clone()) }

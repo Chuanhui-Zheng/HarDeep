@@ -221,3 +221,39 @@ impl TaskManager {
         let mut cmd = Command::new(&spec.file);
         cmd.args(&spec.args).current_dir(cwd).env_clear().envs(env).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        match cmd.spawn() {
+            Err(e) => {
+                let mut st = state.lock().unwrap();
+                st.view.status = "failed".into(); st.view.exit_code = Some(127); st.view.ended_at = Some(now_ms() as u64); st.view.error = Some(e.to_string()); st.done = true;
+            }
+            Ok(mut child) => {
+                state.lock().unwrap().view.pid = Some(child.id());
+                let stdout = child.stdout.take();
+                let stderr = child.stderr.take();
+                let max = self.max_output_chars;
+                let st_out = state.clone();
+                let read_out = stdout.map(|mut s| {
+                    let st = st_out.clone();
+                    std::thread::spawn(move || {
+                        use std::io::Read;
+                        let mut buf = [0u8; 4096];
+                        loop {
+                            match s.read(&mut buf) {
+                                Ok(0) | Err(_) => break,
+                                Ok(n) => {
+                                    let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                                    append_task_output(&st, &text, max);
+                                }
+                            }
+                        }
+                    })
+                });
+                let st_err = state.clone();
+                let read_err = stderr.map(|mut s| {
+                    let st = st_err.clone();
+                    std::thread::spawn(move || {
+                        use std::io::Read;

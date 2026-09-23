@@ -310,3 +310,14 @@ impl TaskManager {
         if st.done { return Some(st.view.clone()); }
         st.stopped = true;
         if let Some(pid) = st.view.pid {
+            #[cfg(unix)]
+            unsafe { libc::kill(-(pid as i32), libc::SIGTERM); }
+        }
+        Some(st.view.clone())
+    }
+    pub fn stop_all(&self) { for id in self.tasks.lock().unwrap().keys().cloned().collect::<Vec<_>>() { let _ = self.stop(&id); } }
+}
+fn append_task_output(state: &Arc<Mutex<TaskState>>, text: &str, max: usize) {
+    let mut st = state.lock().unwrap();
+    let cur = st.output.chars().count();
+    if cur < max { let room = max - cur; let room_chars = text.chars().count(); if room_chars > room { st.output.extend(text.chars().take(room)); st.view.truncated = true; } else { st.output.push_str(text); } }

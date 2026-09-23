@@ -292,3 +292,21 @@ impl TaskManager {
         self.tasks.lock().unwrap().values().filter_map(|s| { let st = s.lock().unwrap(); if session_id.map(|sid| st.view.session_id.as_deref() == Some(sid)).unwrap_or(true) { Some(st.view.clone()) } else { None } }).collect()
     }
     pub fn get(&self, id: &str) -> Option<TaskView> { self.tasks.lock().unwrap().get(id).map(|s| s.lock().unwrap().view.clone()) }
+    pub fn output_of(&self, id: &str) -> String { self.tasks.lock().unwrap().get(id).map(|s| s.lock().unwrap().output.clone()).unwrap_or_default() }
+    pub async fn wait(&self, id: &str, wait_ms: u64) -> Option<TaskView> {
+        let state = self.tasks.lock().unwrap().get(id).cloned()?;
+        let start = Instant::now();
+        loop {
+            {
+                let st = state.lock().unwrap();
+                if st.done || wait_ms == 0 || start.elapsed() >= Duration::from_millis(wait_ms) { return Some(st.view.clone()); }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    pub fn stop(&self, id: &str) -> Option<TaskView> {
+        let state = self.tasks.lock().unwrap().get(id).cloned()?;
+        let mut st = state.lock().unwrap();
+        if st.done { return Some(st.view.clone()); }
+        st.stopped = true;
+        if let Some(pid) = st.view.pid {

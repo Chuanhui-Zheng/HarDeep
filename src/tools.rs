@@ -321,3 +321,37 @@ fn append_task_output(state: &Arc<Mutex<TaskState>>, text: &str, max: usize) {
     let mut st = state.lock().unwrap();
     let cur = st.output.chars().count();
     if cur < max { let room = max - cur; let room_chars = text.chars().count(); if room_chars > room { st.output.extend(text.chars().take(room)); st.view.truncated = true; } else { st.output.push_str(text); } }
+    else { st.view.truncated = true; }
+    st.view.output_chars = st.output.chars().count();
+}
+
+// ── workspace helpers ───────────────────────────────────────────────────
+pub const IGNORED_DIRS: [&str; 16] = [".git", "node_modules", "dist", "build", "target", ".next", ".nuxt", ".venv", "venv", "coverage", ".cache", ".turbo", ".hardeep", "__pycache__", ".pytest_cache", ".DS_Store"];
+fn realpath_nearest(target: &Path) -> PathBuf {
+    if let Ok(p) = fs::canonicalize(target) { return p; }
+    let mut cur = target.to_path_buf();
+    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        if let Some(name) = cur.file_name() { suffix.push(name.to_os_string()); }
+        if !cur.pop() { break; }
+        if let Ok(mut base) = fs::canonicalize(&cur) {
+            for part in suffix.into_iter().rev() { base.push(part); }
+            return base;
+        }
+    }
+    normalize_path(target)
+}
+pub fn resolve_inside_workspace(cwd: &Path, input: &str, allow_root: bool, label: &str) -> Result<PathBuf> {
+    if input.trim().is_empty() { return Err(HarDeepError::with_code(format!("Missing {label}"), "INVALID_ARGS", 1)); }
+    let root = normalize_path(cwd);
+    let real_root = fs::canonicalize(&root).unwrap_or(root.clone());
+    let expanded = expand_tilde(input.trim());
+    let candidate = if expanded.is_absolute() { normalize_path(&expanded) } else { normalize_path(&root.join(expanded)) };
+    let real_candidate = realpath_nearest(&candidate);
+    if !is_path_inside(&real_root, &real_candidate) {
+        return Err(HarDeepError::with_code(format!("Path escapes the workspace: {input}"), "OUTSIDE_WORKSPACE", 1));
+    }
+    if !allow_root && real_candidate == real_root { return Err(HarDeepError::with_code("Refusing to operate on the workspace root itself", "INVALID_ARGS", 1)); }
+    Ok(candidate)
+}
+fn require_string(args: &Value, key: &str, allow_empty: bool, max_len: usize) -> Result<String> {

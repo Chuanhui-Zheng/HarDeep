@@ -373,3 +373,30 @@ pub fn walk_workspace(root: &Path, max_files: usize, max_depth: usize) -> WalkRe
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {
             if *truncated { return; }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if ignored.contains(name.as_str()) { continue; }
+            let full = dir.join(&name);
+            let Ok(meta) = fs::symlink_metadata(&full) else { continue; };
+            if meta.file_type().is_symlink() {
+                if let Ok(real) = fs::canonicalize(&full) {
+                    if is_path_inside(root, &real) && fs::metadata(&real).map(|m| m.is_file()).unwrap_or(false) {
+                        *visited += 1; if *visited > max_files { *truncated = true; return; }
+                        files.push(full);
+                    }
+                }
+                continue;
+            }
+            if meta.is_dir() { dirs.push(full.clone()); walk(&full, depth + 1, max_depth, max_files, ignored, root, files, dirs, visited, truncated); }
+            else if meta.is_file() { *visited += 1; if *visited > max_files { *truncated = true; return; } files.push(full); }
+        }
+    }
+    let root_real = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    walk(root, 0, max_depth, max_files, &ignored, &root_real, &mut files, &mut dirs, &mut visited, &mut truncated);
+    WalkResult { files, dirs, truncated }
+}
+
+pub fn read_file_tool(args: &Value, ctx: &ToolContext) -> Result<String> {
+    let path = args.get("path").and_then(Value::as_str).unwrap_or("");
+    let abs = resolve_inside_workspace(&ctx.cwd, path, true, "path")?;
+    let meta = fs::metadata(&abs).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { HarDeepError::with_code(format!("File not found: {path}"), "ENOENT", 1) } else { HarDeepError::new(format!("Cannot read {path}: {e}")) })?;
+    if meta.is_dir() { return Err(HarDeepError::with_code(format!("{path} is a directory; use list_dir or glob"), "IS_DIRECTORY", 1)); }

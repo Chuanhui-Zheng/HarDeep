@@ -355,3 +355,21 @@ pub fn resolve_inside_workspace(cwd: &Path, input: &str, allow_root: bool, label
     Ok(candidate)
 }
 fn require_string(args: &Value, key: &str, allow_empty: bool, max_len: usize) -> Result<String> {
+    let Some(v) = args.get(key).and_then(Value::as_str) else { return Err(HarDeepError::with_code(format!("\"{key}\" must be a string"), "INVALID_ARGS", 1)); };
+    if !allow_empty && v.trim().is_empty() { return Err(HarDeepError::with_code(format!("\"{key}\" must not be empty"), "INVALID_ARGS", 1)); }
+    if v.chars().count() > max_len { return Err(HarDeepError::with_code(format!("\"{key}\" is too long"), "INVALID_ARGS", 1)); }
+    Ok(v.to_string())
+}
+fn rel_display(cwd: &Path, abs: &Path) -> String { display_path(abs, cwd).replace('\\', "/") }
+fn is_probably_binary(buf: &[u8]) -> bool { buf.iter().take(8192).any(|b| *b == 0) }
+pub struct WalkResult { pub files: Vec<PathBuf>, pub dirs: Vec<PathBuf>, pub truncated: bool }
+pub fn walk_workspace(root: &Path, max_files: usize, max_depth: usize) -> WalkResult {
+    let mut files = Vec::new(); let mut dirs = Vec::new(); let mut visited = 0usize; let mut truncated = false;
+    let ignored: HashSet<&str> = IGNORED_DIRS.into_iter().collect();
+    fn walk(dir: &Path, depth: usize, max_depth: usize, max_files: usize, ignored: &HashSet<&str>, root: &Path, files: &mut Vec<PathBuf>, dirs: &mut Vec<PathBuf>, visited: &mut usize, truncated: &mut bool) {
+        if depth > max_depth || *truncated { return; }
+        let Ok(rd) = fs::read_dir(dir) else { return; };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            if *truncated { return; }

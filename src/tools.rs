@@ -418,3 +418,23 @@ pub fn read_file_tool(args: &Value, ctx: &ToolContext) -> Result<String> {
     let numbered = (start..=end).map(|n| format!("{:>width$}│ {}", n, lines[n - 1], width = width)).collect::<Vec<_>>().join("\n");
     let mut notes = Vec::new();
     if end < total { notes.push(format!("showing lines {start}-{end} of {total}; call read_file with start_line={} to continue", end + 1)); }
+    if start > 1 { notes.push(format!("started at line {start} of {total}")); }
+    Ok(format!("{rel} ({start}-{end}/{total})\n{numbered}{}", if notes.is_empty() { String::new() } else { format!("\n[{}]", notes.join("; ")) }))
+}
+fn snapshot(ctx: &ToolContext, abs: &Path) { if let Some(cb) = &ctx.checkpoint { cb(abs.to_path_buf()); } }
+fn note_change(ctx: &ToolContext, abs: &Path, action: &str) { if let Some(cb) = &ctx.note_change { cb(rel_display(&ctx.cwd, abs), action.to_string()); } }
+pub fn write_file_tool(args: &Value, ctx: &ToolContext) -> Result<String> {
+    let path = args.get("path").and_then(Value::as_str).unwrap_or("");
+    let abs = resolve_inside_workspace(&ctx.cwd, path, true, "path")?;
+    let content = require_string(args, "content", true, 2_000_000)?;
+    let meta = fs::metadata(&abs).ok();
+    if let Some(m) = &meta { if m.is_dir() { return Err(HarDeepError::with_code(format!("{path} is a directory"), "IS_DIRECTORY", 1)); } }
+    let existed = meta.is_some();
+    snapshot(ctx, &abs);
+    if let Some(parent) = abs.parent() { fs::create_dir_all(parent)?; }
+    fs::write(&abs, content.as_bytes())?;
+    note_change(ctx, &abs, if existed { "write" } else { "create" });
+    let lines = if content.is_empty() { 0 } else { content.trim_end_matches('\n').split('\n').count() };
+    Ok(format!("{} {} ({lines} lines, {} bytes).", if existed { "Overwrote" } else { "Created" }, rel_display(&ctx.cwd, &abs), content.len()))
+}
+pub fn edit_file_tool(args: &Value, ctx: &ToolContext) -> Result<String> {

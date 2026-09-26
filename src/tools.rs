@@ -400,3 +400,21 @@ pub fn read_file_tool(args: &Value, ctx: &ToolContext) -> Result<String> {
     let abs = resolve_inside_workspace(&ctx.cwd, path, true, "path")?;
     let meta = fs::metadata(&abs).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { HarDeepError::with_code(format!("File not found: {path}"), "ENOENT", 1) } else { HarDeepError::new(format!("Cannot read {path}: {e}")) })?;
     if meta.is_dir() { return Err(HarDeepError::with_code(format!("{path} is a directory; use list_dir or glob"), "IS_DIRECTORY", 1)); }
+    if meta.len() > 5_000_000 { return Err(HarDeepError::new(format!("File is too large to read whole ({} bytes). Use grep or read a smaller file.", meta.len()))); }
+    let buf = fs::read(&abs)?;
+    if is_probably_binary(&buf) { return Err(HarDeepError::new(format!("{path} looks like a binary file and cannot be read as text"))); }
+    let content = String::from_utf8_lossy(&buf).to_string();
+    let rel = rel_display(&ctx.cwd, &abs);
+    if content.is_empty() { return Ok(format!("{rel} (empty file)")); }
+    let mut lines: Vec<&str> = content.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
+    if lines.len() > 1 && lines.last() == Some(&"") { lines.pop(); }
+    let total = lines.len();
+    let start = args.get("start_line").or_else(|| args.get("offset")).and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
+    let requested_end = args.get("end_line").and_then(Value::as_u64).map(|v| v as usize).unwrap_or(total);
+    if requested_end < start { return Err(HarDeepError::with_code("\"end_line\" must be >= \"start_line\"", "INVALID_ARGS", 1)); }
+    let end = requested_end.min(start.saturating_add(1999)).min(total);
+    if start > total { return Ok(format!("{rel}: start_line {start} is past end of file ({total} lines)")); }
+    let width = end.to_string().len();
+    let numbered = (start..=end).map(|n| format!("{:>width$}│ {}", n, lines[n - 1], width = width)).collect::<Vec<_>>().join("\n");
+    let mut notes = Vec::new();
+    if end < total { notes.push(format!("showing lines {start}-{end} of {total}; call read_file with start_line={} to continue", end + 1)); }

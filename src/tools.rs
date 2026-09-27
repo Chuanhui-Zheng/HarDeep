@@ -475,3 +475,34 @@ pub fn list_dir_tool(args: &Value, ctx: &ToolContext) -> Result<String> {
     Ok(format!("{rel}/\n{}{}", rows.join("\n"), if total > 400 { format!("\n[showing first 400 of {total} entries]") } else { String::new() }))
 }
 pub fn glob_tool(args: &Value, ctx: &ToolContext) -> Result<String> {
+    let pattern = require_string(args, "pattern", false, 500)?;
+    let base = if let Some(p) = args.get("path").and_then(Value::as_str) { resolve_inside_workspace(&ctx.cwd, p, true, "path")? } else { normalize_path(&ctx.cwd) };
+    if !base.is_dir() { return Err(HarDeepError::with_code(format!("Search path is not a directory: {}", args.get("path").and_then(Value::as_str).unwrap_or("")), "NOT_DIRECTORY", 1)); }
+    let re = glob_to_regex(&normalize_search_glob(&pattern), true);
+    let walk = walk_workspace(&base, 20_000, 16);
+    let mut matches = Vec::new();
+    for file in walk.files {
+        let rel = file.strip_prefix(&base).unwrap_or(&file).to_string_lossy().replace('\\', "/");
+        if re.is_match(&rel) { matches.push(rel_display(&ctx.cwd, &file)); if matches.len() >= 300 { break; } }
+    }
+    if matches.is_empty() { return Ok(format!("No files matched {pattern}{}.", args.get("path").and_then(Value::as_str).map(|p| format!(" under {p}")).unwrap_or_default())); }
+    Ok(format!("Matched {}{} file{} for {pattern}:\n{}{}", matches.len(), if matches.len() >= 300 { "+" } else { "" }, if matches.len() == 1 { "" } else { "s" }, matches.join("\n"), if walk.truncated { "\n[workspace walk truncated]" } else { "" }))
+}
+pub fn grep_tool(args: &Value, ctx: &ToolContext) -> Result<String> {
+    let pattern = require_string(args, "pattern", false, 1000)?;
+    let ignore_case = args.get("ignore_case").and_then(Value::as_bool).unwrap_or(false);
+    let re = regex::RegexBuilder::new(&pattern).case_insensitive(ignore_case).build().map_err(|e| HarDeepError::with_code(format!("Invalid regular expression: {e}"), "INVALID_REGEX", 1))?;
+    let include = args.get("include").and_then(Value::as_str).map(|p| glob_to_regex(&normalize_search_glob(p), true));
+    let base = if let Some(p) = args.get("path").and_then(Value::as_str) { resolve_inside_workspace(&ctx.cwd, p, true, "path")? } else { normalize_path(&ctx.cwd) };
+    let meta = fs::metadata(&base).map_err(|_| HarDeepError::with_code(format!("Search path not found: {}", args.get("path").and_then(Value::as_str).unwrap_or("")), "ENOENT", 1))?;
+    let (search_base, file_list) = if meta.is_dir() { (base.clone(), walk_workspace(&base, 15_000, 16).files) } else { (base.parent().map(Path::to_path_buf).unwrap_or_else(|| base.clone()), vec![base.clone()]) };
+    let max_matches = args.get("max_matches").and_then(Value::as_u64).unwrap_or(80).clamp(1, 300) as usize;
+    let mut results = Vec::new(); let mut scanned = 0usize; let mut stopped = false;
+    for file in file_list {
+        if stopped { break; }
+        let rel = file.strip_prefix(&search_base).unwrap_or(&file).to_string_lossy().replace('\\', "/");
+        if let Some(re_inc) = &include { if !re_inc.is_match(&rel) && !re_inc.is_match(file.file_name().unwrap_or_default().to_string_lossy().as_ref()) { continue; } }
+        let Ok(m) = fs::metadata(&file) else { continue; };
+        if m.len() > 1_500_000 { continue; }
+        let Ok(buf) = fs::read(&file) else { continue; };
+        if is_probably_binary(&buf) { continue; }

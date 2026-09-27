@@ -438,3 +438,40 @@ pub fn write_file_tool(args: &Value, ctx: &ToolContext) -> Result<String> {
     Ok(format!("{} {} ({lines} lines, {} bytes).", if existed { "Overwrote" } else { "Created" }, rel_display(&ctx.cwd, &abs), content.len()))
 }
 pub fn edit_file_tool(args: &Value, ctx: &ToolContext) -> Result<String> {
+    let path = args.get("path").and_then(Value::as_str).unwrap_or("");
+    let abs = resolve_inside_workspace(&ctx.cwd, path, true, "path")?;
+    let old = require_string(args, "old_string", false, 2_000_000)?;
+    let new = require_string(args, "new_string", true, 2_000_000)?;
+    if old == new { return Err(HarDeepError::with_code("\"old_string\" and \"new_string\" are identical; nothing to change", "INVALID_ARGS", 1)); }
+    let content = fs::read_to_string(&abs).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { HarDeepError::with_code(format!("File not found: {path}"), "ENOENT", 1) } else { HarDeepError::new(format!("Cannot read {path}: {e}")) })?;
+    let occurrences = content.matches(&old).count();
+    if occurrences == 0 { return Err(HarDeepError::with_code(format!("old_string was not found in {path}. Read the file again; the text must match exactly, including whitespace."), "NO_MATCH", 1)); }
+    let replace_all = args.get("replace_all").and_then(Value::as_bool).unwrap_or(false);
+    if occurrences > 1 && !replace_all { return Err(HarDeepError::with_code(format!("old_string matches {occurrences} times in {path}. Add more context to make it unique or pass replace_all=true."), "AMBIGUOUS_MATCH", 1)); }
+    let replaced = if replace_all { occurrences } else { 1 };
+    let updated = if replace_all { content.replace(&old, &new) } else { content.replacen(&old, &new, 1) };
+    snapshot(ctx, &abs);
+    fs::write(&abs, updated.as_bytes())?;
+    note_change(ctx, &abs, "edit");
+    let old_lines = old.split('\n').count() as i64; let new_lines = new.split('\n').count() as i64;
+    let delta = (new_lines - old_lines) * replaced as i64;
+    Ok(format!("Edited {}: replaced {replaced} occurrence{} ({}{delta} lines).", rel_display(&ctx.cwd, &abs), if replaced == 1 { "" } else { "s" }, if delta >= 0 { "+" } else { "" }))
+}
+pub fn list_dir_tool(args: &Value, ctx: &ToolContext) -> Result<String> {
+    let path = args.get("path").and_then(Value::as_str).unwrap_or(".");
+    let abs = resolve_inside_workspace(&ctx.cwd, path, true, "path")?;
+    let rd = fs::read_dir(&abs).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { HarDeepError::with_code(format!("Directory not found: {path}"), "ENOENT", 1) } else { HarDeepError::new(format!("Cannot list {path}: {e}")) })?;
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.retain(|e| !IGNORED_DIRS.contains(&e.file_name().to_string_lossy().as_ref()));
+    entries.sort_by(|a, b| { let ad = a.file_type().map(|t| t.is_dir()).unwrap_or(false); let bd = b.file_type().map(|t| t.is_dir()).unwrap_or(false); bd.cmp(&ad).then_with(|| a.file_name().cmp(&b.file_name())) });
+    let total = entries.len();
+    let rows: Vec<String> = entries.into_iter().take(400).map(|e| {
+        let name = e.file_name().to_string_lossy().to_string();
+        let typ = if e.file_type().map(|t| t.is_dir()).unwrap_or(false) { "dir " } else if e.file_type().map(|t| t.is_symlink()).unwrap_or(false) { "link" } else { "file" };
+        format!("{typ}  {name}{}", if typ == "dir " { "/" } else { "" })
+    }).collect();
+    let rel = if abs == normalize_path(&ctx.cwd) { ".".into() } else { rel_display(&ctx.cwd, &abs) };
+    if rows.is_empty() { return Ok(format!("{rel}/ (empty)")); }
+    Ok(format!("{rel}/\n{}{}", rows.join("\n"), if total > 400 { format!("\n[showing first 400 of {total} entries]") } else { String::new() }))
+}
+pub fn glob_tool(args: &Value, ctx: &ToolContext) -> Result<String> {

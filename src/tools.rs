@@ -543,3 +543,38 @@ pub fn html_to_text(html: &str) -> String {
     s.split('\n').map(|l| l.trim()).collect::<Vec<_>>().join("\n").trim().to_string()
 }
 pub fn is_blocked_hostname(hostname: &str) -> bool {
+    let host = hostname.to_lowercase().trim_end_matches('.').to_string();
+    host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || host == "metadata.google.internal" || host == "metadata" || host == "0.0.0.0"
+}
+pub fn is_private_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr::*;
+    match ip {
+        V4(v4) => { let o = v4.octets(); o[0] == 0 || o[0] == 10 || o[0] == 127 || (o[0] == 169 && o[1] == 254) || (o[0] == 172 && (16..=31).contains(&o[1])) || (o[0] == 192 && o[1] == 168) || (o[0] == 100 && (64..=127).contains(&o[1])) || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) || o[0] >= 224 }
+        V6(v6) => { if v6.is_loopback() || v6.is_unspecified() { true } else { let seg = v6.segments(); (seg[0] & 0xfe00) == 0xfc00 || (seg[0] & 0xffc0) == 0xfe80 || (seg[0] & 0xff00) == 0xff00 || v6.to_ipv4_mapped().map(|v| is_private_ip(std::net::IpAddr::V4(v))).unwrap_or(false) } }
+    }
+}
+pub fn detect_image_mime(buf: &[u8], filename: &str) -> Option<&'static str> {
+    if buf.len() >= 8 && &buf[..4] == b"\x89PNG" { return Some("image/png"); }
+    if buf.len() >= 3 && buf[0] == 0xff && buf[1] == 0xd8 && buf[2] == 0xff { return Some("image/jpeg"); }
+    if buf.len() >= 12 && &buf[..4] == b"RIFF" && &buf[8..12] == b"WEBP" { return Some("image/webp"); }
+    if buf.len() >= 3 && &buf[..3] == b"GIF" { return Some("image/gif"); }
+    if buf.len() >= 2 && &buf[..2] == b"BM" { return Some("image/bmp"); }
+    let ext = Path::new(filename).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    match ext.as_str() { "png" => Some("image/png"), "jpg" | "jpeg" => Some("image/jpeg"), "webp" => Some("image/webp"), "gif" => Some("image/gif"), "bmp" => Some("image/bmp"), "tif" | "tiff" => Some("image/tiff"), "heic" => Some("image/heic"), _ => None }
+}
+
+fn run_external(cmd: &str, args: &[String], _timeout_ms: u64) -> Option<(bool, i32, String, String)> {
+    match Command::new(cmd).args(args).stdin(Stdio::null()).output() {
+        Ok(out) => Some((true, out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string())),
+        Err(_) => None,
+    }
+}
+pub fn ocr_document(path: &str, ctx: &ToolContext) -> Result<String> {
+    let abs = resolve_inside_workspace(&ctx.cwd, path, true, "path")?;
+    let meta = fs::metadata(&abs).map_err(|_| HarDeepError::with_code(format!("File not found: {path}"), "ENOENT", 1))?;
+    let max_doc = ctx.multimodal.max_document_bytes.max(1);
+    if meta.len() as usize > max_doc { return Err(HarDeepError::new(format!("Document is too large ({} bytes > {max_doc} byte limit)", meta.len()))); }
+    let ext = abs.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    let rel = rel_display(&ctx.cwd, &abs);
+    let text_exts = ["txt", "md", "markdown", "csv", "tsv", "json", "yaml", "yml", "log", "xml", "html", "htm", "rst"];
+    if text_exts.contains(&ext.as_str()) {

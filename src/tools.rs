@@ -506,3 +506,40 @@ pub fn grep_tool(args: &Value, ctx: &ToolContext) -> Result<String> {
         if m.len() > 1_500_000 { continue; }
         let Ok(buf) = fs::read(&file) else { continue; };
         if is_probably_binary(&buf) { continue; }
+        scanned += 1;
+        let content = String::from_utf8_lossy(&buf);
+        for (i, line) in content.split('\n').enumerate() {
+            let line = line.trim_end_matches('\r');
+            let line = if line.chars().count() > 2000 { line.chars().take(2000).collect::<String>() } else { line.to_string() };
+            if re.is_match(&line) {
+                results.push(format!("{}:{}: {}", rel_display(&ctx.cwd, &file), i + 1, truncate_end(line.trim(), 320, "…")));
+                if results.len() >= max_matches { stopped = true; break; }
+            }
+        }
+    }
+    if results.is_empty() { return Ok(format!("No matches for /{pattern}/ ({scanned} text files scanned).")); }
+    Ok(format!("{}{}", results.join("\n"), if stopped { format!("\n[stopped at {max_matches} matches; narrow the pattern or path for more precision]") } else { String::new() }))
+}
+
+// ── research / multimodal / ocr ─────────────────────────────────────────
+pub fn html_to_text(html: &str) -> String {
+    let mut s = html.to_string();
+    s = Regex::new(r"(?is)<!--.*?-->").unwrap().replace_all(&s, " ").into_owned();
+    for tag in ["script", "style", "noscript", "svg", "template"] {
+        let pat = format!(r"(?is)<{tag}[^>]*>.*?</{tag}>");
+        s = Regex::new(&pat).unwrap().replace_all(&s, " ").into_owned();
+    }
+    s = Regex::new(r"(?i)<(?:br|hr)\s*/?>").unwrap().replace_all(&s, "\n").into_owned();
+    s = Regex::new(r"(?i)</(?:p|div|section|article|header|footer|li|tr|h[1-6]|pre|blockquote)>").unwrap().replace_all(&s, "\n").into_owned();
+    s = Regex::new(r"(?i)<li[^>]*>").unwrap().replace_all(&s, "- ").into_owned();
+    s = Regex::new(r"<[^>]+>").unwrap().replace_all(&s, " ").into_owned();
+    for (a, b) in [("&nbsp;", " "), ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'")] { s = s.replace(a, b); }
+    let dec_re = Regex::new(r"&#x([0-9a-fA-F]+);").unwrap();
+    s = dec_re.replace_all(&s, |caps: &regex::Captures| u32::from_str_radix(&caps[1], 16).ok().and_then(char::from_u32).map(|c| c.to_string()).unwrap_or_default()).into_owned();
+    let dec_re2 = Regex::new(r"&#(\d+);").unwrap();
+    s = dec_re2.replace_all(&s, |caps: &regex::Captures| caps[1].parse::<u32>().ok().and_then(char::from_u32).map(|c| c.to_string()).unwrap_or_default()).into_owned();
+    s = Regex::new(r"[ \t\f\v]+").unwrap().replace_all(&s, " ").into_owned();
+    s = Regex::new(r"\n\s*\n\s*\n+").unwrap().replace_all(&s, "\n\n").into_owned();
+    s.split('\n').map(|l| l.trim()).collect::<Vec<_>>().join("\n").trim().to_string()
+}
+pub fn is_blocked_hostname(hostname: &str) -> bool {

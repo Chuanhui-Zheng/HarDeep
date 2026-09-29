@@ -639,3 +639,38 @@ pub async fn web_fetch_url(url: &str, max_chars: usize, timeout_ms: u64) -> Resu
 pub struct ApprovalRequest { pub tool: String, pub args: Value, pub risk: String, pub reason: String, pub target: String, pub session_id: String }
 #[derive(Debug, Clone, PartialEq)]
 pub enum ApprovalDecision { AllowOnce, AllowExact, AllowSession, Deny }
+impl ApprovalDecision {
+    pub fn allowed(&self) -> bool { !matches!(self, ApprovalDecision::Deny) }
+    pub fn from_str(s: &str) -> Self { match s { "allow_exact" => Self::AllowExact, "allow_session" => Self::AllowSession, "allow_once" | "allow" | "true" => Self::AllowOnce, _ => Self::Deny } }
+}
+
+#[derive(Clone)]
+pub struct ToolContext {
+    pub cwd: PathBuf,
+    pub home: PathBuf,
+    pub session_id: String,
+    pub turn_id: Option<String>,
+    pub mode: String,
+    pub trusted: bool,
+    pub rules: Vec<ApprovalRule>,
+    pub sandbox: SandboxConfig,
+    pub env: BTreeMap<String, String>,
+    pub platform: String,
+    pub tasks: Option<Arc<TaskManager>>,
+    pub evidence: EvidenceStore,
+    pub memory: Option<Arc<MemoryStore>>,
+    pub skills: Option<Arc<SkillStore>>,
+    pub mcp: Option<Arc<crate::mcp::McpManager>>,
+    pub multimodal: MultimodalConfig,
+    pub plan: Arc<Mutex<Vec<Value>>>,
+    pub checkpoint: Option<Arc<dyn Fn(PathBuf) + Send + Sync>>,
+    pub note_change: Option<Arc<dyn Fn(String, String) + Send + Sync>>,
+    pub set_plan: Option<Arc<dyn Fn(Vec<Value>) + Send + Sync>>,
+    pub approve: Option<ApproveFn>,
+    pub spawn_subagent: Option<Arc<dyn Fn(String, String) -> BoxFuture<Result<String>> + Send + Sync>>,
+    pub run_workflow: Option<Arc<dyn Fn(String, String) -> BoxFuture<Result<String>> + Send + Sync>>,
+    pub max_subagent_depth: usize,
+    pub depth: usize,
+    pub allowed_tools: Option<Arc<HashSet<String>>>,
+}
+impl ToolContext {

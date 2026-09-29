@@ -611,3 +611,31 @@ pub fn ocr_document(path: &str, ctx: &ToolContext) -> Result<String> {
     Err(HarDeepError::with_code(format!("Unsupported OCR document type: {path}"), "UNSUPPORTED_DOCUMENT", 1))
 }
 
+pub async fn web_fetch_url(url: &str, max_chars: usize, timeout_ms: u64) -> Result<String> {
+    let parsed = url::Url::parse(url).map_err(|_| HarDeepError::with_code(format!("Invalid URL: {url}"), "INVALID_URL", 1))?;
+    if !matches!(parsed.scheme(), "http" | "https") { return Err(HarDeepError::with_code("web_fetch only supports http and https URLs", "INVALID_URL", 1)); }
+    if !parsed.username().is_empty() || parsed.password().is_some() { return Err(HarDeepError::with_code("URLs with embedded credentials are not allowed", "INVALID_URL", 1)); }
+    let host = parsed.host_str().unwrap_or("");
+    if is_blocked_hostname(host) { return Err(HarDeepError::with_code(format!("Refusing to fetch local/private host: {host}"), "SSRF_BLOCKED", 1)); }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() { if is_private_ip(ip) { return Err(HarDeepError::with_code(format!("Refusing to fetch private address: {host}"), "SSRF_BLOCKED", 1)); } }
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    let addrs: Vec<_> = tokio::time::timeout(Duration::from_secs(5), tokio::net::lookup_host((host, port))).await.map_err(|_| HarDeepError::with_code(format!("Could not resolve {host}: timeout"), "DNS_FAILED", 1))?.map_err(|e| HarDeepError::with_code(format!("Could not resolve {host}: {e}"), "DNS_FAILED", 1))?.collect();
+    if addrs.is_empty() { return Err(HarDeepError::with_code(format!("Could not resolve {host}"), "DNS_FAILED", 1)); }
+    for a in &addrs { if is_private_ip(a.ip()) { return Err(HarDeepError::with_code(format!("Refusing to fetch {host}: it resolves to private address {}", a.ip()), "SSRF_BLOCKED", 1)); } }
+    let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_millis(timeout_ms.clamp(1000, 120_000))).build().map_err(|e| HarDeepError::new(e.to_string()))?;
+    let resp = client.get(parsed.clone()).header("User-Agent", format!("Mozilla/5.0 (compatible; HarDeep/{}; +https://github.com/Chuanhui-Zheng/HarDeep)", VERSION)).header("Accept", "text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5").send().await.map_err(|e| HarDeepError::with_code(format!("web_fetch failed: {e}"), "FETCH_FAILED", 1))?;
+    let status = resp.status();
+    if !status.is_success() { return Err(HarDeepError::with_code(format!("HTTP {}", status.as_u16()), "HTTP_ERROR", 1)); }
+    let ctype = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("application/octet-stream").to_string();
+    if !Regex::new(r"(?i)text/|json|xml|javascript|html").unwrap().is_match(&ctype) { return Err(HarDeepError::with_code(format!("Unsupported content type: {ctype}"), "UNSUPPORTED_CONTENT", 1)); }
+    let raw: String = resp.text().await.unwrap_or_default().chars().take(1_500_000).collect();
+    let text = if ctype.to_lowercase().contains("html") { html_to_text(&raw) } else { raw.trim().to_string() };
+    let clipped = if text.chars().count() > max_chars { format!("{}\n[truncated to {max_chars} chars]", text.chars().take(max_chars).collect::<String>()) } else { text };
+    Ok(format!("URL: {}\nStatus: {}\nContent-Type: {ctype}\n---\n{}", parsed, status.as_u16(), if clipped.is_empty() { "(empty body)".into() } else { clipped }))
+}
+
+// ── ToolContext / ToolRegistry ──────────────────────────────────────────
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApprovalRequest { pub tool: String, pub args: Value, pub risk: String, pub reason: String, pub target: String, pub session_id: String }
+#[derive(Debug, Clone, PartialEq)]
+pub enum ApprovalDecision { AllowOnce, AllowExact, AllowSession, Deny }

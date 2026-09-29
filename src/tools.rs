@@ -578,3 +578,36 @@ pub fn ocr_document(path: &str, ctx: &ToolContext) -> Result<String> {
     let rel = rel_display(&ctx.cwd, &abs);
     let text_exts = ["txt", "md", "markdown", "csv", "tsv", "json", "yaml", "yml", "log", "xml", "html", "htm", "rst"];
     if text_exts.contains(&ext.as_str()) {
+        let text = fs::read_to_string(&abs).unwrap_or_default();
+        return Ok(format!("[ocr · {rel} · plain text]\n{}", text.trim()));
+    }
+    let swift_src = include_str!("ocr-native.swift");
+    let image_exts = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "heic", "gif"];
+    let run_vision = |file: &Path| -> Option<String> {
+        if !cfg!(target_os = "macos") { return None; }
+        let tmp = std::env::temp_dir().join(format!("hardeep-ocr-{}.swift", std::process::id()));
+        let _ = fs::write(&tmp, swift_src);
+        let args = vec![tmp.to_string_lossy().to_string(), file.to_string_lossy().to_string()];
+        let r = run_external("swift", &args, 180_000);
+        let _ = fs::remove_file(&tmp);
+        match r { Some((true, 0, out, _)) if !out.trim().is_empty() => Some(out.trim().to_string()), _ => None }
+    };
+    let run_tesseract = |file: &Path| -> Option<String> {
+        let args = vec![file.to_string_lossy().to_string(), "stdout".into(), "--psm".into(), "3".into()];
+        match run_external("tesseract", &args, 120_000) { Some((true, 0, out, _)) if !out.trim().is_empty() => Some(out.trim().to_string()), _ => None }
+    };
+    if image_exts.contains(&ext.as_str()) {
+        if let Some(t) = run_vision(&abs) { return Ok(format!("[ocr · {rel} · macOS Vision]\n{t}")); }
+        if let Some(t) = run_tesseract(&abs) { return Ok(format!("[ocr · {rel} · tesseract]\n{t}")); }
+        return Err(HarDeepError::with_code(format!("OCR failed for {path}: install tesseract or run on macOS with Swift/Vision available"), "OCR_FAILED", 1));
+    }
+    if ext == "pdf" {
+        if let Some((true, 0, out, _)) = run_external("pdftotext", &["-layout".into(), abs.to_string_lossy().to_string(), "-".into()], 120_000) {
+            if out.trim().len() > 20 { return Ok(format!("[ocr · {rel} · pdftotext (text layer)]\n{}", out.trim())); }
+        }
+        if let Some(t) = run_vision(&abs) { return Ok(format!("[ocr · {rel} · macOS Vision (PDFKit)]\n{t}")); }
+        return Err(HarDeepError::with_code(format!("OCR failed for PDF {path}: pdftotext and macOS Vision unavailable"), "OCR_FAILED", 1));
+    }
+    Err(HarDeepError::with_code(format!("Unsupported OCR document type: {path}"), "UNSUPPORTED_DOCUMENT", 1))
+}
+

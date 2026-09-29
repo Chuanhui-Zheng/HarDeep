@@ -674,3 +674,13 @@ pub struct ToolContext {
     pub allowed_tools: Option<Arc<HashSet<String>>>,
 }
 impl ToolContext {
+    pub fn minimal(cwd: &Path, home: &Path, mode: &str) -> Self {
+        Self { cwd: normalize_path(cwd), home: home.to_path_buf(), session_id: "ses_test".into(), turn_id: None, mode: mode.into(), trusted: true, rules: vec![], sandbox: SandboxConfig { enabled: false, ..Default::default() }, env: env_from_process(), platform: std::env::consts::OS.to_string(), tasks: Some(Arc::new(TaskManager::new(250_000))), evidence: EvidenceStore::new(None), memory: None, skills: None, mcp: None, multimodal: MultimodalConfig::default(), plan: Arc::new(Mutex::new(vec![])), checkpoint: None, note_change: None, set_plan: None, approve: None, spawn_subagent: None, run_workflow: None, max_subagent_depth: 1, depth: 0, allowed_tools: None }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum ToolOutput { Text(String), Multimodal { text: String, images: Vec<String>, meta: Value } }
+impl ToolOutput {
+    pub fn text(&self) -> String { match self { ToolOutput::Text(s) => s.clone(), ToolOutput::Multimodal { text, .. } => text.clone() } }
+    pub fn to_value(&self) -> Value { match self { ToolOutput::Text(s) => json!(s), ToolOutput::Multimodal { text, images, meta } => json!({"__multimodal": true, "text": text, "images": images, "meta": meta}) } }

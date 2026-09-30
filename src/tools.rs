@@ -731,3 +731,26 @@ impl ToolRegistry {
     pub async fn execute(&self, name: &str, raw_args: &Value, ctx: &ToolContext) -> Result<ToolOutput> {
         let Some(def) = self.tools.get(name).cloned() else { return Err(HarDeepError::with_code(format!("Unknown tool: {name}"), "UNKNOWN_TOOL", 1)); };
         if let Some(allowed) = &ctx.allowed_tools { if !allowed.contains(name) { return Err(HarDeepError::with_code(format!("Tool \"{name}\" is not enabled for this session's tool pack"), "PERMISSION_DENIED", 3)); } }
+        let args: Value = match raw_args {
+            Value::Null => json!({}),
+            Value::String(s) if s.is_empty() => json!({}),
+            Value::String(s) => serde_json::from_str(s).map_err(|e| HarDeepError::with_code(format!("Invalid JSON arguments for {name}: {e}"), "INVALID_JSON", 1))?,
+            other => other.clone(),
+        };
+        if !args.is_object() { return Err(HarDeepError::with_code(format!("Arguments for {name} must be a JSON object"), "INVALID_ARGS", 1)); }
+        let decision = decide_policy(&ctx.mode, &def.risk, name, &args, &ctx.rules);
+        if decision.decision == "deny" { return Err(HarDeepError::with_code(format!("{name}: {}", decision.reason), "PERMISSION_DENIED", 3)); }
+        if decision.decision == "ask" {
+            let Some(approve) = &ctx.approve else { return Err(HarDeepError::with_code(format!("{name} needs approval ({}), but no interactive approver is available. Use full-auto, pass --yolo, or add an approval rule.", decision.reason), "PERMISSION_DENIED", 3)); };
+            let res = approve(ApprovalRequest { tool: name.into(), args: args.clone(), risk: def.risk.clone(), reason: decision.reason.clone(), target: tool_target(name, &args), session_id: ctx.session_id.clone() }).await;
+            if !res.allowed() { return Err(HarDeepError::with_code(format!("Approval denied for {name}."), "PERMISSION_DENIED", 3)); }
+        }
+        (def.execute)(args, ctx.clone()).await
+    }
+}
+
+fn text_tool(name: &str, pack: &str, risk: &str, description: &str, parameters: Value, f: fn(&Value, &ToolContext) -> Result<String>) -> ToolDef {
+    let name_owned = name.to_string();
+    ToolDef { name: name.into(), pack: pack.into(), risk: risk.into(), description: description.into(), parameters, execute: Arc::new(move |args, ctx| { let name = name_owned.clone(); Box::pin(async move { f(&args, &ctx).map(ToolOutput::Text) }) }) }
+}
+fn schema(properties: Value, required: Vec<&str>) -> Value { json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false}) }

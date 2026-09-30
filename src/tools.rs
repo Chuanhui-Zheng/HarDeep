@@ -684,3 +684,21 @@ pub enum ToolOutput { Text(String), Multimodal { text: String, images: Vec<Strin
 impl ToolOutput {
     pub fn text(&self) -> String { match self { ToolOutput::Text(s) => s.clone(), ToolOutput::Multimodal { text, .. } => text.clone() } }
     pub fn to_value(&self) -> Value { match self { ToolOutput::Text(s) => json!(s), ToolOutput::Multimodal { text, images, meta } => json!({"__multimodal": true, "text": text, "images": images, "meta": meta}) } }
+    pub fn from_value(v: Value) -> Self { if v.get("__multimodal").and_then(Value::as_bool).unwrap_or(false) { ToolOutput::Multimodal { text: v.get("text").and_then(Value::as_str).unwrap_or("").into(), images: v.get("images").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default(), meta: v.get("meta").cloned().unwrap_or(Value::Null) } } else { ToolOutput::Text(v.as_str().map(String::from).unwrap_or_else(|| v.to_string())) } }
+}
+
+#[derive(Clone)]
+pub struct ToolDef {
+    pub name: String,
+    pub pack: String,
+    pub risk: String,
+    pub description: String,
+    pub parameters: Value,
+    pub execute: ToolFn,
+}
+#[derive(Clone, Default)]
+pub struct ToolRegistry {
+    tools: Arc<BTreeMap<String, ToolDef>>,
+}
+impl ToolRegistry {
+    pub fn new(defs: Vec<ToolDef>) -> Self {

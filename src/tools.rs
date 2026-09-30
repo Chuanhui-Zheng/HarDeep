@@ -754,3 +754,28 @@ fn text_tool(name: &str, pack: &str, risk: &str, description: &str, parameters: 
     ToolDef { name: name.into(), pack: pack.into(), risk: risk.into(), description: description.into(), parameters, execute: Arc::new(move |args, ctx| { let name = name_owned.clone(); Box::pin(async move { f(&args, &ctx).map(ToolOutput::Text) }) }) }
 }
 fn schema(properties: Value, required: Vec<&str>) -> Value { json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false}) }
+
+pub fn create_default_registry() -> ToolRegistry {
+    let mut defs = vec![
+        text_tool("read_file", "core", "read", "Read a UTF-8 text file from the workspace with line numbers. Use start_line/end_line to page through large files (max 2000 lines per call).", schema(json!({"path": {"type": "string"}, "start_line": {"type": "integer", "minimum": 1}, "end_line": {"type": "integer", "minimum": 1}}), vec!["path"]), read_file_tool),
+        text_tool("write_file", "core", "write", "Create or overwrite a workspace file. A pre-image is checkpointed for rewind. Prefer edit_file for existing files.", schema(json!({"path": {"type": "string"}, "content": {"type": "string"}}), vec!["path", "content"]), write_file_tool),
+        text_tool("edit_file", "core", "write", "Replace an exact string in a workspace file. old_string must match once unless replace_all is true. Checkpointed for rewind.", schema(json!({"path": {"type": "string"}, "old_string": {"type": "string"}, "new_string": {"type": "string"}, "replace_all": {"type": "boolean"}}), vec!["path", "old_string", "new_string"]), edit_file_tool),
+        text_tool("glob", "core", "read", "Find workspace files by glob pattern (e.g. \"**/*.rs\", \"src/**/*.test.js\"). Patterns without \"/\" match at any depth. Ignores node_modules, .git and build output.", schema(json!({"pattern": {"type": "string"}, "path": {"type": "string"}}), vec!["pattern"]), glob_tool),
+        text_tool("grep", "core", "read", "Search workspace text files with a regular expression. Returns path:line: text. Use include (e.g. \"*.rs\") and path to narrow results.", schema(json!({"pattern": {"type": "string"}, "path": {"type": "string"}, "include": {"type": "string"}, "ignore_case": {"type": "boolean"}, "max_matches": {"type": "integer"}}), vec!["pattern"]), grep_tool),
+        text_tool("list_dir", "extra", "read", "List direct entries of a workspace directory.", schema(json!({"path": {"type": "string"}}), vec![]), list_dir_tool),
+    ];
+    // bash
+    defs.push(ToolDef {
+        name: "bash".into(), pack: "core".into(), risk: "exec".into(),
+        description: "Run a shell command in the workspace. The OS sandbox is applied when available. Use background=true for long builds/servers, then task_output and task_stop. Use this for git as well when needed.".into(),
+        parameters: schema(json!({"command": {"type": "string"}, "timeout_ms": {"type": "integer"}, "background": {"type": "boolean"}, "label": {"type": "string"}}), vec!["command"]),
+        execute: Arc::new(|args, ctx| Box::pin(async move {
+            let command = args.get("command").and_then(Value::as_str).unwrap_or("").to_string();
+            if command.trim().is_empty() { return Err(HarDeepError::with_code("\"command\" must be a non-empty string", "INVALID_ARGS", 1)); }
+            if command.chars().count() > 100_000 { return Err(HarDeepError::with_code("Command is too long", "INVALID_ARGS", 1)); }
+            let timeout_ms = args.get("timeout_ms").and_then(Value::as_u64).unwrap_or(120_000).clamp(1000, 1_800_000);
+            let background = args.get("background").and_then(Value::as_bool).unwrap_or(false);
+            let spec = build_sandboxed_command(&command, &ctx.cwd, &ctx.sandbox);
+            let env = tool_shell_env(&ctx.env);
+            let sandbox_tag = if spec.sandboxed { format!("sandbox {} · network {}", spec.backend, if spec.network { "on" } else { "off" }) } else { format!("sandbox off ({})", spec.reason.clone().unwrap_or_default()) };
+            if background {

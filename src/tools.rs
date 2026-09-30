@@ -702,3 +702,32 @@ pub struct ToolRegistry {
 }
 impl ToolRegistry {
     pub fn new(defs: Vec<ToolDef>) -> Self {
+        let mut map = BTreeMap::new();
+        for d in defs { map.insert(d.name.clone(), d); }
+        Self { tools: Arc::new(map) }
+    }
+    pub fn register(&mut self, def: ToolDef, override_existing: bool) -> Result<()> {
+        let mut map = (*self.tools).clone();
+        if map.contains_key(&def.name) && !override_existing { return Err(HarDeepError::new(format!("Duplicate tool: {}", def.name))); }
+        map.insert(def.name.clone(), def);
+        self.tools = Arc::new(map);
+        Ok(())
+    }
+    pub fn unregister(&mut self, name: &str) -> bool {
+        let mut map = (*self.tools).clone();
+        let removed = map.remove(name).is_some();
+        self.tools = Arc::new(map);
+        removed
+    }
+    pub fn has(&self, name: &str) -> bool { self.tools.contains_key(name) }
+    pub fn get(&self, name: &str) -> Option<ToolDef> { self.tools.get(name).cloned() }
+    fn enabled(def: &ToolDef, pack: &str) -> bool { pack == "all" || def.pack == "mcp" || def.pack == "core" }
+    pub fn names(&self, pack: &str) -> Vec<String> { self.tools.values().filter(|d| Self::enabled(d, pack)).map(|d| d.name.clone()).collect() }
+    pub fn enabled_names(&self, pack: &str) -> HashSet<String> { self.names(pack).into_iter().collect() }
+    pub fn describe(&self, pack: &str) -> Vec<Value> { self.tools.values().filter(|d| Self::enabled(d, pack)).map(|d| json!({"name": d.name, "pack": d.pack, "risk": d.risk})).collect() }
+    pub fn specs(&self, pack: &str) -> Vec<Value> {
+        self.tools.values().filter(|d| Self::enabled(d, pack)).map(|d| json!({"type": "function", "function": {"name": d.name, "description": d.description, "parameters": d.parameters}})).collect()
+    }
+    pub async fn execute(&self, name: &str, raw_args: &Value, ctx: &ToolContext) -> Result<ToolOutput> {
+        let Some(def) = self.tools.get(name).cloned() else { return Err(HarDeepError::with_code(format!("Unknown tool: {name}"), "UNKNOWN_TOOL", 1)); };
+        if let Some(allowed) = &ctx.allowed_tools { if !allowed.contains(name) { return Err(HarDeepError::with_code(format!("Tool \"{name}\" is not enabled for this session's tool pack"), "PERMISSION_DENIED", 3)); } }

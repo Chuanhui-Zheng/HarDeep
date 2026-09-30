@@ -779,3 +779,56 @@ pub fn create_default_registry() -> ToolRegistry {
             let env = tool_shell_env(&ctx.env);
             let sandbox_tag = if spec.sandboxed { format!("sandbox {} · network {}", spec.backend, if spec.network { "on" } else { "off" }) } else { format!("sandbox off ({})", spec.reason.clone().unwrap_or_default()) };
             if background {
+                let Some(tasks) = &ctx.tasks else { return Err(HarDeepError::new("Background tasks are not available in this host")); };
+                let label = args.get("label").and_then(Value::as_str).map(String::from);
+                let task = tasks.spawn_bash(&command, &ctx.cwd, &spec, &env, Some(ctx.session_id.clone()), label);
+                return Ok(ToolOutput::Text(format!("Started background task {} ({sandbox_tag}).\nUse task_output({{task_id:\"{}\", wait_ms:30000}}) to wait/read, task_stop({{task_id:\"{}\"}}) to stop.", task.id, task.id, task.id)));
+            }
+            let res = run_shell_command(&spec.file, &spec.args, &ctx.cwd, &env, timeout_ms, 120_000).await?;
+            let mut footer = Vec::new();
+            if res.timed_out { footer.push(format!("timed out after {timeout_ms}ms")); }
+            if let Some(c) = res.exit_code { footer.push(format!("exit {c}")); } else if let Some(s) = &res.signal { footer.push(format!("signal {s}")); }
+            footer.push(format_duration(res.duration_ms as f64)); footer.push(sandbox_tag);
+            if let Some(e) = &res.error { footer.push(e.clone()); }
+            let body = res.output.trim_end();
+            Ok(ToolOutput::Text(format!("{body}{}[{}]", if body.is_empty() { "" } else { "\n\n" }, footer.join(" · "))))
+        })),
+    });
+    defs.push(ToolDef {
+        name: "task_output".into(), pack: "core".into(), risk: "read".into(),
+        description: "Wait up to wait_ms for a background task and read its output. Use wait_ms=0 to peek without waiting.".into(),
+        parameters: schema(json!({"task_id": {"type": "string"}, "wait_ms": {"type": "integer"}}), vec!["task_id"]),
+        execute: Arc::new(|args, ctx| Box::pin(async move {
+            let id = args.get("task_id").and_then(Value::as_str).unwrap_or("").to_string();
+            if id.is_empty() { return Err(HarDeepError::with_code("\"task_id\" is required", "INVALID_ARGS", 1)); }
+            let tasks = ctx.tasks.as_ref().ok_or_else(|| HarDeepError::new("Task manager is not available"))?;
+            if tasks.get(&id).is_none() { return Err(HarDeepError::with_code(format!("Unknown task: {id}"), "UNKNOWN_TASK", 1)); }
+            let wait_ms = args.get("wait_ms").and_then(Value::as_u64).unwrap_or(30_000).min(120_000);
+            let task = tasks.wait(&id, wait_ms).await.ok_or_else(|| HarDeepError::with_code(format!("Unknown task: {id}"), "UNKNOWN_TASK", 1))?;
+            let output = tasks.output_of(&id);
+            let count = output.chars().count();
+            let shown = if count > 20_000 { let tail: String = output.chars().skip(count - 20_000).collect(); format!("[showing last 20000 of {count} chars]\n{tail}") } else { output };
+            Ok(ToolOutput::Text(format!("[task {} · {}{} · {}]\n{}", task.id, task.status, task.exit_code.map(|c| format!(" · exit {c}")).unwrap_or_default(), format_duration((task.ended_at.unwrap_or(now_ms() as u64).saturating_sub(task.started_at)) as f64), if shown.is_empty() { if task.status == "running" { "(no output yet; task is still running)" } else { "(no output)" } } else { &shown })))
+        })),
+    });
+    defs.push(text_tool("task_stop", "core", "exec", "Stop a running background task and its child processes.", schema(json!({"task_id": {"type": "string"}}), vec!["task_id"]), |args, ctx| {
+        let id = args.get("task_id").and_then(Value::as_str).unwrap_or("").to_string();
+        if id.is_empty() { return Err(HarDeepError::with_code("\"task_id\" is required", "INVALID_ARGS", 1)); }
+        let tasks = ctx.tasks.as_ref().ok_or_else(|| HarDeepError::new("Task manager is not available"))?;
+        let task = tasks.stop(&id).ok_or_else(|| HarDeepError::with_code(format!("Unknown task: {id}"), "UNKNOWN_TASK", 1))?;
+        Ok(if task.status == "running" { format!("Sent SIGTERM to task {id}.") } else { format!("Task {id} is already {}.", task.status) })
+    }));
+    defs.push(text_tool("evidence_recall", "core", "read", "Retrieve full text of a capsuled or deduplicated tool output by evidence id (ev_…). Search with query (regex) or page with offset/limit.", schema(json!({"id": {"type": "string"}, "query": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}, "max_chars": {"type": "integer"}}), vec!["id"]), |args, ctx| {
+        let id = args.get("id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if id.is_empty() { return Err(HarDeepError::with_code("\"id\" is required (for example \"ev_0123456789abcdef\")", "INVALID_ARGS", 1)); }
+        let max_chars = args.get("max_chars").and_then(Value::as_u64).unwrap_or(10_000).clamp(1000, 16_000) as usize;
+        let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(120).clamp(1, 400) as usize;
+        let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
+        let result = ctx.evidence.recall(&id, args.get("query").and_then(Value::as_str).unwrap_or(""), offset, limit, max_chars).ok_or_else(|| HarDeepError::with_code(format!("Unknown evidence id: {id}"), "UNKNOWN_EVIDENCE", 1))?;
+        let header = if result.mode == "search" { format!("[evidence {id} · search /{}/ · {} matching context lines · {} total lines]", result.query.clone().unwrap_or_default(), result.matches.unwrap_or(0), result.total_lines) } else { format!("[evidence {id} · lines from {offset} · {} total lines · {} chars]", result.total_lines, result.total_chars) };
+        let tail = if result.mode == "page" && !result.truncated { format!("\n[more: evidence_recall({{id:\"{id}\", offset:{}}})]", offset + limit) } else if result.truncated { "\n[excerpt truncated; narrow with query or offset]".into() } else { String::new() };
+        Ok(format!("{header}\n{}{tail}", result.text))
+    }));
+    defs.push(text_tool("update_plan", "core", "meta", "Record or update a short task plan. Use for multi-step work; keep steps concrete and mark progress honestly.", schema(json!({"items": {"type": "array", "items": {"type": "object", "properties": {"step": {"type": "string"}, "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}}, "required": ["step"]}}}), vec!["items"]), |args, ctx| {
+        let items = args.get("items").and_then(Value::as_array).ok_or_else(|| HarDeepError::with_code("\"items\" must be an array of {step, status}", "INVALID_ARGS", 1))?;
+        if items.len() > 40 { return Err(HarDeepError::with_code("Plan has too many items (max 40)", "INVALID_ARGS", 1)); }

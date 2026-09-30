@@ -832,3 +832,47 @@ pub fn create_default_registry() -> ToolRegistry {
     defs.push(text_tool("update_plan", "core", "meta", "Record or update a short task plan. Use for multi-step work; keep steps concrete and mark progress honestly.", schema(json!({"items": {"type": "array", "items": {"type": "object", "properties": {"step": {"type": "string"}, "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}}, "required": ["step"]}}}), vec!["items"]), |args, ctx| {
         let items = args.get("items").and_then(Value::as_array).ok_or_else(|| HarDeepError::with_code("\"items\" must be an array of {step, status}", "INVALID_ARGS", 1))?;
         if items.len() > 40 { return Err(HarDeepError::with_code("Plan has too many items (max 40)", "INVALID_ARGS", 1)); }
+        let mut clean = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            let step = item.get("step").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            if step.is_empty() { return Err(HarDeepError::with_code(format!("Plan item {} is missing \"step\"", i + 1), "INVALID_ARGS", 1)); }
+            let status = item.get("status").and_then(Value::as_str).unwrap_or("pending").to_string();
+            if !["pending", "in_progress", "completed"].contains(&status.as_str()) { return Err(HarDeepError::with_code(format!("Plan item {} has invalid status \"{status}\"", i + 1), "INVALID_ARGS", 1)); }
+            clean.push(json!({"step": step.chars().take(300).collect::<String>(), "status": status}));
+        }
+        if let Some(cb) = &ctx.set_plan { cb(clean.clone()); } else { *ctx.plan.lock().unwrap() = clean.clone(); }
+        let rendered = clean.iter().map(|it| format!("{} {}", match it["status"].as_str().unwrap_or("pending") { "completed" => "[x]", "in_progress" => "[~]", _ => "[ ]" }, it["step"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n");
+        Ok(format!("Plan saved ({} items):\n{rendered}", clean.len()))
+    }));
+    defs.push(text_tool("memory_write", "core", "write", "Save a durable preference, correction, or project fact for future sessions. Keep it short and self-contained.", schema(json!({"content": {"type": "string"}, "scope": {"type": "string", "enum": ["project", "user"]}, "tags": {"type": "array", "items": {"type": "string"}}}), vec!["content"]), |args, ctx| {
+        let content = args.get("content").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if content.is_empty() { return Err(HarDeepError::with_code("\"content\" must be a non-empty string", "INVALID_ARGS", 1)); }
+        if content.chars().count() > 4000 { return Err(HarDeepError::with_code("Memory entry is too long (max 4000 chars)", "INVALID_ARGS", 1)); }
+        let memory = ctx.memory.as_ref().ok_or_else(|| HarDeepError::new("Memory store is unavailable"))?;
+        if !ctx.trusted && args.get("scope").and_then(Value::as_str) == Some("project") { return Err(HarDeepError::new("Project memory requires a trusted workspace")); }
+        let scope = match args.get("scope").and_then(Value::as_str) { Some("project") => "project", Some("user") => "user", _ => if ctx.trusted { "project" } else { "user" } };
+        let tags: Vec<String> = args.get("tags").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).take(8).map(|s| s.chars().take(32).collect()).collect()).unwrap_or_default();
+        let entry = memory.add(&content, scope, &tags, Some(&ctx.cwd), &ctx.home)?;
+        Ok(format!("Remembered {} in {scope} memory: {}", entry.id, truncate_end(&content.split_whitespace().collect::<Vec<_>>().join(" "), 180, "…")))
+    }));
+    defs.push(text_tool("memory_read", "extra", "read", "List saved memory entries, optionally filtered by a query.", schema(json!({"query": {"type": "string"}}), vec![]), |args, ctx| {
+        let memory = ctx.memory.as_ref().ok_or_else(|| HarDeepError::new("Memory store is unavailable"))?;
+        let entries = memory.list(Some(&ctx.cwd), &ctx.home, args.get("query").and_then(Value::as_str).unwrap_or(""), ctx.trusted)?;
+        if entries.is_empty() { return Ok(if let Some(q) = args.get("query").and_then(Value::as_str) { format!("No memory entries matched \"{q}\".") } else { "Memory is empty.".into() }); }
+        let lines: Vec<String> = entries.iter().take(80).map(|e| format!("- [{}] ({}) {}", e.id, e.scope, truncate_end(&e.content.split_whitespace().collect::<Vec<_>>().join(" "), 320, "…"))).collect();
+        Ok(format!("{}{}", lines.join("\n"), if entries.len() > 80 { format!("\n[{} more entries not shown]", entries.len() - 80) } else { String::new() }))
+    }));
+    defs.push(ToolDef {
+        name: "web_fetch".into(), pack: "extra".into(), risk: "network".into(), description: "Fetch a public http(s) URL and return readable text. Blocks localhost/private networks. Use for documentation or error references.".into(),
+        parameters: schema(json!({"url": {"type": "string"}, "max_chars": {"type": "integer"}}), vec!["url"]),
+        execute: Arc::new(|args, _ctx| Box::pin(async move {
+            let url = args.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            if url.is_empty() { return Err(HarDeepError::with_code("\"url\" is required", "INVALID_ARGS", 1)); }
+            let max_chars = args.get("max_chars").and_then(Value::as_u64).unwrap_or(12_000).clamp(1000, 30_000) as usize;
+            web_fetch_url(&url, max_chars, 20_000).await.map(ToolOutput::Text)
+        })),
+    });
+    defs.push(text_tool("skill_read", "extra", "read", "Load the full instructions for an installed HarDeep skill by name.", schema(json!({"name": {"type": "string"}}), vec!["name"]), |args, ctx| {
+        let name = args.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let re = Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$").unwrap();
+        if !re.is_match(&name) { return Err(HarDeepError::with_code("\"name\" must be a simple skill name (letters, digits, dash, underscore)", "INVALID_ARGS", 1)); }

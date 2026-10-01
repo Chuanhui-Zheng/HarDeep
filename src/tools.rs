@@ -876,3 +876,42 @@ pub fn create_default_registry() -> ToolRegistry {
         let name = args.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
         let re = Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$").unwrap();
         if !re.is_match(&name) { return Err(HarDeepError::with_code("\"name\" must be a simple skill name (letters, digits, dash, underscore)", "INVALID_ARGS", 1)); }
+        let skills = ctx.skills.as_ref().ok_or_else(|| HarDeepError::new("Skills are unavailable in this host"))?;
+        let skill = skills.get(&name).ok_or_else(|| HarDeepError::with_code(format!("Unknown skill \"{name}\""), "UNKNOWN_SKILL", 1))?;
+        Ok(format!("[skill {}{}]\n{}", skill.name, if skill.description.is_empty() { String::new() } else { format!(" — {}", skill.description) }, skill.content))
+    }));
+    defs.push(ToolDef {
+        name: "agent".into(), pack: "core".into(), risk: "agent".into(), description: "Delegate a focused, self-contained investigation to a subagent. Roles: general, explorer (read-only), reviewer. Return a concise final report.".into(),
+        parameters: schema(json!({"prompt": {"type": "string"}, "role": {"type": "string", "enum": ["general", "explorer", "reviewer"]}}), vec!["prompt"]),
+        execute: Arc::new(|args, ctx| Box::pin(async move {
+            let prompt = args.get("prompt").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            if prompt.is_empty() { return Err(HarDeepError::with_code("\"prompt\" must be a non-empty string", "INVALID_ARGS", 1)); }
+            if prompt.chars().count() > 20_000 { return Err(HarDeepError::with_code("Subagent prompt is too long (max 20000 chars)", "INVALID_ARGS", 1)); }
+            let role = args.get("role").and_then(Value::as_str).filter(|r| ["general", "explorer", "reviewer"].contains(r)).unwrap_or("general").to_string();
+            let spawn = ctx.spawn_subagent.as_ref().ok_or_else(|| HarDeepError::new("Subagents are not available in this host"))?;
+            if ctx.depth >= ctx.max_subagent_depth { return Err(HarDeepError::with_code("Subagent depth limit reached; do this work directly", "DEPTH_LIMIT", 1)); }
+            let text = spawn(prompt, role).await?;
+            Ok(ToolOutput::Text(truncate_end(&text, 20_000, "\n[subagent output truncated]")))
+        })),
+    });
+    defs.push(ToolDef {
+        name: "workflow_run".into(), pack: "extra".into(), risk: "agent".into(), description: "Run a named HarDeep workflow with a task description. Returns the final step output.".into(),
+        parameters: schema(json!({"name": {"type": "string"}, "task": {"type": "string"}}), vec!["name", "task"]),
+        execute: Arc::new(|args, ctx| Box::pin(async move {
+            let name = args.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let task = args.get("task").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            if name.is_empty() { return Err(HarDeepError::with_code("\"name\" is required", "INVALID_ARGS", 1)); }
+            if task.is_empty() { return Err(HarDeepError::with_code("\"task\" is required", "INVALID_ARGS", 1)); }
+            let run = ctx.run_workflow.as_ref().ok_or_else(|| HarDeepError::new("Workflows are not available in this host"))?;
+            let text = run(name, task).await?;
+            Ok(ToolOutput::Text(truncate_end(&text, 24_000, "\n[workflow output truncated]")))
+        })),
+    });
+    defs.push(ToolDef {
+        name: "read_image".into(), pack: "core".into(), risk: "read".into(), description: "Load a workspace image (PNG/JPEG/WebP/GIF/BMP/TIFF/HEIC) and attach it to the conversation as a real multimodal image part so a vision-capable model can inspect it. Use this instead of read_file on images; for scanned text documents use ocr_document.".into(),
+        parameters: schema(json!({"path": {"type": "string"}, "question": {"type": "string"}}), vec!["path"]),
+        execute: Arc::new(|args, ctx| Box::pin(async move {
+            let path = args.get("path").and_then(Value::as_str).unwrap_or("");
+            let abs = resolve_inside_workspace(&ctx.cwd, path, true, "path")?;
+            let meta = fs::metadata(&abs).map_err(|_| HarDeepError::with_code(format!("Image not found: {path}"), "ENOENT", 1))?;
+            if !meta.is_file() { return Err(HarDeepError::with_code(format!("{path} is not a regular file"), "INVALID_ARGS", 1)); }

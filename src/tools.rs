@@ -915,3 +915,20 @@ pub fn create_default_registry() -> ToolRegistry {
             let abs = resolve_inside_workspace(&ctx.cwd, path, true, "path")?;
             let meta = fs::metadata(&abs).map_err(|_| HarDeepError::with_code(format!("Image not found: {path}"), "ENOENT", 1))?;
             if !meta.is_file() { return Err(HarDeepError::with_code(format!("{path} is not a regular file"), "INVALID_ARGS", 1)); }
+            let max_bytes = ctx.multimodal.max_image_bytes.clamp(100_000, 20_000_000);
+            if meta.len() as usize > max_bytes { return Err(HarDeepError::with_code(format!("Image is too large ({} bytes > {max_bytes} byte limit). Resize or crop it first.", meta.len()), "IMAGE_TOO_LARGE", 1)); }
+            let buf = fs::read(&abs)?;
+            let mime = detect_image_mime(&buf, &abs.to_string_lossy()).ok_or_else(|| HarDeepError::with_code(format!("{path} is not a supported image (PNG, JPEG, WebP, GIF, BMP, TIFF, HEIC)"), "UNSUPPORTED_IMAGE", 1))?;
+            let rel = abs.strip_prefix(&ctx.cwd).unwrap_or(&abs).to_string_lossy().replace('\\', "/");
+            let data_url = format!("data:{mime};base64,{}", b64_encode(&buf));
+            let question = args.get("question").and_then(Value::as_str).map(|q| format!(" Question: {}", q.trim())).unwrap_or_default();
+            let text = format!("[image loaded: {rel} · {mime} · {} bytes]{question}", meta.len());
+            Ok(ToolOutput::Multimodal { text, images: vec![data_url], meta: json!({"path": rel, "mimeType": mime, "bytes": meta.len()}) })
+        })),
+    });
+    defs.push(text_tool("ocr_document", "core", "read", "Extract text from a document or image: UTF-8 text files directly, PDF text layers with pdftotext, and images/scans with macOS Vision or tesseract OCR. Use optional pages like \"1-3,5\" for PDFs.", schema(json!({"path": {"type": "string"}, "pages": {"type": "string"}}), vec!["path"]), |args, ctx| {
+        let path = args.get("path").and_then(Value::as_str).unwrap_or("");
+        ocr_document(path, ctx)
+    }));
+    let mut reg = ToolRegistry::new(defs);
+    // mcp resource helpers

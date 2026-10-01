@@ -57,3 +57,35 @@ guard args.count >= 2 else {
 let target = URL(fileURLWithPath: args[1])
 var pageFilter: [Int]? = nil
 if let idx = args.firstIndex(of: "--pages"), idx + 1 < args.count { pageFilter = parsePages(args[idx + 1]) }
+let languages = ["zh-Hans", "zh-Hant", "en-US", "ja-JP", "ko-KR"]
+
+if target.pathExtension.lowercased() == "pdf" {
+    guard let doc = PDFDocument(url: target) else {
+        FileHandle.standardError.write("cannot open PDF\n".data(using: .utf8)!)
+        exit(1)
+    }
+    let pageCount = doc.pageCount
+    let selected = (pageFilter ?? Array(1...max(1, pageCount))).filter { $0 >= 1 && $0 <= pageCount }
+    var outputs: [String] = []
+    for number in selected {
+        guard let page = doc.page(at: number - 1) else { continue }
+        let bounds = page.bounds(for: .mediaBox)
+        let scale: CGFloat = 2.0
+        let size = NSSize(width: max(64, bounds.width * scale), height: max(64, bounds.height * scale))
+        let thumb = page.thumbnail(of: size, for: .mediaBox)
+        guard let cg = imageFromNSImage(thumb) else { continue }
+        let lines = recognize(cg, languages: languages)
+        if !lines.isEmpty {
+            outputs.append("--- page \(number) ---\n" + lines.joined(separator: "\n"))
+        }
+    }
+    print(outputs.joined(separator: "\n\n"))
+    exit(0)
+} else {
+    guard let image = NSImage(contentsOf: target), let cg = imageFromNSImage(image) else {
+        FileHandle.standardError.write("cannot open image\n".data(using: .utf8)!)
+        exit(1)
+    }
+    print(recognize(cg, languages: languages).joined(separator: "\n"))
+    exit(0)
+}

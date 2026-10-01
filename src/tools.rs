@@ -932,3 +932,34 @@ pub fn create_default_registry() -> ToolRegistry {
     }));
     let mut reg = ToolRegistry::new(defs);
     // mcp resource helpers
+    for (name, desc, props, required) in [
+        ("mcp_list_resources", "List resources exposed by configured MCP servers.", json!({"server": {"type": "string"}}), vec![]),
+        ("mcp_read_resource", "Read a resource from a configured MCP server by URI.", json!({"uri": {"type": "string"}, "server": {"type": "string"}}), vec!["uri"]),
+    ] {
+        let n = name.to_string();
+        let def = ToolDef {
+            name: name.into(), pack: "core".into(), risk: "read".into(), description: desc.into(), parameters: schema(props, required),
+            execute: Arc::new(move |args, ctx| {
+                let n = n.clone();
+                Box::pin(async move {
+                    let mcp = ctx.mcp.clone().ok_or_else(|| HarDeepError::new("MCP manager is unavailable"))?;
+                    if n == "mcp_list_resources" {
+                        let resources = mcp.list_resources(args.get("server").and_then(Value::as_str)).await;
+                        if resources.is_empty() { return Ok(ToolOutput::Text("No MCP resources available.".into())); }
+                        Ok(ToolOutput::Text(resources.iter().map(|r| format!("{} · {} · {}", r.server, r.uri, r.name)).collect::<Vec<_>>().join("\n")))
+                    } else {
+                        let uri = args.get("uri").and_then(Value::as_str).unwrap_or("");
+                        if uri.is_empty() { return Err(HarDeepError::with_code("\"uri\" is required", "INVALID_ARGS", 1)); }
+                        let contents = mcp.read_resource(uri, args.get("server").and_then(Value::as_str)).await?;
+                        let texts: Vec<String> = contents.iter().map(|c| c.get("text").and_then(Value::as_str).map(String::from).unwrap_or_else(|| c.to_string())).collect();
+                        Ok(ToolOutput::Text(texts.join("\n")))
+                    }
+                })
+            }),
+        };
+        let _ = reg.register(def, true);
+    }
+    reg
+}
+
+// pre-v0.9.0 baseline revision

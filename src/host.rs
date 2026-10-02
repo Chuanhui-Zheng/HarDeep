@@ -41,3 +41,13 @@ pub struct SessionMeta {
 fn d_untitled() -> String { "Untitled session".into() }
 fn d_true_bool() -> bool { true }
 fn d_mode_s() -> String { "auto-edit".into() }
+fn d_pack_s() -> String { "core".into() }
+impl SessionMeta {
+    pub fn spine_system(&self) -> String { self.spine.as_ref().and_then(|s| s.get("system")).and_then(Value::as_str).unwrap_or("").to_string() }
+    pub fn plan(&self) -> Vec<Value> { self.extra.get("plan").and_then(Value::as_array).cloned().unwrap_or_default() }
+    pub fn set_plan(&mut self, plan: Vec<Value>) { self.extra.insert("plan".into(), json!(plan)); }
+    pub fn changes(&self) -> BTreeMap<String, String> { self.extra.get("changes").and_then(Value::as_object).map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect()).unwrap_or_default() }
+    pub fn set_changes(&mut self, changes: &BTreeMap<String, String>) { self.extra.insert("changes".into(), json!(changes)); }
+    pub fn last_request_usage(&self) -> Option<Value> { self.extra.get("lastRequestUsage").cloned().or_else(|| self.extra.get("lastUsage").cloned()) }
+}
+#[derive(Debug, Clone)]

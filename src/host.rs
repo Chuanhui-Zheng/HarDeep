@@ -99,3 +99,27 @@ impl SessionStore {
         f.write_all(line.as_bytes())?;
         session.events.push(event.clone());
         if message.role == "user" && !had_user && session.meta.title_auto { session.meta.title = title_from_prompt(&message.content, 48); }
+        self.save_meta(session)?;
+        Ok(event)
+    }
+    pub fn messages(&self, session: &SessionFile) -> Vec<Message> {
+        session.events.iter().filter_map(|e| e.get("message").cloned()).filter_map(|v| serde_json::from_value::<Message>(v).ok()).collect()
+    }
+    pub fn list(&self, include_archived: bool, cwd: Option<&Path>, parent_id: Option<Option<&str>>) -> Result<Vec<SessionMeta>> {
+        let mut metas = Vec::new();
+        let Ok(rd) = fs::read_dir(&self.root) else { return Ok(metas); };
+        let cwd_norm = cwd.map(normalize_path);
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if !Regex::new(r"^ses_[a-z0-9]{6,32}$").unwrap().is_match(&name) { continue; }
+            let Ok(meta_raw) = fs::read_to_string(self.meta_file(&name)) else { continue; };
+            let Ok(meta) = serde_json::from_str::<SessionMeta>(&meta_raw) else { continue; };
+            if !include_archived && meta.archived { continue; }
+            if let Some(c) = &cwd_norm { if normalize_path(Path::new(&meta.cwd)) != *c { continue; } }
+            if let Some(pid) = parent_id { if meta.parent_id.as_deref() != pid { continue; } }
+            metas.push(meta);
+        }
+        metas.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        Ok(metas)
+    }
+    pub fn latest(&self, cwd: &Path, include_archived: bool) -> Result<Option<SessionMeta>> { Ok(self.list(include_archived, Some(cwd), None)?.into_iter().next()) }

@@ -61,3 +61,25 @@ impl SessionStore {
     }
     pub fn dir_for(&self, id: &str) -> Result<PathBuf> { Self::validate_id(id)?; Ok(self.root.join(id)) }
     pub fn evidence_dir(&self, id: &str) -> PathBuf { self.root.join(id).join("evidence") }
+    pub fn events_file(&self, id: &str) -> PathBuf { self.root.join(id).join("events.jsonl") }
+    pub fn meta_file(&self, id: &str) -> PathBuf { self.root.join(id).join("meta.json") }
+    pub fn context_file(&self, id: &str) -> PathBuf { self.root.join(id).join("context.json") }
+    pub fn create(&self, cwd: &Path, provider: &str, model: &str, base_url: &str, effort: &str, mode: &str, tool_pack: &str, spine: Value, title: Option<String>, parent_id: Option<String>, forked_from: Option<String>, depth: u32) -> Result<SessionFile> {
+        fs::create_dir_all(&self.root)?;
+        let id = format!("ses_{}", random_id("", 8));
+        let dir = self.dir_for(&id)?; fs::create_dir_all(&dir)?;
+        let now = now_iso();
+        let meta = SessionMeta { id: id.clone(), title: title.unwrap_or_else(d_untitled), title_auto: true, created_at: now.clone(), updated_at: now, cwd: normalize_path(cwd).to_string_lossy().to_string(), provider: provider.into(), model: model.into(), base_url: base_url.into(), reasoning_effort: effort.into(), mode: mode.into(), tool_pack: tool_pack.into(), parent_id, forked_from, archived: false, depth, spine: Some(spine), extra: { let mut m = BTreeMap::new(); m.insert("plan".into(), json!([])); m.insert("changes".into(), json!({})); m.insert("lastUsage".into(), Value::Null); m.insert("totals".into(), json!({"inputTokens":0,"outputTokens":0,"cachedTokens":0,"cacheMissTokens":0,"requests":0,"turns":0})); m } };
+        self.write_meta(&meta)?;
+        atomic_write(&self.events_file(&id), b"", 0o600)?;
+        Ok(SessionFile { id, meta, events: vec![], dir })
+    }
+    fn write_meta(&self, meta: &SessionMeta) -> Result<()> { atomic_write(&self.meta_file(&meta.id), format!("{}\n", json_pretty(&serde_json::to_value(meta)?)).as_bytes(), 0o600) }
+    pub fn load(&self, id: &str) -> Result<SessionFile> {
+        let dir = self.dir_for(id)?;
+        let meta_raw = fs::read_to_string(self.meta_file(id)).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { HarDeepError::with_code(format!("Session not found: {id}"), "SESSION_NOT_FOUND", 1) } else { HarDeepError::with_code(format!("Session metadata is unreadable for {id}: {e}"), "SESSION_CORRUPT", 1) })?;
+        let meta: SessionMeta = serde_json::from_str(&meta_raw).map_err(|e| HarDeepError::with_code(format!("Session metadata is unreadable for {id}: {e}"), "SESSION_CORRUPT", 1))?;
+        let raw = fs::read_to_string(self.events_file(id)).unwrap_or_default();
+        let mut events = Vec::new();
+        for line in raw.lines() {
+            if line.trim().is_empty() { continue; }

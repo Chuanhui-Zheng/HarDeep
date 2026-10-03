@@ -51,3 +51,13 @@ impl SessionMeta {
     pub fn last_request_usage(&self) -> Option<Value> { self.extra.get("lastRequestUsage").cloned().or_else(|| self.extra.get("lastUsage").cloned()) }
 }
 #[derive(Debug, Clone)]
+pub struct SessionFile { pub id: String, pub meta: SessionMeta, pub events: Vec<Value>, pub dir: PathBuf }
+pub struct SessionStore { pub home: PathBuf, pub root: PathBuf }
+impl SessionStore {
+    pub fn new(home: &Path) -> Self { let p = home_paths(home); Self { home: home.to_path_buf(), root: p.sessions } }
+    pub fn validate_id(id: &str) -> Result<()> {
+        if !Regex::new(r"^ses_[a-z0-9]{6,32}$").unwrap().is_match(id) { return Err(HarDeepError::with_code(format!("Invalid session id: {id}"), "INVALID_SESSION_ID", 1)); }
+        Ok(())
+    }
+    pub fn dir_for(&self, id: &str) -> Result<PathBuf> { Self::validate_id(id)?; Ok(self.root.join(id)) }
+    pub fn evidence_dir(&self, id: &str) -> PathBuf { self.root.join(id).join("evidence") }

@@ -200,3 +200,48 @@ pub struct Host {
     effective_mode: Mutex<String>,
     pub instructions_text: Mutex<String>,
     pub instructions_files: Mutex<Vec<String>>,
+    pub store: SessionStore,
+    pub memory: Arc<MemoryStore>,
+    pub goals: GoalStore,
+    pub skills: Mutex<Arc<SkillStore>>,
+    pub workflows: Mutex<WorkflowManager>,
+    pub checkpoints: CheckpointStore,
+    pub approvals: Mutex<ApprovalBroker>,
+    pub tasks: Arc<TaskManager>,
+    registry: RwLock<ToolRegistry>,
+    extensions: Mutex<ExtensionManager>,
+    mcp: Mutex<Arc<McpManager>>,
+    auth: Mutex<Value>,
+    pub summary_cache: SummaryCache,
+    selection: Mutex<Option<Selection>>,
+    client: Mutex<Option<ChatClient>>,
+    pub runtimes: Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<SessionRuntime>>>>,
+    event_sink: Mutex<Option<EventSink>>,
+    event_log: Mutex<Vec<Value>>,
+    pub workflow_runs: Mutex<Vec<Value>>,
+}
+
+impl Host {
+    pub async fn create(options: HostOptions) -> Result<Arc<Self>> {
+        crate::provider::install_crypto();
+        let cwd = normalize_path(options.cwd.as_deref().unwrap_or_else(|| Path::new(".")));
+        let home = options.home.clone().map(|p| normalize_path(&p)).unwrap_or_else(|| hardeep_home(None));
+        ensure_home(&home)?;
+        let trusted = options.trusted.unwrap_or_else(|| is_trusted(&cwd, &home).unwrap_or(false));
+        let mut raw = load_raw_user_config(&home)?;
+        apply_overrides(&mut raw, &options);
+        let cfg = normalize_config(&raw);
+        validate_config(&cfg)?;
+        let (instructions_text, instructions_files) = read_project_instructions(&cwd, trusted);
+        let effective_mode = if trusted { cfg.mode.clone() } else { "plan".into() };
+        let auth = read_auth(&home)?;
+        let env = options.env.clone().unwrap_or_else(env_from_process);
+        let memory = Arc::new(MemoryStore::new(&home));
+        let goals = GoalStore::new(&home);
+        let checkpoints = CheckpointStore::new(&home);
+        let store = SessionStore::new(&home);
+        let tasks = Arc::new(TaskManager::new(250_000));
+        let summary_cache = SummaryCache::new(Some(home_paths(&home).summaries), cfg.cache.max_entries, cfg.cache.ttl_days, cfg.cache.summaries);
+        let mut extensions = ExtensionManager::new(&home, &cwd, trusted);
+        extensions.load(&cfg);
+        let mut registry = create_default_registry();

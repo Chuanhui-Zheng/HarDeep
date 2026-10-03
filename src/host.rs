@@ -141,3 +141,33 @@ impl SessionStore {
         let content: String = orig.events.iter().filter_map(|e| serde_json::to_string(e).ok()).map(|s| format!("{s}\n")).collect();
         atomic_write(&self.events_file(&new_id), content.as_bytes(), 0o600)?;
         if orig.dir.join("context.json").exists() { let _ = fs::copy(orig.dir.join("context.json"), dir.join("context.json")); }
+        if orig.dir.join("evidence").exists() { let _ = copy_dir(&orig.dir.join("evidence"), &dir.join("evidence")); }
+        Ok(SessionFile { id: new_id, meta, events: orig.events, dir })
+    }
+    pub fn save_context(&self, id: &str, state: &ContextState) -> Result<()> { atomic_write(&self.context_file(id), format!("{}\n", json_pretty(&serde_json::to_value(state)?)).as_bytes(), 0o600) }
+    pub fn load_context(&self, id: &str) -> Option<ContextState> { read_json_file(&self.context_file(id)).ok().flatten().and_then(|v| serde_json::from_value(v).ok()) }
+    pub fn truncate_messages(&self, session: &mut SessionFile, count: usize) -> Result<(usize, Option<String>)> {
+        let keep = count.min(session.events.len());
+        if keep == session.events.len() { return Ok((0, None)); }
+        let backup_dir = session.dir.join("rewinds"); fs::create_dir_all(&backup_dir)?;
+        let backup = backup_dir.join(format!("events-{}.jsonl", now_iso().replace([':', '.'], "-")));
+        let all: String = session.events.iter().filter_map(|e| serde_json::to_string(e).ok()).map(|s| format!("{s}\n")).collect();
+        atomic_write(&backup, all.as_bytes(), 0o600)?;
+        let kept = session.events[..keep].to_vec();
+        let content: String = kept.iter().filter_map(|e| serde_json::to_string(e).ok()).map(|s| format!("{s}\n")).collect();
+        atomic_write(&self.events_file(&session.id), content.as_bytes(), 0o600)?;
+        let removed = session.events.len() - keep;
+        session.events = kept; self.save_meta(session)?;
+        Ok((removed, Some(backup.to_string_lossy().to_string())))
+    }
+}
+fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for e in fs::read_dir(src)?.flatten() {
+        let p = e.path(); let t = dst.join(e.file_name());
+        if p.is_dir() { copy_dir(&p, &t)?; } else { fs::copy(&p, &t).map(|_| ())?; }
+    }
+    Ok(())
+}
+
+// ── host options & host ────────────────────────────────────────────────

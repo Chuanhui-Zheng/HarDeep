@@ -171,3 +171,32 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
 }
 
 // ── host options & host ────────────────────────────────────────────────
+#[derive(Debug, Clone, Default)]
+pub struct HostOptions {
+    pub cwd: Option<PathBuf>,
+    pub home: Option<PathBuf>,
+    pub trusted: Option<bool>,
+    pub api_key: Option<String>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub base_url: Option<String>,
+    pub kind: Option<String>,
+    pub effort: Option<String>,
+    pub mode: Option<String>,
+    pub theme: Option<String>,
+    pub tool_pack: Option<String>,
+    pub env: Option<BTreeMap<String, String>>,
+}
+
+pub type EventSink = Arc<dyn Fn(Value) + Send + Sync>;
+
+pub struct Host {
+    pub cwd: PathBuf,
+    pub home: PathBuf,
+    pub options: HostOptions,
+    pub env: BTreeMap<String, String>,
+    trusted_flag: AtomicBool,
+    config: Mutex<Config>,
+    effective_mode: Mutex<String>,
+    pub instructions_text: Mutex<String>,
+    pub instructions_files: Mutex<Vec<String>>,

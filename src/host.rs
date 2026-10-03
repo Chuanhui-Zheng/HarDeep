@@ -123,3 +123,21 @@ impl SessionStore {
         Ok(metas)
     }
     pub fn latest(&self, cwd: &Path, include_archived: bool) -> Result<Option<SessionMeta>> { Ok(self.list(include_archived, Some(cwd), None)?.into_iter().next()) }
+    pub fn rename(&self, session: &mut SessionFile, title: &str) -> Result<String> {
+        let clean: String = title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+        if clean.is_empty() { return Err(HarDeepError::with_code("Session title cannot be empty", "INVALID_TITLE", 1)); }
+        session.meta.title = clean.clone(); session.meta.title_auto = false; self.save_meta(session)?; Ok(clean)
+    }
+    pub fn set_archived(&self, session: &mut SessionFile, archived: bool) -> Result<()> { session.meta.archived = archived; self.save_meta(session) }
+    pub fn delete(&self, id: &str) -> Result<()> { let dir = self.dir_for(id)?; if dir.exists() { fs::remove_dir_all(dir)?; } Ok(()) }
+    pub fn fork(&self, id: &str) -> Result<SessionFile> {
+        let orig = self.load(id)?;
+        let new_id = format!("ses_{}", random_id("", 8));
+        let dir = self.dir_for(&new_id)?; fs::create_dir_all(&dir)?;
+        let now = now_iso();
+        let mut meta = orig.meta.clone();
+        meta.id = new_id.clone(); meta.title = format!("{} (fork)", orig.meta.title); meta.title_auto = false; meta.created_at = now.clone(); meta.updated_at = now; meta.forked_from = Some(id.into()); meta.parent_id = orig.meta.parent_id.clone(); meta.archived = false;
+        self.write_meta(&meta)?;
+        let content: String = orig.events.iter().filter_map(|e| serde_json::to_string(e).ok()).map(|s| format!("{s}\n")).collect();
+        atomic_write(&self.events_file(&new_id), content.as_bytes(), 0o600)?;
+        if orig.dir.join("context.json").exists() { let _ = fs::copy(orig.dir.join("context.json"), dir.join("context.json")); }

@@ -83,3 +83,19 @@ impl SessionStore {
         let mut events = Vec::new();
         for line in raw.lines() {
             if line.trim().is_empty() { continue; }
+            if let Ok(v) = serde_json::from_str::<Value>(line) {
+                if v.get("type").and_then(Value::as_str) == Some("message") && v.get("message").and_then(|m| m.get("role")).and_then(Value::as_str).is_some() { events.push(v); }
+            }
+        }
+        Ok(SessionFile { id: id.into(), meta, events, dir })
+    }
+    pub fn save_meta(&self, session: &mut SessionFile) -> Result<()> { session.meta.updated_at = now_iso(); self.write_meta(&session.meta) }
+    pub fn append_message(&self, session: &mut SessionFile, message: Message, turn_id: Option<&str>) -> Result<Value> {
+        let had_user = session.events.iter().any(|e| e.get("message").and_then(|m| m.get("role")).and_then(Value::as_str) == Some("user"));
+        let event = json!({"type": "message", "id": format!("msg_{}", &random_id("", 5)[..10]), "ts": now_iso(), "turnId": turn_id, "message": serde_json::to_value(&message)?});
+        let line = format!("{}\n", serde_json::to_string(&event)?);
+        use std::io::Write;
+        let mut f = fs::OpenOptions::new().create(true).append(true).open(self.events_file(&session.id))?;
+        f.write_all(line.as_bytes())?;
+        session.events.push(event.clone());
+        if message.role == "user" && !had_user && session.meta.title_auto { session.meta.title = title_from_prompt(&message.content, 48); }

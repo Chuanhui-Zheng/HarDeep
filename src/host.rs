@@ -245,3 +245,29 @@ impl Host {
         let mut extensions = ExtensionManager::new(&home, &cwd, trusted);
         extensions.load(&cfg);
         let mut registry = create_default_registry();
+        let mut servers = cfg.mcp.servers.clone();
+        for (k, v) in &extensions.mcp_servers { servers.entry(k.clone()).or_insert_with(|| v.clone()); }
+        let mcp = Arc::new(McpManager::start(&servers, &cwd).await);
+        register_mcp_tools(&mut registry, &mcp, &mut extensions);
+        let pack = if trusted { cfg.tool_pack.clone() } else { cfg.tool_pack.clone() };
+        let skill_store = Arc::new(SkillStore::new(&home, &cwd, trusted, extensions.skill_dirs.clone()));
+        let workflows = WorkflowManager::new(&home, &cwd, trusted);
+        let host = Arc::new(Self {
+            cwd, home, options: options.clone(), env,
+            trusted_flag: AtomicBool::new(trusted), config: Mutex::new(cfg.clone()), effective_mode: Mutex::new(effective_mode),
+            instructions_text: Mutex::new(instructions_text), instructions_files: Mutex::new(instructions_files), store, memory, goals, skills: Mutex::new(skill_store), workflows: Mutex::new(workflows), checkpoints,
+            approvals: Mutex::new(ApprovalBroker::new()), tasks, registry: RwLock::new(registry), extensions: Mutex::new(extensions),
+            mcp: Mutex::new(mcp), auth: Mutex::new(auth), summary_cache,
+            selection: Mutex::new(None), client: Mutex::new(None), runtimes: Mutex::new(BTreeMap::new()),
+            event_sink: Mutex::new(None), event_log: Mutex::new(Vec::new()), workflow_runs: Mutex::new(Vec::new()),
+        });
+        let _ = pack;
+        host.refresh_route()?;
+        Ok(host)
+    }
+    pub fn config(&self) -> Config { self.config.lock().unwrap().clone() }
+    pub fn trusted(&self) -> bool { self.trusted_flag.load(Ordering::SeqCst) }
+    pub fn effective_mode(&self) -> String { self.effective_mode.lock().unwrap().clone() }
+    pub fn selection(&self) -> Option<Selection> { self.selection.lock().unwrap().clone() }
+    pub fn client(&self) -> Option<ChatClient> { self.client.lock().unwrap().clone() }
+    pub fn registry(&self) -> ToolRegistry { self.registry.read().unwrap().clone() }

@@ -282,3 +282,27 @@ impl Host {
         if let Some(s) = sink { s(ev); }
     }
     pub fn events(&self) -> Vec<Value> { self.event_log.lock().unwrap().clone() }
+    pub fn clear_events(&self) { self.event_log.lock().unwrap().clear(); }
+    pub fn set_approval_handler(&self, handler: Arc<dyn Fn(ApprovalRequest) -> BoxFuture<ApprovalDecision> + Send + Sync>) { self.approvals.lock().unwrap().set_handler(handler); }
+    pub fn approvals_broker(&self) -> ApprovalBroker { self.approvals.lock().unwrap().clone() }
+
+    pub fn resolve_key(&self, provider_id: &str) -> String {
+        if let Some(flag) = &self.options.api_key {
+            if !flag.is_empty() {
+                let active = self.options.provider.clone().or_else(|| self.selection().map(|s| s.provider)).unwrap_or_else(|| self.config().provider);
+                if provider_id == active || provider_id == self.config().provider { return flag.clone(); }
+            }
+        }
+        let cfg = self.config();
+        resolve_api_key_with_env(provider_id, &cfg, &self.home, &self.env)
+    }
+    pub fn key_source(&self, provider_id: &str) -> &'static str {
+        if let Some(flag) = &self.options.api_key {
+            if !flag.is_empty() {
+                let active = self.options.provider.clone().or_else(|| self.selection().map(|s| s.provider)).unwrap_or_else(|| self.config().provider);
+                if provider_id == active || provider_id == self.config().provider { return "CLI flag"; }
+            }
+        }
+        let cfg = self.config();
+        let generic = format!("HARDEEP_{}_API_KEY", provider_id.to_uppercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>());
+        if self.env.get(&generic).map(|v| !v.is_empty()).unwrap_or(false) { return "env"; }

@@ -362,3 +362,33 @@ impl Host {
     pub async fn resume_session(self: &Arc<Self>, target: Option<&str>, fork: bool) -> Result<Arc<tokio::sync::Mutex<SessionRuntime>>> {
         let mut id = target.filter(|t| !t.is_empty() && *t != "last" && *t != "true").map(String::from);
         if let Some(t) = &id { if !fork { if let Some(existing) = self.runtimes.lock().unwrap().get(t).cloned() { return Ok(existing); } } }
+        if id.is_none() {
+            let latest = self.store.latest(&self.cwd, false)?.ok_or_else(|| HarDeepError::with_code("No saved session found for this workspace.", "NO_SESSION", 1))?;
+            id = Some(latest.id);
+        }
+        let id = id.unwrap();
+        let session = if fork { self.store.fork(&id)? } else { self.store.load(&id)? };
+        let mut session = session;
+        if !fork { self.ensure_spine(&mut session).await; }
+        else if session.meta.spine_system().is_empty() { self.ensure_spine(&mut session).await; }
+        let context_state = if fork { None } else { self.store.load_context(&session.id) };
+        let runtime = SessionRuntime::new(self.clone(), session, context_state, None, None, 0)?;
+        let arc = Arc::new(tokio::sync::Mutex::new(runtime));
+        let sid = arc.lock().await.id.clone();
+        self.runtimes.lock().unwrap().insert(sid.clone(), arc.clone());
+        self.emit(json!({"type": if fork { "session_created" } else { "session_resumed" }, "sessionId": sid, "title": arc.lock().await.meta.title}));
+        Ok(arc)
+    }
+    pub async fn fork_runtime(self: &Arc<Self>, runtime_id: &str) -> Result<Arc<tokio::sync::Mutex<SessionRuntime>>> {
+        let session = self.store.fork(runtime_id)?;
+        let mut session = session;
+        if session.meta.spine_system().is_empty() { self.ensure_spine(&mut session).await; }
+        let context_state = self.store.load_context(&session.id);
+        let runtime = SessionRuntime::new(self.clone(), session, context_state, None, None, 0)?;
+        let arc = Arc::new(tokio::sync::Mutex::new(runtime));
+        let sid = arc.lock().await.id.clone();
+        self.runtimes.lock().unwrap().insert(sid.clone(), arc.clone());
+        self.emit(json!({"type": "session_created", "sessionId": sid, "forkedFrom": runtime_id, "title": arc.lock().await.meta.title}));
+        Ok(arc)
+    }
+    pub async fn compact(&self, runtime: &Arc<tokio::sync::Mutex<SessionRuntime>>) -> Result<Ledger> {

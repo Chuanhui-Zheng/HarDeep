@@ -333,3 +333,32 @@ impl Host {
         json!({"system": system, "toolPack": tool_pack, "role": role, "model": selection.model, "provider": selection.provider, "createdAt": now_iso()})
     }
     pub async fn new_session(self: &Arc<Self>, title: Option<String>) -> Result<Arc<tokio::sync::Mutex<SessionRuntime>>> {
+        let cfg = self.config();
+        let sel = resolve_selection(&cfg, None, None, None, None).ok_or_else(|| HarDeepError::with_code("No provider/model configured. Add a connection and models first (TUI onboarding or /provider).", "NO_PROVIDER", 1))?;
+        let tool_pack = cfg.tool_pack.clone();
+        let mode = self.effective_mode();
+        let spine = self.build_spine(&sel, &tool_pack, &mode, None, "", "");
+        let session = self.store.create(&self.cwd, &sel.provider, &sel.model, &sel.base_url, &sel.effort, &mode, &tool_pack, spine, title, None, None, 0)?;
+        let runtime = SessionRuntime::new(self.clone(), session, None, None, None, 0)?;
+        let arc = Arc::new(tokio::sync::Mutex::new(runtime));
+        let id = arc.lock().await.id.clone();
+        self.runtimes.lock().unwrap().insert(id.clone(), arc.clone());
+        self.emit(json!({"type": "session_created", "sessionId": id, "title": arc.lock().await.meta.title, "model": sel.model, "provider": sel.provider}));
+        Ok(arc)
+    }
+    async fn ensure_spine(&self, session: &mut SessionFile) {
+        if !session.meta.spine_system().is_empty() { return; }
+        let cfg = self.config();
+        let saved = resolve_selection(&cfg, Some(&session.meta.provider), Some(&session.meta.model), Some(&session.meta.reasoning_effort), None);
+        let sel = saved.clone().or_else(|| resolve_selection(&cfg, None, None, None, None));
+        let Some(sel) = sel else { return; };
+        let tool_pack = if session.meta.tool_pack.is_empty() { cfg.tool_pack.clone() } else { session.meta.tool_pack.clone() };
+        let mode = if session.meta.mode.is_empty() { self.effective_mode() } else { session.meta.mode.clone() };
+        let spine = self.build_spine(&sel, &tool_pack, &mode, None, "", "");
+        session.meta.spine = Some(spine);
+        if saved.is_none() { session.meta.provider = sel.provider.clone(); session.meta.model = sel.model.clone(); session.meta.reasoning_effort = sel.effort.clone(); session.meta.base_url = sel.base_url.clone(); }
+        let _ = self.store.save_meta(session);
+    }
+    pub async fn resume_session(self: &Arc<Self>, target: Option<&str>, fork: bool) -> Result<Arc<tokio::sync::Mutex<SessionRuntime>>> {
+        let mut id = target.filter(|t| !t.is_empty() && *t != "last" && *t != "true").map(String::from);
+        if let Some(t) = &id { if !fork { if let Some(existing) = self.runtimes.lock().unwrap().get(t).cloned() { return Ok(existing); } } }

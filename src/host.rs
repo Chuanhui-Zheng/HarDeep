@@ -392,3 +392,27 @@ impl Host {
         Ok(arc)
     }
     pub async fn compact(&self, runtime: &Arc<tokio::sync::Mutex<SessionRuntime>>) -> Result<Ledger> {
+        let mut rt = runtime.lock().await;
+        let system = rt.spine_system.clone();
+        let messages = rt.messages();
+        let tools_list = rt.tools.clone();
+        let assembled = rt.engine.compact(&system, &messages, &tools_list).await.map_err(|e| HarDeepError::new(e))?;
+        let ledger = assembled.ledger.clone();
+        rt.ledger = Some(ledger.clone());
+        rt.last_usage_info = None;
+        let _ = self.store.save_context(&rt.id, &rt.engine.snapshot_state());
+        self.emit(json!({"type": "context", "sessionId": rt.id, "ledger": ledger, "manual": true}));
+        Ok(ledger)
+    }
+    pub fn on_event(&self, sink: EventSink) { self.set_event_sink(Some(sink)); }
+    pub async fn reload(&self) -> Result<()> {
+        let mut raw = load_raw_user_config(&self.home)?;
+        apply_overrides(&mut raw, &self.options);
+        let cfg = normalize_config(&raw);
+        validate_config(&cfg)?;
+        *self.config.lock().unwrap() = cfg.clone();
+        let (instr_text, instr_files) = read_project_instructions(&self.cwd, self.trusted());
+        *self.instructions_text.lock().unwrap() = instr_text;
+        *self.instructions_files.lock().unwrap() = instr_files;
+        *self.effective_mode.lock().unwrap() = if self.trusted() { cfg.mode.clone() } else { "plan".into() };
+        *self.auth.lock().unwrap() = read_auth(&self.home)?;

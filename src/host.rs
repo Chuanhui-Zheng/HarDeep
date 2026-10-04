@@ -271,3 +271,14 @@ impl Host {
     pub fn selection(&self) -> Option<Selection> { self.selection.lock().unwrap().clone() }
     pub fn client(&self) -> Option<ChatClient> { self.client.lock().unwrap().clone() }
     pub fn registry(&self) -> ToolRegistry { self.registry.read().unwrap().clone() }
+    pub fn mcp(&self) -> Arc<McpManager> { self.mcp.lock().unwrap().clone() }
+    pub fn extensions(&self) -> ExtensionManager { self.extensions.lock().unwrap().clone() }
+    pub fn set_event_sink(&self, sink: Option<EventSink>) { *self.event_sink.lock().unwrap() = sink; }
+    pub fn emit(&self, event: Value) {
+        let mut ev = event;
+        if ev.get("ts").is_none() { if let Some(o) = ev.as_object_mut() { o.insert("ts".into(), json!(now_ms() as u64)); } }
+        self.event_log.lock().unwrap().push(ev.clone());
+        let sink = self.event_sink.lock().unwrap().clone();
+        if let Some(s) = sink { s(ev); }
+    }
+    pub fn events(&self) -> Vec<Value> { self.event_log.lock().unwrap().clone() }

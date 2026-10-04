@@ -306,3 +306,30 @@ impl Host {
         let cfg = self.config();
         let generic = format!("HARDEEP_{}_API_KEY", provider_id.to_uppercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>());
         if self.env.get(&generic).map(|v| !v.is_empty()).unwrap_or(false) { return "env"; }
+        let kind = cfg.providers.get(provider_id).map(|p| p.kind.as_str()).unwrap_or("auto");
+        let key_env = cfg.providers.get(provider_id).and_then(|p| p.api_key_env.clone()).unwrap_or_else(|| provider_kind_key_env(kind).to_string());
+        if self.env.get(&key_env).map(|v| !v.is_empty()).unwrap_or(false) { return "env"; }
+        let auth_has = self.auth.lock().unwrap()["providers"][provider_id]["apiKey"].as_str().map(|s| !s.is_empty()).unwrap_or(false);
+        if auth_has { "auth.json" } else { "missing" }
+    }
+    pub fn refresh_route(&self) -> Result<()> {
+        let cfg = self.config();
+        let sel = resolve_selection(&cfg, None, None, None, None);
+        *self.selection.lock().unwrap() = sel.clone();
+        let client = sel.as_ref().map(|s| { let key = self.resolve_key(&s.provider); let session_bound = create_client_for_selection(s, &key, None, &cfg.provider_runtime); session_bound });
+        *self.client.lock().unwrap() = client;
+        Ok(())
+    }
+    pub fn make_client(&self, sel: &Selection, session_id: Option<&str>) -> ChatClient {
+        let cfg = self.config();
+        let key = self.resolve_key(&sel.provider);
+        create_client_for_selection(sel, &key, session_id, &cfg.provider_runtime)
+    }
+    pub fn build_spine(&self, selection: &Selection, tool_pack: &str, mode: &str, role: Option<&str>, role_prompt: &str, parent_context: &str) -> Value {
+        let memory_text = self.memory.format_for_system(Some(&self.cwd), &self.home, 1600, self.trusted()).unwrap_or_default();
+        let skills = self.skills.lock().unwrap().all();
+        let instructions = if self.trusted() { self.instructions_text.lock().unwrap().clone() } else { String::new() };
+        let system = build_system_prompt(&self.cwd, self.trusted(), mode, tool_pack, &instructions, &memory_text, &skills, role, role_prompt, parent_context);
+        json!({"system": system, "toolPack": tool_pack, "role": role, "model": selection.model, "provider": selection.provider, "createdAt": now_iso()})
+    }
+    pub async fn new_session(self: &Arc<Self>, title: Option<String>) -> Result<Arc<tokio::sync::Mutex<SessionRuntime>>> {

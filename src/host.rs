@@ -628,3 +628,17 @@ impl Host {
         self.emit(json!({"type": "subagent_start", "sessionId": id, "parentSessionId": parent_id, "role": role, "title": arc.lock().await.meta.title, "depth": depth}));
         let result = { let mut rt = arc.lock().await; rt.allowed_tools.retain(|n| n != "agent" && n != "workflow_run"); rt.send_message(prompt, vec![], None).await };
         self.runtimes.lock().unwrap().remove(&id);
+        match result {
+            Ok(res) if res.status == "completed" => { self.emit(json!({"type": "subagent_end", "sessionId": id, "status": "completed"})); Ok(res.text) }
+            Ok(res) => { self.emit(json!({"type": "subagent_end", "sessionId": id, "status": res.status})); Err(HarDeepError::with_code(format!("Subagent ({role}) failed: {}", res.error.unwrap_or_else(|| res.status.clone())), "SUBAGENT_FAILED", 1)) }
+            Err(e) => { self.emit(json!({"type": "subagent_end", "sessionId": id, "status": "error", "error": e.message})); Err(e) }
+        }
+    }
+    pub async fn run_workflow(self: &Arc<Self>, name: &str, task: &str, parent_id: Option<&str>, parent_mode: &str, parent_tool_pack: &str, parent_depth: u32) -> Result<Value> {
+        let def = self.workflows.lock().unwrap().get(name);
+        let Some(def) = def else {
+            let names = self.workflows.lock().unwrap().list().iter().map(|w| w.name.clone()).collect::<Vec<_>>().join(", ");
+            return Err(HarDeepError::with_code(format!("Unknown workflow \"{name}\"{}. Available: {names}", if names.is_empty() { "" } else { "." }), "UNKNOWN_WORKFLOW", 1));
+        };
+        let clean_task = task.trim();
+        if clean_task.is_empty() { return Err(HarDeepError::with_code("Workflow task is required", "WORKFLOW_TASK_REQUIRED", 1)); }

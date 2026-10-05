@@ -532,3 +532,36 @@ impl Host {
         Ok(discovered.models)
     }
     pub async fn save_setup(&self, provider_id: &str, kind: &str, base_url: &str, api_key: &str, models: &[String], default_model: Option<&str>, effort: Option<&str>, tool_pack: Option<&str>, theme: Option<&str>) -> Result<Selection> {
+        let mut clean: Vec<String> = models.iter().filter(|m| !m.is_empty()).cloned().collect(); clean.dedup();
+        if clean.is_empty() { return Err(HarDeepError::with_code("Select at least one model.", "NO_MODELS", 1)); }
+        let cfg0 = self.config();
+        let id = if provider_id.trim().is_empty() { derive_provider_id(base_url, if PROVIDER_KINDS.contains(&kind) { kind } else { "auto" }, &cfg0.providers) } else { provider_id.trim().to_string() };
+        let kind_value = if PROVIDER_KINDS.contains(&kind) { kind } else { "auto" };
+        let chosen = default_model.map(|m| m.rsplit_once('/').map(|(_, x)| x.to_string()).unwrap_or_else(|| m.to_string())).unwrap_or_else(|| clean[0].clone());
+        if !clean.contains(&chosen) { clean.insert(0, chosen.clone()); }
+        self.update_provider(&id, Some(kind_value), None, Some(base_url.trim_end_matches('/')), if api_key.is_empty() { None } else { Some(api_key) }, false, Some(true), Some(clean), None).await?;
+        let mut cfg = self.config();
+        cfg.provider = id; cfg.model = chosen;
+        if let Some(e) = effort { cfg.reasoning_effort = e.into(); }
+        if let Some(tp) = tool_pack { cfg.tool_pack = tp.into(); }
+        if let Some(t) = theme { cfg.theme = t.into(); }
+        let saved = self.save_config(&normalize_config(&serde_json::to_value(&cfg)?))?;
+        *self.config.lock().unwrap() = saved;
+        // after setup saved config is authoritative; clear transient overrides
+        self.refresh_route()?;
+        let sel = self.selection().ok_or_else(|| HarDeepError::with_code("No provider/model configured.", "NO_PROVIDER", 1))?;
+        let runtimes: Vec<_> = self.runtimes.lock().unwrap().values().cloned().collect();
+        for r in runtimes { r.lock().await.refresh_from_host(); }
+        Ok(sel)
+    }
+    pub fn set_model_config(&self, provider: &str, model: &str, effort: &str) -> Result<Selection> {
+        let mut cfg = self.config();
+        if !cfg.providers.contains_key(provider) { return Err(HarDeepError::with_code("No provider/model configured.", "NO_PROVIDER", 1)); }
+        cfg.provider = provider.into(); cfg.model = model.into(); cfg.reasoning_effort = effort.into();
+        if let Some(p) = cfg.providers.get_mut(provider) { if !p.models.contains(&model.to_string()) { p.models.push(model.into()); } }
+        let saved = self.save_config(&normalize_config(&serde_json::to_value(&cfg)?))?;
+        *self.config.lock().unwrap() = saved;
+        self.refresh_route()?;
+        self.selection().ok_or_else(|| HarDeepError::with_code("No provider/model configured.", "NO_PROVIDER", 1))
+    }
+    pub fn rewind_list(runtime: &SessionRuntime) -> Vec<Value> {

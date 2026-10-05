@@ -416,3 +416,29 @@ impl Host {
         *self.instructions_files.lock().unwrap() = instr_files;
         *self.effective_mode.lock().unwrap() = if self.trusted() { cfg.mode.clone() } else { "plan".into() };
         *self.auth.lock().unwrap() = read_auth(&self.home)?;
+        // rebuild extensions, skills, workflows, MCP
+        let mut ext = ExtensionManager::new(&self.home, &self.cwd, self.trusted());
+        ext.load(&cfg);
+        *self.skills.lock().unwrap() = Arc::new(SkillStore::new(&self.home, &self.cwd, self.trusted(), ext.skill_dirs.clone()));
+        *self.workflows.lock().unwrap() = WorkflowManager::new(&self.home, &self.cwd, self.trusted());
+        let mut registry = create_default_registry();
+        let mut servers = cfg.mcp.servers.clone();
+        for (k, v) in &ext.mcp_servers { servers.entry(k.clone()).or_insert_with(|| v.clone()); }
+        let mcp = Arc::new(McpManager::start(&servers, &self.cwd).await);
+        register_mcp_tools(&mut registry, &mcp, &mut ext);
+        *self.registry.write().unwrap() = registry;
+        *self.extensions.lock().unwrap() = ext;
+        *self.mcp.lock().unwrap() = mcp;
+        self.refresh_route()?;
+        // refresh attached runtime clients
+        let runtimes: Vec<_> = self.runtimes.lock().unwrap().values().cloned().collect();
+        for r in runtimes { r.lock().await.refresh_from_host(); }
+        Ok(())
+    }
+    pub async fn trust_current_workspace(&self) -> Result<bool> {
+        trust_workspace(&self.cwd, &self.home)?;
+        self.trusted_flag.store(true, Ordering::SeqCst);
+        self.reload().await?;
+        Ok(true)
+    }
+    pub async fn untrust_current_workspace(&self) -> Result<bool> {

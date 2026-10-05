@@ -442,3 +442,30 @@ impl Host {
         Ok(true)
     }
     pub async fn untrust_current_workspace(&self) -> Result<bool> {
+        untrust_workspace(&self.cwd, &self.home)?;
+        self.trusted_flag.store(false, Ordering::SeqCst);
+        *self.effective_mode.lock().unwrap() = "plan".into();
+        let runtimes: Vec<_> = self.runtimes.lock().unwrap().values().cloned().collect();
+        for r in runtimes { let mut rt = r.lock().await; rt.mode = "plan".into(); }
+        self.reload().await?;
+        Ok(false)
+    }
+    pub async fn set_mode(&self, runtime: Option<&Arc<tokio::sync::Mutex<SessionRuntime>>>, mode: &str) -> Result<()> {
+        if !MODES.contains(&mode) { return Err(HarDeepError::with_code(format!("Unknown mode: {mode}"), "INVALID_MODE", 1)); }
+        if !self.trusted() && mode != "plan" { return Err(HarDeepError::with_code("Workspace is not trusted; only plan (read-only) mode is available", "UNTRUSTED", 1)); }
+        if let Some(rt) = runtime { rt.lock().await.set_mode(mode).await?; }
+        let mut cfg = self.config();
+        cfg.mode = mode.into();
+        let saved = save_config(&cfg, &self.home)?;
+        *self.config.lock().unwrap() = saved.clone();
+        *self.effective_mode.lock().unwrap() = saved.mode;
+        Ok(())
+    }
+    pub fn save_config(&self, cfg: &Config) -> Result<Config> {
+        let normalized = normalize_config(&serde_json::to_value(cfg)?);
+        validate_config(&normalized)?;
+        let saved = save_config(&normalized, &self.home)?;
+        *self.config.lock().unwrap() = saved.clone();
+        Ok(saved)
+    }
+    pub fn mutate_config<F: FnOnce(&mut Value)>(&self, f: F) -> Result<Config> {

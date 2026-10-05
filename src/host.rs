@@ -597,3 +597,34 @@ impl Host {
         let _ = self.store.save_context(&runtime.id, &runtime.engine.snapshot_state());
         runtime.last_usage = None; runtime.last_usage_info = None; runtime.plan.clear();
         if let Some(files) = preview.get("files").and_then(Value::as_array) { for f in files { if let Some(p) = f.get("path").and_then(Value::as_str) { runtime.changes.remove(p); } } }
+        runtime.session.meta.set_plan(vec![]); runtime.session.meta.set_changes(&runtime.changes);
+        runtime.session.meta.extra.insert("lastRequestUsage".into(), Value::Null);
+        self.store.save_meta(&mut runtime.session)?;
+        let payload = json!({"turnIndex": turn_index, "removedMessages": removed, "backupTranscript": backup, "restoredFiles": restored_files, "files": preview["files"], "backupDir": backup_dir, "turnsRemaining": Self::rewind_list(runtime).len()});
+        self.emit(json!({"type": "rewind", "sessionId": runtime.id, "turnIndex": turn_index, "removedMessages": removed}));
+        Ok(payload)
+    }
+    pub async fn run_subagent(self: &Arc<Self>, parent_id: Option<&str>, prompt: &str, role: &str, mode: Option<&str>, parent_mode: &str, parent_tool_pack: &str, parent_depth: u32) -> Result<String> {
+        if prompt.trim().is_empty() { return Err(HarDeepError::with_code("Subagent prompt is required", "INVALID_ARGS", 1)); }
+        let cfg = self.config();
+        let max_depth = cfg.subagents.max_depth as u32;
+        let depth = parent_depth + 1;
+        if depth > max_depth { return Err(HarDeepError::with_code(format!("Subagent depth limit reached (max {max_depth})"), "DEPTH_LIMIT", 1)); }
+        let mut eff_mode = mode.unwrap_or(parent_mode).to_string();
+        if role == "explorer" || role == "reviewer" { eff_mode = "plan".into(); }
+        if !self.trusted() || parent_mode == "plan" { eff_mode = "plan".into(); }
+        else {
+            let rank = |m: &str| match m { "plan" => 0, "suggest" => 1, "auto-edit" => 2, "full-auto" => 3, _ => 0 };
+            if rank(&eff_mode) > rank(parent_mode) { eff_mode = parent_mode.to_string(); }
+        }
+        let sel = resolve_selection(&cfg, None, None, None, None).ok_or_else(|| HarDeepError::with_code("No provider/model configured for subagent.", "NO_PROVIDER", 1))?;
+        let parent_tag = parent_id.map(|id| format!("Parent session {id}; parent mode {parent_mode}.")).unwrap_or_else(|| "Standalone workflow invocation.".into());
+        let spine = self.build_spine(&sel, parent_tool_pack, &eff_mode, Some(role), "", &parent_tag);
+        let session = self.store.create(&self.cwd, &sel.provider, &sel.model, &sel.base_url, &sel.effort, &eff_mode, parent_tool_pack, spine, Some(format!("↳ {role}: {}", title_from_prompt(&json!(prompt), 44))), parent_id.map(String::from), None, depth)?;
+        let runtime = SessionRuntime::new(self.clone(), session, None, Some(role.into()), None, depth)?;
+        let id = runtime.id.clone();
+        let arc = Arc::new(tokio::sync::Mutex::new(runtime));
+        self.runtimes.lock().unwrap().insert(id.clone(), arc.clone());
+        self.emit(json!({"type": "subagent_start", "sessionId": id, "parentSessionId": parent_id, "role": role, "title": arc.lock().await.meta.title, "depth": depth}));
+        let result = { let mut rt = arc.lock().await; rt.allowed_tools.retain(|n| n != "agent" && n != "workflow_run"); rt.send_message(prompt, vec![], None).await };
+        self.runtimes.lock().unwrap().remove(&id);

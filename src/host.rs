@@ -469,3 +469,34 @@ impl Host {
         Ok(saved)
     }
     pub fn mutate_config<F: FnOnce(&mut Value)>(&self, f: F) -> Result<Config> {
+        let mut raw = load_raw_user_config(&self.home)?;
+        if !raw.is_object() { raw = json!({}); }
+        f(&mut raw);
+        let cfg = normalize_config(&raw);
+        validate_config(&cfg)?;
+        let saved = save_config(&cfg, &self.home)?;
+        *self.config.lock().unwrap() = saved.clone();
+        *self.effective_mode.lock().unwrap() = if self.trusted() { saved.mode.clone() } else { "plan".into() };
+        self.refresh_route()?;
+        Ok(saved)
+    }
+    pub async fn update_provider(&self, id: &str, kind: Option<&str>, label: Option<&str>, base_url: Option<&str>, api_key: Option<&str>, remove_key: bool, enabled: Option<bool>, models: Option<Vec<String>>, model_meta: Option<Value>) -> Result<ProviderConfig> {
+        if id.is_empty() { return Err(HarDeepError::with_code("Provider id is required", "INVALID_ARGS", 1)); }
+        let mut cfg = self.config();
+        let mut entry = cfg.providers.get(id).cloned().unwrap_or_default();
+        if let Some(k) = kind { if PROVIDER_KINDS.contains(&k) { entry.kind = k.into(); if label.is_none() { entry.label = provider_kind_label(k).into(); } } }
+        if let Some(l) = label { entry.label = l.into(); }
+        if let Some(b) = base_url { entry.base_url = b.trim_end_matches('/').to_string(); }
+        if let Some(e) = enabled { entry.enabled = e; }
+        if let Some(ms) = models { entry.models = ms.into_iter().map(|m| m.rsplit_once('/').map(|(_, x)| x.to_string()).unwrap_or(m)).filter(|m| !m.is_empty()).collect(); let mut dedup = Vec::new(); for m in entry.models.clone() { if !dedup.contains(&m) { dedup.push(m); } } entry.models = dedup; }
+        if let Some(meta) = model_meta { if let Some(obj) = meta.as_object() { for (k, v) in obj { entry.model_meta.insert(k.clone(), v.clone()); } } }
+        cfg.providers.insert(id.to_string(), entry.clone());
+        if cfg.provider.is_empty() && !entry.models.is_empty() && entry.enabled { cfg.provider = id.into(); cfg.model = entry.models[0].clone(); }
+        let saved = self.save_config(&normalize_config(&serde_json::to_value(&cfg)?))?;
+        if let Some(key) = api_key { if !key.is_empty() { set_provider_key(id, key, &self.home)?; *self.auth.lock().unwrap() = read_auth(&self.home)?; } }
+        else if remove_key { remove_provider_key(id, &self.home)?; *self.auth.lock().unwrap() = read_auth(&self.home)?; }
+        *self.config.lock().unwrap() = saved.clone();
+        self.refresh_route()?;
+        Ok(saved.providers.get(id).cloned().unwrap_or_else(|| entry.clone()))
+    }
+    pub async fn remove_provider(&self, id: &str) -> Result<()> {

@@ -500,3 +500,35 @@ impl Host {
         Ok(saved.providers.get(id).cloned().unwrap_or_else(|| entry.clone()))
     }
     pub async fn remove_provider(&self, id: &str) -> Result<()> {
+        let mut cfg = self.config();
+        if !cfg.providers.contains_key(id) { return Err(HarDeepError::with_code(format!("Unknown provider: {id}"), "UNKNOWN_PROVIDER", 1)); }
+        cfg.providers.remove(id);
+        if cfg.provider == id {
+            cfg.provider.clear(); cfg.model.clear();
+            for (pid, entry) in &cfg.providers { if entry.enabled { if let Some(m) = entry.models.first() { cfg.provider = pid.clone(); cfg.model = m.clone(); break; } } }
+        }
+        let saved = self.save_config(&normalize_config(&serde_json::to_value(&cfg)?))?;
+        remove_provider_key(id, &self.home)?;
+        *self.auth.lock().unwrap() = read_auth(&self.home)?;
+        *self.config.lock().unwrap() = saved;
+        self.refresh_route()?;
+        let runtimes: Vec<_> = self.runtimes.lock().unwrap().values().cloned().collect();
+        for r in runtimes { r.lock().await.refresh_from_host(); }
+        Ok(())
+    }
+    pub async fn discover_provider_connection(&self, kind: &str, base_url: &str, api_key: &str) -> std::result::Result<DiscoverResult, ProviderError> {
+        let cfg = self.config();
+        discover_provider(kind, base_url.trim_end_matches('/'), api_key, &cfg.provider_runtime).await
+    }
+    pub async fn fetch_provider_models(&self, provider_id: Option<&str>, kind: Option<&str>, base_url: Option<&str>, api_key: Option<&str>) -> Result<Vec<String>> {
+        let cfg = self.config();
+        let entry = provider_id.and_then(|id| cfg.providers.get(id));
+        let requested_kind = kind.map(String::from).or_else(|| entry.map(|e| e.kind.clone())).unwrap_or_else(|| "auto".into());
+        let url = base_url.map(String::from).or_else(|| entry.map(|e| e.base_url.clone())).unwrap_or_else(|| provider_kind_base_url(&requested_kind).to_string());
+        let key = match api_key { Some(k) => k.to_string(), None => provider_id.map(|id| self.resolve_key(id)).unwrap_or_default() };
+        if let Some(id) = provider_id { if let Some(e) = entry { if e.kind == "auto" { let _ = self.update_provider(id, None, None, None, None, false, None, None, None).await; } } }
+        let discovered = discover_provider(&requested_kind, url.trim_end_matches('/'), &key, &cfg.provider_runtime).await.map_err(|e| HarDeepError::with_code(e.message, e.code, 1))?;
+        if let Some(id) = provider_id { if entry.map(|e| e.kind.as_str()) == Some("auto") && discovered.kind != "auto" { let _ = self.update_provider(id, Some(&discovered.kind), None, None, None, false, None, None, None).await; } }
+        Ok(discovered.models)
+    }
+    pub async fn save_setup(&self, provider_id: &str, kind: &str, base_url: &str, api_key: &str, models: &[String], default_model: Option<&str>, effort: Option<&str>, tool_pack: Option<&str>, theme: Option<&str>) -> Result<Selection> {

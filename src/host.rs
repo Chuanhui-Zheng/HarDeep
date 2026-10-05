@@ -565,3 +565,35 @@ impl Host {
         self.selection().ok_or_else(|| HarDeepError::with_code("No provider/model configured.", "NO_PROVIDER", 1))
     }
     pub fn rewind_list(runtime: &SessionRuntime) -> Vec<Value> {
+        let mut turns = Vec::new();
+        for (idx, ev) in runtime.session.events.iter().enumerate() {
+            let Some(msg) = ev.get("message") else { continue; };
+            if msg.get("role").and_then(Value::as_str) != Some("user") { continue; }
+            let content = msg.get("content").cloned().unwrap_or(Value::Null);
+            turns.push(json!({"index": turns.len(), "eventIndex": idx, "ts": ev.get("ts").cloned().unwrap_or(Value::Null), "turnId": ev.get("turnId").cloned().unwrap_or(Value::Null), "preview": title_from_prompt(&content, 88), "removeMessages": runtime.session.events.len().saturating_sub(idx)}));
+        }
+        turns
+    }
+    pub fn rewind_preview(&self, runtime: &SessionRuntime, turn_index: usize) -> Result<Value> {
+        let turns = Self::rewind_list(runtime);
+        let target = turns.get(turn_index).ok_or_else(|| HarDeepError::with_code(format!("No user turn at index {turn_index}"), "REWIND_INVALID", 1))?;
+        let event_index = target["eventIndex"].as_u64().unwrap_or(0) as usize;
+        let affected: HashSet<String> = runtime.session.events[event_index..].iter().filter_map(|e| e.get("turnId").and_then(Value::as_str).map(String::from)).collect();
+        let records: Vec<CheckpointRecord> = self.checkpoints.list(&runtime.id).unwrap_or_default().into_iter().filter(|r| affected.contains(&r.turn_id)).collect();
+        let mut first: BTreeMap<String, (CheckpointRecord, usize)> = BTreeMap::new();
+        for r in &records { let entry = first.entry(r.path.clone()).or_insert((r.clone(), 0)); entry.1 += 1; }
+        let files: Vec<Value> = first.values().map(|(r, count)| json!({"path": if r.relative.is_empty() { r.path.clone() } else { r.relative.clone() }, "absolutePath": r.path, "action": if r.before_hash.is_none() { "remove" } else { "restore" }, "checkpoints": count})).collect();
+        Ok(json!({"turnIndex": turn_index, "preview": target["preview"], "ts": target["ts"], "eventIndex": event_index, "messageIndex": event_index, "removeMessages": target["removeMessages"], "files": files, "checkpointRecords": records.len()}))
+    }
+    pub fn rewind_apply(&self, runtime: &mut SessionRuntime, turn_index: usize) -> Result<Value> {
+        if runtime.running { return Err(HarDeepError::with_code("Cannot rewind while a turn is running", "SESSION_BUSY", 1)); }
+        let preview = self.rewind_preview(runtime, turn_index)?;
+        let event_index = preview["eventIndex"].as_u64().unwrap_or(0) as usize;
+        let affected: HashSet<String> = runtime.session.events[event_index..].iter().filter_map(|e| e.get("turnId").and_then(Value::as_str).map(String::from)).collect();
+        let records: Vec<CheckpointRecord> = self.checkpoints.list(&runtime.id).unwrap_or_default().into_iter().filter(|r| affected.contains(&r.turn_id)).collect();
+        let (restored_files, backup_dir) = self.checkpoints.restore(&runtime.id, &records, &self.cwd)?;
+        let (removed, backup) = self.store.truncate_messages(&mut runtime.session, event_index)?;
+        runtime.engine.reset_state(false);
+        let _ = self.store.save_context(&runtime.id, &runtime.engine.snapshot_state());
+        runtime.last_usage = None; runtime.last_usage_info = None; runtime.plan.clear();
+        if let Some(files) = preview.get("files").and_then(Value::as_array) { for f in files { if let Some(p) = f.get("path").and_then(Value::as_str) { runtime.changes.remove(p); } } }

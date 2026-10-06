@@ -866,3 +866,27 @@ impl SessionRuntime {
         self.host.emit(json!({"type": "model_change", "sessionId": self.id, "provider": sel.provider, "model": sel.model, "effort": sel.effort, "contextWindow": sel.info.context_window}));
         Ok(sel)
     }
+    pub fn cancel(&mut self) { if self.running { self.cancel_flag.store(true, Ordering::SeqCst); } }
+
+    fn make_tool_context(&self, turn_id: &str, changes_sink: Arc<Mutex<BTreeMap<String, String>>>, plan_sink: Arc<Mutex<Vec<Value>>>) -> ToolContext {
+        let host = self.host.clone();
+        let session_id = self.id.clone();
+        let turn_owned = turn_id.to_string();
+        let checkpoint_host = host.clone(); let checkpoint_sid = session_id.clone(); let checkpoint_turn = turn_owned.clone(); let checkpoint_cwd = host.cwd.clone();
+        let checkpoint: Arc<dyn Fn(PathBuf) + Send + Sync> = Arc::new(move |abs| { let _ = checkpoint_host.checkpoints.capture(&checkpoint_sid, Some(&checkpoint_turn), &abs, &checkpoint_cwd); });
+        let changes_host = host.clone(); let changes_sid = session_id.clone();
+        let note_change: Arc<dyn Fn(String, String) + Send + Sync> = Arc::new(move |path, action| { { changes_sink.lock().unwrap().insert(path.clone(), action.clone()); } changes_host.emit(json!({"type": "files_changed", "sessionId": changes_sid, "change": {"path": path, "action": action}})); });
+        let plan_sink_cb = plan_sink.clone();
+        let set_plan: Arc<dyn Fn(Vec<Value>) + Send + Sync> = Arc::new(move |items| { *plan_sink_cb.lock().unwrap() = items; });
+        let broker = host.approvals_broker();
+        let approve: ApproveFn = Arc::new(move |req| { let broker = broker.clone(); Box::pin(async move { let (decision, _) = broker.approve(req).await; decision }) });
+        let sub_host = host.clone(); let sub_sid = session_id.clone(); let sub_mode = self.mode.clone(); let sub_pack = self.tool_pack.clone(); let sub_depth = self.depth;
+        let spawn_subagent: Arc<dyn Fn(String, String) -> BoxFuture<Result<String>> + Send + Sync> = Arc::new(move |prompt, role| { let host = sub_host.clone(); let sid = sub_sid.clone(); let mode = sub_mode.clone(); let pack = sub_pack.clone(); Box::pin(async move { host.run_subagent(Some(&sid), &prompt, &role, None, &mode, &pack, sub_depth).await }) });
+        let wf_host = host.clone(); let wf_sid = session_id.clone(); let wf_mode = self.mode.clone(); let wf_pack = self.tool_pack.clone(); let wf_depth = self.depth;
+        let run_workflow: Arc<dyn Fn(String, String) -> BoxFuture<Result<String>> + Send + Sync> = Arc::new(move |name, task| { let host = wf_host.clone(); let sid = wf_sid.clone(); let mode = wf_mode.clone(); let pack = wf_pack.clone(); Box::pin(async move { let out = host.run_workflow(&name, &task, Some(&sid), &mode, &pack, wf_depth).await?; Ok(out["output"].as_str().unwrap_or("").to_string()) }) });
+        let cfg = host.config();
+        let skills = host.skills.lock().unwrap().clone();
+        let mcp = host.mcp();
+        ToolContext {
+            cwd: host.cwd.clone(), home: host.home.clone(), session_id, turn_id: Some(turn_id.into()), mode: self.mode.clone(), trusted: host.trusted(), rules: cfg.approval.rules.clone(), sandbox: cfg.sandbox.clone(), env: host.env.clone(), platform: std::env::consts::OS.to_string(),
+            tasks: Some(host.tasks.clone()), evidence: self.evidence.clone(), memory: Some(host.memory.clone()), skills: Some(skills), mcp: Some(mcp),

@@ -797,3 +797,23 @@ impl SessionRuntime {
         let fallback = saved.or_else(|| resolve_selection(&cfg, None, None, Some(&meta.reasoning_effort), None));
         let mut session = session;
         if let Some(sel) = &fallback {
+            if sel.provider != session.meta.provider || sel.model != session.meta.model || sel.effort != session.meta.reasoning_effort || sel.base_url != session.meta.base_url {
+                session.meta.provider = sel.provider.clone(); session.meta.model = sel.model.clone(); session.meta.reasoning_effort = sel.effort.clone(); session.meta.base_url = sel.base_url.clone();
+                let _ = host.store.save_meta(&mut session);
+            }
+        }
+        let client = fallback.as_ref().map(|sel| host.make_client(sel, Some(&id)));
+        let engine = if let Some(sel) = &fallback {
+            let summarizer: Arc<dyn Summarizer> = Arc::new(ClientSummarizer { client: client.clone().unwrap() });
+            let state = context_state.clone();
+            ContextEngine::new(sel.info.clone(), cfg.context.clone(), if cfg.cache.summaries { Some(host.summary_cache.clone()) } else { None }, Some(summarizer), evidence.clone(), state)
+        } else {
+            let info = infer_model_info("", "unknown", Some(&cfg));
+            ContextEngine::new(info, cfg.context.clone(), None, None, evidence.clone(), context_state)
+        };
+        let last_usage_info = meta.last_request_usage().and_then(|v| { let input = v.get("inputTokens").and_then(Value::as_u64).unwrap_or(0); let rate = v.get("cacheHitRate").and_then(Value::as_f64).unwrap_or(0.0); Some(LastUsageInfo { input_tokens: input, cache_hit_rate: rate }) });
+        let max_steps = cfg.exec.max_steps.max(1);
+        let meta = session.meta.clone();
+        Ok(Self { host, session, id, meta, role, purpose, depth, spine_system, tool_pack, tools, allowed_tools, plan, changes, mode, selection: fallback, client, engine, evidence, ledger: None, last_usage: None, last_usage_info, running: false, cancel_flag: Arc::new(AtomicBool::new(false)), max_steps })
+    }
+    pub fn messages(&self) -> Vec<Message> { self.host.store.messages(&self.session) }

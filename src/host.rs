@@ -731,3 +731,39 @@ fn apply_overrides(raw: &mut Value, options: &HostOptions) {
 }
 
 // ── session runtime ─────────────────────────────────────────────────────
+struct ClientSummarizer { client: ChatClient }
+#[async_trait]
+impl Summarizer for ClientSummarizer {
+    async fn summarize(&self, system: &str, user: &str, max_tokens: usize, _scope: &str, model: &str) -> std::result::Result<String, String> {
+        let body = build_chat_body(model, &[Message::system(system), Message::user(user)], None, Some(max_tokens as u64), None, "", false, false, false);
+        match self.client.complete(&body).await {
+            Ok(r) => Ok(r.message.text()),
+            Err(e) => Err(if e.code == "ABORTED" { "ABORTED".into() } else { e.message }),
+        }
+    }
+}
+
+pub struct TurnResult { pub status: String, pub text: String, pub error: Option<String>, pub usage: Option<Usage>, pub steps: usize }
+
+pub struct SessionRuntime {
+    pub host: Arc<Host>,
+    pub session: SessionFile,
+    pub id: String,
+    pub meta: SessionMeta,
+    pub role: Option<String>,
+    pub purpose: Option<String>,
+    pub depth: u32,
+    pub spine_system: String,
+    pub tool_pack: String,
+    pub tools: Vec<Value>,
+    pub allowed_tools: HashSet<String>,
+    pub plan: Vec<Value>,
+    pub changes: BTreeMap<String, String>,
+    pub mode: String,
+    pub selection: Option<Selection>,
+    pub client: Option<ChatClient>,
+    pub engine: ContextEngine,
+    pub evidence: EvidenceStore,
+    pub ledger: Option<Ledger>,
+    pub last_usage: Option<Usage>,
+    pub last_usage_info: Option<LastUsageInfo>,

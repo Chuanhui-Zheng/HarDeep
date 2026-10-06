@@ -642,3 +642,35 @@ impl Host {
         };
         let clean_task = task.trim();
         if clean_task.is_empty() { return Err(HarDeepError::with_code("Workflow task is required", "WORKFLOW_TASK_REQUIRED", 1)); }
+        let run_id = format!("wf_{}", &random_id("", 4)[..8]);
+        let mut run = json!({"id": run_id, "name": def.name, "task": clean_task, "status": "running", "startedAt": now_iso(), "endedAt": Value::Null, "steps": [], "parentSessionId": parent_id});
+        self.workflow_runs.lock().unwrap().insert(0, run.clone()); self.workflow_runs.lock().unwrap().truncate(30);
+        self.emit(json!({"type": "workflow_start", "workflow": run}));
+        let mut vars: BTreeMap<String, String> = BTreeMap::new();
+        let mut prev = String::new(); let mut last_output = String::new();
+        let mut result: Result<Value> = Ok(Value::Null);
+        for step in &def.steps {
+            let prompt = self.workflows.lock().unwrap().render(&step.prompt, clean_task, &prev, &vars);
+            let mode = WorkflowManager::effective_mode(step, parent_mode);
+            let step_run = json!({"id": step.id, "role": step.role, "mode": mode, "status": "running", "startedAt": now_iso(), "endedAt": Value::Null, "sessionId": Value::Null, "output": "", "error": Value::Null});
+            run["steps"].as_array_mut().unwrap().push(step_run);
+            self.emit(json!({"type": "workflow_step_start", "workflowId": run_id, "name": def.name, "step": run["steps"].as_array().unwrap().last().unwrap()}));
+            match self.run_subagent(parent_id, &prompt, &step.role, Some(&mode), parent_mode, parent_tool_pack, parent_depth).await {
+                Ok(out) => {
+                    if let Some(s) = run["steps"].as_array_mut().unwrap().last_mut() { s["sessionId"] = json!(Value::Null); s["output"] = json!(out); s["status"] = json!("done"); s["endedAt"] = json!(now_iso()); }
+                    vars.insert(step.id.clone(), out.clone()); prev = out.clone(); last_output = out;
+                }
+                Err(e) => {
+                    if let Some(s) = run["steps"].as_array_mut().unwrap().last_mut() { s["status"] = json!("failed"); s["error"] = json!(e.message); s["endedAt"] = json!(now_iso()); }
+                    run["status"] = json!("failed"); run["error"] = json!(e.message); run["endedAt"] = json!(now_iso());
+                    result = Err(e); break;
+                }
+            }
+            self.emit(json!({"type": "workflow_step_end", "workflowId": run_id, "name": def.name, "step": run["steps"].as_array().unwrap().last().unwrap()}));
+        }
+        if result.is_ok() { run["status"] = json!("completed"); run["output"] = json!(last_output); run["endedAt"] = json!(now_iso()); result = Ok(json!({"run": run.clone(), "output": last_output})); }
+        if let Some(runs) = self.workflow_runs.lock().unwrap().first_mut() { *runs = run.clone(); }
+        self.emit(json!({"type": "workflow_end", "workflow": run}));
+        result
+    }
+    pub async fn shutdown(&self) {

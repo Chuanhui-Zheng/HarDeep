@@ -840,3 +840,29 @@ impl SessionRuntime {
         self.allowed_tools = registry.enabled_names(&self.tool_pack);
         self.max_steps = cfg.exec.max_steps.max(1);
         if !self.host.trusted() { self.mode = "plan".into(); }
+        if let Some(sel) = &fallback {
+            let summarizer: Arc<dyn Summarizer> = Arc::new(ClientSummarizer { client: self.client.clone().unwrap() });
+            self.engine = ContextEngine::new(sel.info.clone(), cfg.context.clone(), if cfg.cache.summaries { Some(self.host.summary_cache.clone()) } else { None }, Some(summarizer), self.evidence.clone(), Some(state));
+        }
+    }
+    pub async fn set_mode(&mut self, mode: &str) -> Result<String> {
+        if !MODES.contains(&mode) { return Err(HarDeepError::with_code(format!("Unknown mode: {mode}"), "INVALID_MODE", 1)); }
+        if !self.host.trusted() && mode != "plan" { return Err(HarDeepError::with_code("Workspace is not trusted; only plan (read-only) mode is available", "UNTRUSTED", 1)); }
+        self.mode = mode.into(); self.meta.mode = mode.into();
+        self.save_meta()?;
+        self.host.emit(json!({"type": "mode_change", "sessionId": self.id, "mode": mode}));
+        Ok(mode.into())
+    }
+    pub async fn set_model(&mut self, provider: Option<&str>, model: Option<&str>, effort: Option<&str>) -> Result<Selection> {
+        let cfg = self.host.config();
+        let state = self.engine.snapshot_state();
+        let sel = resolve_selection(&cfg, provider.or(Some(&self.meta.provider)), model.or(Some(&self.meta.model)), effort.or(Some(&self.meta.reasoning_effort)), None).ok_or_else(|| HarDeepError::with_code("No provider/model configured.", "NO_PROVIDER", 1))?;
+        self.selection = Some(sel.clone());
+        self.meta.provider = sel.provider.clone(); self.meta.model = sel.model.clone(); self.meta.reasoning_effort = sel.effort.clone(); self.meta.base_url = sel.base_url.clone();
+        self.save_meta()?;
+        self.client = Some(self.host.make_client(&sel, Some(&self.id)));
+        let summarizer: Arc<dyn Summarizer> = Arc::new(ClientSummarizer { client: self.client.clone().unwrap() });
+        self.engine = ContextEngine::new(sel.info.clone(), cfg.context.clone(), if cfg.cache.summaries { Some(self.host.summary_cache.clone()) } else { None }, Some(summarizer), self.evidence.clone(), Some(state));
+        self.host.emit(json!({"type": "model_change", "sessionId": self.id, "provider": sel.provider, "model": sel.model, "effort": sel.effort, "contextWindow": sel.info.context_window}));
+        Ok(sel)
+    }

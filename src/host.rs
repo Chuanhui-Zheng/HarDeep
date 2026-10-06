@@ -674,3 +674,36 @@ impl Host {
         result
     }
     pub async fn shutdown(&self) {
+        for r in self.runtimes.lock().unwrap().values() { r.lock().await.cancel(); }
+        self.tasks.stop_all();
+        let mcp = self.mcp(); mcp.stop().await;
+    }
+}
+
+fn register_mcp_tools(registry: &mut ToolRegistry, mcp: &Arc<McpManager>, extensions: &mut ExtensionManager) {
+    let mut warnings = Vec::new();
+    for (server, tools) in mcp.connections_for_tools() {
+        let mut names = Vec::new();
+        for tool in tools {
+            let base = mcp_tool_full_name(&server, &tool.name);
+            let mut name = base.clone(); let mut n = 2;
+            while registry.has(&name) { name = format!("{base}_{n}"); n += 1; }
+            let risk = if tool.read_only { "read" } else { "exec" };
+            let mcp_clone = mcp.clone(); let server_clone = server.clone(); let remote = tool.name.clone();
+            let def = ToolDef {
+                name: name.clone(), pack: "mcp".into(), risk: risk.into(), description: format!("[MCP {server}] {}", tool.description).chars().take(4000).collect(), parameters: tool.input_schema.clone(),
+                execute: Arc::new(move |args, _ctx| { let mcp = mcp_clone.clone(); let server = server_clone.clone(); let remote = remote.clone(); Box::pin(async move { mcp.call_tool(&server, &remote, args).await.map(ToolOutput::Text) }) }),
+            };
+            if let Err(e) = registry.register(def, false) { warnings.push(format!("MCP tool registration failed for {server}/{}: {}", tool.name, e.message)); }
+            else { names.push(name); }
+        }
+        mcp.set_registered(&server, names);
+    }
+    extensions.warnings.extend(warnings);
+}
+
+fn apply_overrides(raw: &mut Value, options: &HostOptions) {
+    if !raw.is_object() { *raw = json!({}); }
+    if let Some(mode) = &options.mode { raw["mode"] = json!(mode); }
+    if let Some(theme) = &options.theme { raw["theme"] = json!(theme); }
+    if let Some(tp) = &options.tool_pack { raw["toolPack"] = json!(tp); }

@@ -707,3 +707,27 @@ fn apply_overrides(raw: &mut Value, options: &HostOptions) {
     if let Some(mode) = &options.mode { raw["mode"] = json!(mode); }
     if let Some(theme) = &options.theme { raw["theme"] = json!(theme); }
     if let Some(tp) = &options.tool_pack { raw["toolPack"] = json!(tp); }
+    let has_route_flags = options.provider.is_some() || options.model.is_some() || options.base_url.is_some() || options.kind.is_some();
+    if has_route_flags {
+        if !raw.get("providers").map(Value::is_object).unwrap_or(false) { raw["providers"] = json!({}); }
+        let existing: BTreeMap<String, ProviderConfig> = raw.get("providers").and_then(Value::as_object).map(|o| o.iter().map(|(k, v)| (k.clone(), serde_json::from_value(v.clone()).unwrap_or_default())).collect()).unwrap_or_default();
+        let pid = options.provider.clone().unwrap_or_else(|| {
+            let base = options.base_url.as_deref().unwrap_or("");
+            let kind = options.kind.as_deref().unwrap_or("auto");
+            if existing.contains_key(&derive_provider_id(base, kind, &existing)) || !base.is_empty() { derive_provider_id(base, kind, &existing) } else { raw.get("provider").and_then(Value::as_str).unwrap_or("provider").to_string() }
+        });
+        let entry = raw["providers"].as_object_mut().unwrap().entry(pid.clone()).or_insert_with(|| json!({}));
+        if !entry.is_object() { *entry = json!({}); }
+        if let Some(k) = &options.kind { entry["kind"] = json!(k); if entry.get("label").is_none() { entry["label"] = json!(provider_kind_label(k)); } }
+        if let Some(b) = &options.base_url { entry["baseUrl"] = json!(b.trim_end_matches('/')); }
+        if let Some(m) = &options.model {
+            if !entry.get("models").map(Value::is_array).unwrap_or(false) { entry["models"] = json!([]); }
+            if let Some(arr) = entry["models"].as_array_mut() { if !arr.iter().any(|v| v.as_str() == Some(m)) { arr.push(json!(m)); } }
+        }
+        raw["provider"] = json!(pid);
+        if let Some(m) = &options.model { raw["model"] = json!(m); }
+    }
+    if let Some(effort) = &options.effort { raw["reasoningEffort"] = json!(effort); }
+}
+
+// ── session runtime ─────────────────────────────────────────────────────

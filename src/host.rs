@@ -817,3 +817,26 @@ impl SessionRuntime {
         Ok(Self { host, session, id, meta, role, purpose, depth, spine_system, tool_pack, tools, allowed_tools, plan, changes, mode, selection: fallback, client, engine, evidence, ledger: None, last_usage: None, last_usage_info, running: false, cancel_flag: Arc::new(AtomicBool::new(false)), max_steps })
     }
     pub fn messages(&self) -> Vec<Message> { self.host.store.messages(&self.session) }
+    fn save_meta(&mut self) -> Result<()> {
+        self.meta.updated_at = now_iso();
+        self.session.meta = self.meta.clone();
+        self.host.store.save_meta(&mut self.session)
+    }
+    pub fn refresh_from_host(&mut self) {
+        let state = self.engine.snapshot_state();
+        let cfg = self.host.config();
+        let saved = resolve_selection(&cfg, Some(&self.meta.provider), Some(&self.meta.model), Some(&self.meta.reasoning_effort), None);
+        let fallback = saved.or_else(|| resolve_selection(&cfg, None, None, Some(&self.meta.reasoning_effort), None));
+        if let Some(sel) = &fallback {
+            if sel.provider != self.meta.provider || sel.model != self.meta.model || sel.effort != self.meta.reasoning_effort || sel.base_url != self.meta.base_url {
+                self.meta.provider = sel.provider.clone(); self.meta.model = sel.model.clone(); self.meta.reasoning_effort = sel.effort.clone(); self.meta.base_url = sel.base_url.clone();
+                let _ = self.save_meta();
+            }
+        }
+        self.selection = fallback.clone();
+        self.client = fallback.as_ref().map(|sel| self.host.make_client(sel, Some(&self.id)));
+        let registry = self.host.registry();
+        self.tools = registry.specs(&self.tool_pack);
+        self.allowed_tools = registry.enabled_names(&self.tool_pack);
+        self.max_steps = cfg.exec.max_steps.max(1);
+        if !self.host.trusted() { self.mode = "plan".into(); }

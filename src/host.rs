@@ -767,3 +767,33 @@ pub struct SessionRuntime {
     pub ledger: Option<Ledger>,
     pub last_usage: Option<Usage>,
     pub last_usage_info: Option<LastUsageInfo>,
+    pub running: bool,
+    pub cancel_flag: Arc<AtomicBool>,
+    pub max_steps: usize,
+}
+impl SessionRuntime {
+    pub fn new(host: Arc<Host>, session: SessionFile, context_state: Option<ContextState>, role: Option<String>, purpose: Option<String>, depth: u32) -> Result<Self> {
+        let cfg = host.config();
+        let id = session.id.clone();
+        let meta = session.meta.clone();
+        let role = role.or_else(|| meta.spine.as_ref().and_then(|s| s.get("role")).and_then(Value::as_str).map(String::from));
+        let tool_pack = if meta.tool_pack.is_empty() { cfg.tool_pack.clone() } else { meta.tool_pack.clone() };
+        let registry = host.registry();
+        let tools = registry.specs(&tool_pack);
+        let allowed_tools = registry.enabled_names(&tool_pack);
+        let plan = meta.plan();
+        let changes = meta.changes();
+        let mode = if host.trusted() { if meta.mode.is_empty() { host.effective_mode() } else { meta.mode.clone() } } else { "plan".into() };
+        let mode = if MODES.contains(&mode.as_str()) { mode } else { "auto-edit".into() };
+        let spine_system = meta.spine_system();
+        let evidence = EvidenceStore::new(Some(host.store.evidence_dir(&id)));
+        // resolve selection with fallback/rebind for stale sessions
+        let mut saved = resolve_selection(&cfg, Some(&meta.provider), Some(&meta.model), Some(&meta.reasoning_effort), None);
+        let configured = resolve_selection(&cfg, None, None, Some(&meta.reasoning_effort), None);
+        if let (Some(s), Some(c)) = (&saved, &configured) {
+            let messages_empty = host.store.messages(&session).is_empty();
+            if messages_empty && s.provider == c.provider && s.model != c.model { saved = Some(c.clone()); }
+        }
+        let fallback = saved.or_else(|| resolve_selection(&cfg, None, None, Some(&meta.reasoning_effort), None));
+        let mut session = session;
+        if let Some(sel) = &fallback {

@@ -890,3 +890,19 @@ impl SessionRuntime {
         ToolContext {
             cwd: host.cwd.clone(), home: host.home.clone(), session_id, turn_id: Some(turn_id.into()), mode: self.mode.clone(), trusted: host.trusted(), rules: cfg.approval.rules.clone(), sandbox: cfg.sandbox.clone(), env: host.env.clone(), platform: std::env::consts::OS.to_string(),
             tasks: Some(host.tasks.clone()), evidence: self.evidence.clone(), memory: Some(host.memory.clone()), skills: Some(skills), mcp: Some(mcp),
+            multimodal: cfg.multimodal.clone(), plan: plan_sink, checkpoint: Some(checkpoint), note_change: Some(note_change), set_plan: Some(set_plan), approve: Some(approve), spawn_subagent: Some(spawn_subagent), run_workflow: Some(run_workflow),
+            max_subagent_depth: cfg.subagents.max_depth, depth: self.depth as usize, allowed_tools: Some(Arc::new(self.allowed_tools.clone())),
+        }
+    }
+
+    pub async fn send_message(&mut self, text: &str, images: Vec<String>, external_cancel: Option<Arc<AtomicBool>>) -> Result<TurnResult> {
+        if self.running { return Err(HarDeepError::with_code("A turn is already running for this session", "SESSION_BUSY", 1)); }
+        let (Some(selection), Some(client)) = (self.selection.clone(), self.client.clone()) else {
+            return Err(HarDeepError::with_code("No provider/model configured for this session. Add a provider in onboarding or /provider.", "NO_PROVIDER", 1));
+        };
+        // build user content
+        let trimmed = text.trim();
+        let mut parts: Vec<Value> = Vec::new();
+        if !trimmed.is_empty() { parts.push(json!({"type": "text", "text": trimmed})); }
+        for img in &images { if !img.is_empty() { parts.push(json!({"type": "image_url", "image_url": {"url": img}})); } }
+        if parts.is_empty() { return Err(HarDeepError::with_code("Message cannot be empty", "EMPTY_MESSAGE", 1)); }

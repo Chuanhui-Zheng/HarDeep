@@ -91,3 +91,23 @@ impl MemoryStore {
         Ok(None)
     }
     pub fn format_for_system(&self, cwd: Option<&Path>, home: &Path, max_chars: usize, include_project: bool) -> Result<String> {
+        let entries = self.list(cwd, home, "", include_project)?;
+        if entries.is_empty() { return Ok(String::new()); }
+        let mut lines = Vec::new(); let mut used = 0usize;
+        for e in entries.iter().rev().take(24).rev() {
+            let line = format!("- {}", truncate_end(&e.content.split_whitespace().collect::<Vec<_>>().join(" "), 260, "…"));
+            if used + line.len() + 1 > max_chars { break; }
+            used += line.len() + 1; lines.push(line);
+        }
+        Ok(lines.join("\n"))
+    }
+}
+
+// ── goals ───────────────────────────────────────────────────────────────
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Goal {
+    pub id: String,
+    pub session_id: String,
+    pub objective: String,
+    #[serde(default)] pub status: String,

@@ -906,3 +906,44 @@ impl SessionRuntime {
         if !trimmed.is_empty() { parts.push(json!({"type": "text", "text": trimmed})); }
         for img in &images { if !img.is_empty() { parts.push(json!({"type": "image_url", "image_url": {"url": img}})); } }
         if parts.is_empty() { return Err(HarDeepError::with_code("Message cannot be empty", "EMPTY_MESSAGE", 1)); }
+        let has_non_text = parts.iter().any(|p| p.get("type").and_then(Value::as_str) != Some("text"));
+        let content = if has_non_text { Value::Array(parts) } else { json!(trimmed) };
+        let user_message = Message { role: "user".into(), content, reasoning_content: None, tool_calls: None, tool_call_id: None, name: None };
+        self.running = true; self.cancel_flag.store(false, Ordering::SeqCst);
+        let turn_id = format!("turn_{}", &random_id("", 5)[..10]);
+        let started_at = now_ms();
+        let emit_host = self.host.clone();
+        let emit = |ev: Value| emit_host.emit(ev);
+        emit(json!({"type": "turn_start", "sessionId": self.id, "turnId": turn_id, "text": trimmed, "mode": self.mode, "model": selection.model, "provider": selection.provider}));
+        let mut steps = 0usize; let mut status = "completed".to_string(); let mut error: Option<String> = None; let mut final_text = String::new(); let mut turn_usage: Option<Usage> = None;
+        let user_event = self.host.store.append_message(&mut self.session, user_message.clone(), Some(&turn_id));
+        self.meta = self.session.meta.clone();
+        if let Ok(ev) = &user_event { emit(json!({"type": "user_message", "sessionId": self.id, "turnId": turn_id, "eventId": ev["id"], "message": serde_json::to_value(&user_message)?, "text": trimmed, "images": images.len()})); }
+        let changes_sink: Arc<Mutex<BTreeMap<String, String>>> = Arc::new(Mutex::new(self.changes.clone()));
+        let plan_sink: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(self.plan.clone()));
+        'outer: loop {
+            if steps >= self.max_steps { error = Some(format!("Reached maximum tool steps ({})", self.max_steps)); status = "error".into(); break; }
+            if self.cancel_flag.load(Ordering::SeqCst) || external_cancel.as_ref().map(|f| f.load(Ordering::SeqCst)).unwrap_or(false) { error = Some("Aborted by user".into()); status = "aborted".into(); break; }
+            steps += 1;
+            let messages = self.messages();
+            let tool_pack_tools = self.tools.clone();
+            let assembled = match self.engine.prepare(&self.spine_system, &messages, &tool_pack_tools, self.last_usage_info.as_ref(), false).await {
+                Ok(a) => a,
+                Err(e) => { if e == "ABORTED" { status = "aborted".into(); error = Some("Aborted by user".into()); } else { status = "error".into(); error = Some(format!("Context preparation failed: {e}")); } break; }
+            };
+            let ledger = assembled.ledger.clone();
+            self.ledger = Some(ledger.clone());
+            let _ = self.host.store.save_context(&self.id, &self.engine.snapshot_state());
+            emit(json!({"type": "context", "sessionId": self.id, "turnId": turn_id, "step": steps, "ledger": serde_json::to_value(&ledger)?}));
+            let body = build_chat_body(&selection.model, &assembled.messages, Some(&tool_pack_tools), Some(selection.info.max_output), None, &selection.effort, selection.info.reasoning, selection.info.supports_effort, true);
+            emit(json!({"type": "request_start", "sessionId": self.id, "turnId": turn_id, "step": steps, "messageCount": assembled.messages.len(), "toolCount": tool_pack_tools.len(), "estimate": ledger.used_tokens, "ratio": ledger.ratio}));
+            let req_started = now_ms();
+            let sid = self.id.clone(); let tid = turn_id.clone(); let host_emit = self.host.clone();
+            let mut on_event = |ev: StreamEvent| {
+                match ev {
+                    StreamEvent::Reasoning(delta) => host_emit.emit(json!({"type": "reasoning_delta", "sessionId": sid, "turnId": tid, "step": steps, "delta": delta})),
+                    StreamEvent::Text(delta) => host_emit.emit(json!({"type": "text_delta", "sessionId": sid, "turnId": tid, "step": steps, "delta": delta})),
+                    StreamEvent::ToolCallStart { index, name, .. } => host_emit.emit(json!({"type": "tool_call_preview", "sessionId": sid, "turnId": tid, "step": steps, "index": index, "name": name})),
+                }
+            };
+            let host_retry = self.host.clone(); let sid_r = self.id.clone(); let tid_r = turn_id.clone();

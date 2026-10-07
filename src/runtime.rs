@@ -111,3 +111,26 @@ pub struct Goal {
     pub session_id: String,
     pub objective: String,
     #[serde(default)] pub status: String,
+    #[serde(default)] pub created_at: String,
+    #[serde(default)] pub updated_at: String,
+    #[serde(default)] pub turns: usize,
+    #[serde(default)] pub tokens_used: u64,
+    #[serde(default)] pub token_budget: u64,
+    #[serde(default)] pub max_auto_turns: Option<usize>,
+    #[serde(default)] pub note: Option<String>,
+    #[serde(default)] pub blocked_reason: Option<String>,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct GoalsFile { #[serde(default)] goals: Vec<Goal> }
+pub struct GoalStore { pub home: PathBuf }
+impl GoalStore {
+    pub fn new(home: &Path) -> Self { Self { home: home.to_path_buf() } }
+    fn load(&self) -> Result<GoalsFile> {
+        let p = home_paths(&self.home).goals;
+        Ok(read_json_file(&p)?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
+    }
+    fn save(&self, data: &GoalsFile) -> Result<()> {
+        ensure_home(&self.home)?;
+        atomic_write(&home_paths(&self.home).goals, format!("{}\n", json_pretty(&serde_json::to_value(data)?)).as_bytes(), 0o600)
+    }
+    fn current<'a>(&self, data: &'a GoalsFile, session_id: &str) -> Option<&'a Goal> { data.goals.iter().rev().find(|g| g.session_id == session_id) }

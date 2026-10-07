@@ -947,3 +947,36 @@ impl SessionRuntime {
                 }
             };
             let host_retry = self.host.clone(); let sid_r = self.id.clone(); let tid_r = turn_id.clone();
+            let mut on_retry = |r: RetryEvent| host_retry.emit(json!({"type": "provider_retry", "sessionId": sid_r, "turnId": tid_r, "step": steps, "purpose": "chat", "attempt": r.attempt, "maxRetries": r.max_retries, "delayMs": r.delay_ms, "status": r.error.status, "message": r.error.message}));
+            let result = match client.stream_completion(&body, &mut on_event, &mut on_retry).await {
+                Ok(r) => r,
+                Err(e) => { if e.code == "ABORTED" || self.cancel_flag.load(Ordering::SeqCst) { status = "aborted".into(); error = Some("Aborted by user".into()); } else { status = "error".into(); error = Some(e.message); } break; }
+            };
+            let latency_ms = now_ms().saturating_sub(req_started) as u64;
+            if let Some(usage) = &result.usage {
+                self.last_usage = Some(usage.clone());
+                self.last_usage_info = Some(LastUsageInfo { input_tokens: usage.input_tokens, cache_hit_rate: usage.cache_hit_rate });
+                turn_usage = Some(add_usage(turn_usage.as_ref(), Some(usage)));
+                let mut totals = self.meta.extra.get("totals").cloned().unwrap_or_else(|| json!({"inputTokens":0,"outputTokens":0,"cachedTokens":0,"cacheMissTokens":0,"requests":0,"turns":0}));
+                let add = |totals: &mut Value, key: &str, val: u64| { let cur = totals.get(key).and_then(Value::as_u64).unwrap_or(0); totals[key] = json!(cur + val); };
+                add(&mut totals, "inputTokens", usage.input_tokens); add(&mut totals, "outputTokens", usage.output_tokens); add(&mut totals, "cachedTokens", usage.cached_tokens); add(&mut totals, "cacheMissTokens", usage.cache_miss_tokens); add(&mut totals, "requests", 1);
+                self.meta.extra.insert("totals".into(), totals);
+                self.meta.extra.insert("lastRequestUsage".into(), json!({"inputTokens": usage.input_tokens, "outputTokens": usage.output_tokens, "cachedTokens": usage.cached_tokens, "cacheMissTokens": usage.cache_miss_tokens, "cacheHitRate": usage.cache_hit_rate, "cacheReported": usage.cache_reported, "reasoningTokens": usage.reasoning_tokens, "ts": now_iso()}));
+            }
+            let msg = result.message.clone();
+            let text_part = msg.text();
+            let has_tools = msg.tool_calls.as_ref().map(|c| !c.is_empty()).unwrap_or(false);
+            let assistant_message = Message { role: "assistant".into(), content: if text_part.is_empty() && has_tools { json!("") } else { json!(text_part) }, reasoning_content: if msg.reasoning_content.as_deref().unwrap_or("").is_empty() { None } else { msg.reasoning_content.clone() }, tool_calls: msg.tool_calls.clone(), tool_call_id: None, name: None };
+            let _ = self.host.store.append_message(&mut self.session, assistant_message.clone(), Some(&turn_id));
+            self.meta = self.session.meta.clone();
+            if !text_part.is_empty() { final_text = text_part.clone(); }
+            if !text_part.is_empty() || assistant_message.reasoning_content.as_deref().map(|r| !r.trim().is_empty()).unwrap_or(false) {
+                if let Some(arr) = self.meta.extra.get_mut("assistantStats").and_then(Value::as_array_mut) {
+                    arr.push(json!({"inputTokens": result.usage.as_ref().map(|u| u.input_tokens).unwrap_or(0), "outputTokens": result.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0), "cacheHitRate": result.usage.as_ref().map(|u| u.cache_hit_rate).unwrap_or(0.0), "latencyMs": latency_ms, "ttftMs": result.ttft_ms}));
+                } else {
+                    let entry = json!([{"inputTokens": result.usage.as_ref().map(|u| u.input_tokens).unwrap_or(0), "outputTokens": result.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0), "cacheHitRate": result.usage.as_ref().map(|u| u.cache_hit_rate).unwrap_or(0.0), "latencyMs": latency_ms, "ttftMs": result.ttft_ms}]);
+                    self.meta.extra.insert("assistantStats".into(), entry);
+                }
+            }
+            emit(json!({"type": "assistant_message", "sessionId": self.id, "turnId": turn_id, "step": steps, "message": serde_json::to_value(&assistant_message)?, "usage": result.usage, "ttftMs": result.ttft_ms, "latencyMs": latency_ms, "finishReason": result.finish_reason}));
+            // update goal turn tracking once per turn (after first assistant response)

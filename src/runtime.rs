@@ -66,3 +66,28 @@ impl MemoryStore {
         Ok(entry)
     }
     pub fn remove(&self, id: &str, cwd: Option<&Path>, home: &Path) -> Result<Option<MemoryEntry>> {
+        if id.is_empty() { return Err(HarDeepError::new("Memory id is required")); }
+        let (user, project) = self.files(cwd, home);
+        for (scope, file) in [("project", project), ("user", Some(user))] {
+            let Some(file) = file else { continue; };
+            let Ok(raw) = fs::read_to_string(&file) else { continue; };
+            let lines: Vec<&str> = raw.lines().filter(|l| !l.trim().is_empty()).collect();
+            let mut removed = None; let mut kept = Vec::new();
+            for line in lines {
+                let Ok(v) = serde_json::from_str::<Value>(line) else { continue; };
+                let parsed_id = v.get("id").and_then(Value::as_str).map(String::from);
+                let match_legacy = parsed_id.is_none() && id == format!("legacy_{}", kept.len());
+                if removed.is_none() && (parsed_id.as_deref() == Some(id) || match_legacy) {
+                    removed = Some(MemoryEntry { id: parsed_id.unwrap_or_else(|| id.into()), content: v.get("content").and_then(Value::as_str).unwrap_or("").into(), scope: v.get("scope").and_then(Value::as_str).unwrap_or(scope).into(), tags: v.get("tags").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default(), created_at: v.get("createdAt").and_then(Value::as_str).map(String::from) });
+                    continue;
+                }
+                kept.push(line.to_string());
+            }
+            if let Some(rem) = removed {
+                fs::write(&file, if kept.is_empty() { String::new() } else { format!("{}\n", kept.join("\n")) })?;
+                return Ok(Some(rem));
+            }
+        }
+        Ok(None)
+    }
+    pub fn format_for_system(&self, cwd: Option<&Path>, home: &Path, max_chars: usize, include_project: bool) -> Result<String> {

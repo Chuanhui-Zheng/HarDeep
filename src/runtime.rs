@@ -134,3 +134,19 @@ impl GoalStore {
         atomic_write(&home_paths(&self.home).goals, format!("{}\n", json_pretty(&serde_json::to_value(data)?)).as_bytes(), 0o600)
     }
     fn current<'a>(&self, data: &'a GoalsFile, session_id: &str) -> Option<&'a Goal> { data.goals.iter().rev().find(|g| g.session_id == session_id) }
+    pub fn list(&self, session_id: Option<&str>) -> Result<Vec<Goal>> {
+        let data = self.load()?;
+        Ok(data.goals.into_iter().filter(|g| session_id.map(|s| g.session_id == s).unwrap_or(true)).collect())
+    }
+    pub fn get(&self, session_id: &str) -> Result<Option<Goal>> {
+        let data = self.load()?;
+        Ok(self.current(&data, session_id).cloned())
+    }
+    pub fn set(&self, session_id: &str, objective: &str, token_budget: u64, max_auto_turns: Option<usize>) -> Result<Goal> {
+        let clean = objective.trim().to_string();
+        if clean.is_empty() { return Err(HarDeepError::new("Goal objective cannot be empty")); }
+        if clean.chars().count() > 4000 { return Err(HarDeepError::new("Goal objective is too long (max 4000 chars)")); }
+        let mut data = self.load()?;
+        let now = now_iso();
+        for g in data.goals.iter_mut() {
+            if g.session_id == session_id && (g.status == "active" || g.status == "paused") { g.status = "superseded".into(); g.updated_at = now.clone(); }

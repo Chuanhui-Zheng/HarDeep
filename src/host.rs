@@ -1019,3 +1019,14 @@ impl SessionRuntime {
         }
         self.running = false;
         // update totals turns on completion
+        if let Some(totals) = self.meta.extra.get_mut("totals") { let cur = totals.get("turns").and_then(Value::as_u64).unwrap_or(0); totals["turns"] = json!(cur + 1); }
+        let _ = self.save_meta();
+        if let Some(err) = &error {
+            emit(json!({"type": "error", "sessionId": self.id, "turnId": turn_id, "message": err}));
+        }
+        emit(json!({"type": "turn_end", "sessionId": self.id, "turnId": turn_id, "status": status, "text": final_text, "error": error, "usage": turn_usage, "steps": steps, "durationMs": now_ms().saturating_sub(started_at) as u64}));
+        Ok(TurnResult { status, text: final_text, error, usage: turn_usage, steps })
+    }
+}
+
+// pre-v0.9.0 baseline revision

@@ -980,3 +980,42 @@ impl SessionRuntime {
             }
             emit(json!({"type": "assistant_message", "sessionId": self.id, "turnId": turn_id, "step": steps, "message": serde_json::to_value(&assistant_message)?, "usage": result.usage, "ttftMs": result.ttft_ms, "latencyMs": latency_ms, "finishReason": result.finish_reason}));
             // update goal turn tracking once per turn (after first assistant response)
+            if steps == 1 {
+                if let Ok(Some(goal)) = self.host.goals.get(&self.id) { let _ = self.host.goals.record_turn(&self.id, turn_usage.as_ref().map(|u| u.total_tokens).unwrap_or(0)); let _ = goal; }
+            }
+            if !has_tools { break 'outer; }
+            let calls = assistant_message.tool_calls.clone().unwrap_or_default();
+            for call in calls {
+                if self.cancel_flag.load(Ordering::SeqCst) || external_cancel.as_ref().map(|f| f.load(Ordering::SeqCst)).unwrap_or(false) { status = "aborted".into(); error = Some("Aborted by user".into()); break 'outer; }
+                let name = call.function.name.clone();
+                let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or_else(|_| json!({}));
+                emit(json!({"type": "tool_start", "sessionId": self.id, "turnId": turn_id, "id": call.id, "name": name, "args": args}));
+                let tool_started = Instant::now();
+                let ctx = self.make_tool_context(&turn_id, changes_sink.clone(), plan_sink.clone());
+                let registry = self.host.registry();
+                let tool_result = registry.execute(&name, &args, &ctx).await;
+                let duration_ms = tool_started.elapsed().as_millis() as u64;
+                let (status_str, output_text, stored_content) = match tool_result {
+                    Ok(out) => { let text = out.text(); let content = match &out { ToolOutput::Multimodal { text, images, .. } => { let mut arr = vec![json!({"type": "text", "text": text})]; for img in images { arr.push(json!({"type": "image_url", "image_url": {"url": img}})); } Value::Array(arr) }, ToolOutput::Text(s) => json!(s) }; ("done", text, content) }
+                    Err(e) => ("failed", format!("Error: {}", e.message), json!(format!("Error: {}", e.message))),
+                };
+                emit(json!({"type": "tool_end", "sessionId": self.id, "turnId": turn_id, "id": call.id, "name": name, "args": args, "status": status_str, "output": output_text, "durationMs": duration_ms}));
+                let tool_message = Message { role: "tool".into(), content: stored_content, reasoning_content: None, tool_calls: None, tool_call_id: Some(call.id.clone()), name: Some(name) };
+                let _ = self.host.store.append_message(&mut self.session, tool_message, Some(&turn_id));
+                self.meta = self.session.meta.clone();
+            }
+            self.changes = changes_sink.lock().unwrap().clone();
+            self.plan = plan_sink.lock().unwrap().clone();
+            self.meta.set_changes(&self.changes); self.meta.set_plan(self.plan.clone());
+            let _ = self.save_meta();
+        }
+        if status == "completed" {
+            if let Ok(Some(goal)) = self.host.goals.get(&self.id) {
+                if let Some((new_status, detail)) = self.host.goals.extract_marker(&final_text) {
+                    let _ = self.host.goals.set_status(&self.id, &new_status, if new_status == "completed" { detail.as_deref() } else { None }, if new_status == "blocked" { detail.as_deref() } else { None }, None, None);
+                }
+                let _ = goal;
+            }
+        }
+        self.running = false;
+        // update totals turns on completion

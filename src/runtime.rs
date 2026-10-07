@@ -31,3 +31,38 @@ impl MemoryStore {
         for line in raw.lines() {
             if line.trim().is_empty() { continue; }
             if let Ok(v) = serde_json::from_str::<Value>(line) {
+                if let Some(content) = v.get("content").and_then(Value::as_str) {
+                    if !content.trim().is_empty() {
+                        entries.push(MemoryEntry { id: v.get("id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| format!("legacy_{}", entries.len())), content: content.to_string(), scope: v.get("scope").and_then(Value::as_str).unwrap_or(scope).to_string(), tags: v.get("tags").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default(), created_at: v.get("createdAt").and_then(Value::as_str).map(String::from) });
+                    }
+                }
+            }
+        }
+        Ok(entries)
+    }
+    pub fn list(&self, cwd: Option<&Path>, home: &Path, query: &str, include_project: bool) -> Result<Vec<MemoryEntry>> {
+        let (user, project) = self.files(cwd, home);
+        let mut entries = Vec::new();
+        if include_project { if let Some(p) = project { entries.extend(Self::read_file(&p, "project")?); } }
+        entries.extend(Self::read_file(&user, "user")?);
+        let terms: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
+        if !terms.is_empty() {
+            entries.retain(|e| { let hay = format!("{} {} {} {}", e.content, e.tags.join(" "), e.scope, e.id).to_lowercase(); terms.iter().all(|t| hay.contains(t)) });
+        }
+        Ok(entries)
+    }
+    pub fn add(&self, content: &str, scope: &str, tags: &[String], cwd: Option<&Path>, home: &Path) -> Result<MemoryEntry> {
+        let clean = content.trim().to_string();
+        if clean.is_empty() { return Err(HarDeepError::new("Memory content is required")); }
+        if clean.chars().count() > 4000 { return Err(HarDeepError::new("Memory entry is too long (max 4000 chars)")); }
+        let (user, project) = self.files(cwd, home);
+        if scope == "project" && project.is_none() { return Err(HarDeepError::new("Project memory is unavailable for this workspace")); }
+        let file = if scope == "project" { project.unwrap() } else { user };
+        if let Some(parent) = file.parent() { fs::create_dir_all(parent)?; }
+        let entry = MemoryEntry { id: format!("mem_{}", &random_id("", 4)[..8]), content: clean, scope: scope.into(), tags: tags.iter().take(8).map(|t| t.chars().take(32).collect()).collect(), created_at: Some(now_iso()) };
+        use std::io::Write;
+        let mut f = fs::OpenOptions::new().create(true).append(true).open(&file)?;
+        writeln!(f, "{}", serde_json::to_string(&entry)?)?;
+        Ok(entry)
+    }
+    pub fn remove(&self, id: &str, cwd: Option<&Path>, home: &Path) -> Result<Option<MemoryEntry>> {

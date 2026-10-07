@@ -150,3 +150,33 @@ impl GoalStore {
         let now = now_iso();
         for g in data.goals.iter_mut() {
             if g.session_id == session_id && (g.status == "active" || g.status == "paused") { g.status = "superseded".into(); g.updated_at = now.clone(); }
+        }
+        let goal = Goal { id: format!("goal_{}", &random_id("", 4)[..8]), session_id: session_id.into(), objective: clean, status: "active".into(), created_at: now.clone(), updated_at: now, turns: 0, tokens_used: 0, token_budget, max_auto_turns: max_auto_turns.map(|n| n.max(1)), note: None, blocked_reason: None };
+        data.goals.push(goal.clone());
+        self.save(&data)?;
+        Ok(goal)
+    }
+    pub fn set_status(&self, session_id: &str, status: &str, note: Option<&str>, blocked_reason: Option<&str>, token_budget: Option<u64>, max_auto_turns: Option<Option<usize>>) -> Result<Goal> {
+        let statuses = ["active", "paused", "completed", "blocked", "superseded", "cleared"];
+        if !statuses.contains(&status) { return Err(HarDeepError::new(format!("Invalid goal status: {status}"))); }
+        let mut data = self.load()?;
+        let now = now_iso();
+        let goal = data.goals.iter_mut().rev().find(|g| g.session_id == session_id).ok_or_else(|| HarDeepError::new("No active goal for this session"))?;
+        goal.status = status.into(); goal.updated_at = now;
+        if let Some(n) = note { goal.note = Some(n.chars().take(600).collect()); }
+        if let Some(b) = blocked_reason { goal.blocked_reason = Some(b.chars().take(600).collect()); }
+        if let Some(b) = token_budget { goal.token_budget = b; }
+        if let Some(m) = max_auto_turns { goal.max_auto_turns = m.map(|n| n.max(1)); }
+        let out = goal.clone();
+        self.save(&data)?;
+        Ok(out)
+    }
+    pub fn record_turn(&self, session_id: &str, tokens: u64) -> Result<Option<Goal>> {
+        let mut data = self.load()?;
+        let Some(goal) = data.goals.iter_mut().rev().find(|g| g.session_id == session_id) else { return Ok(None); };
+        goal.turns += 1; goal.tokens_used += tokens; goal.updated_at = now_iso();
+        let out = goal.clone();
+        self.save(&data)?;
+        Ok(Some(out))
+    }
+    pub fn clear(&self, session_id: &str) -> Result<bool> {

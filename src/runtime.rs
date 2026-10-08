@@ -362,3 +362,40 @@ pub struct CheckpointRecord {
     #[serde(rename = "turnId")] pub turn_id: String,
     pub path: String,
     #[serde(default)] pub relative: String,
+    #[serde(rename = "beforeHash")] pub before_hash: Option<String>,
+    #[serde(default)] pub ts: String,
+}
+pub struct CheckpointStore { pub home: PathBuf }
+impl CheckpointStore {
+    pub fn new(home: &Path) -> Self { Self { home: home.to_path_buf() } }
+    pub fn capture(&self, session_id: &str, turn_id: Option<&str>, abs: &Path, cwd: &Path) -> Result<()> {
+        let dir = home_paths(&self.home).checkpoints;
+        fs::create_dir_all(&dir)?;
+        let before_hash = if abs.exists() && abs.is_file() {
+            let bytes = fs::read(abs)?;
+            let hash = sha256_hex(&bytes);
+            atomic_write(&dir.join(&hash), &bytes, 0o600)?;
+            Some(hash)
+        } else { None };
+        let record = CheckpointRecord { turn_id: turn_id.unwrap_or("").into(), path: abs.to_string_lossy().to_string(), relative: display_path(abs, cwd), before_hash, ts: now_iso() };
+        let file = home_paths(&self.home).sessions.join(session_id).join("checkpoints.jsonl");
+        if let Some(parent) = file.parent() { fs::create_dir_all(parent)?; }
+        use std::io::Write;
+        let mut f = fs::OpenOptions::new().create(true).append(true).open(&file)?;
+        writeln!(f, "{}", serde_json::to_string(&record)?)?;
+        Ok(())
+    }
+    pub fn list(&self, session_id: &str) -> Result<Vec<CheckpointRecord>> {
+        let file = home_paths(&self.home).sessions.join(session_id).join("checkpoints.jsonl");
+        let raw = match fs::read_to_string(file) { Ok(s) => s, Err(_) => return Ok(vec![]) };
+        Ok(raw.lines().filter_map(|l| serde_json::from_str::<CheckpointRecord>(l).ok()).collect())
+    }
+    pub fn restore(&self, session_id: &str, records: &[CheckpointRecord], allowed_root: &Path) -> Result<(Vec<Value>, String)> {
+        let backup_root = home_paths(&self.home).sessions.join(session_id).join("rewind-files").join(now_iso().replace([':', '.'], "-"));
+        fs::create_dir_all(&backup_root)?;
+        let mut first_by_path: BTreeMap<String, &CheckpointRecord> = BTreeMap::new();
+        for r in records { first_by_path.entry(r.path.clone()).or_insert(r); }
+        let mut restored = Vec::new();
+        for (path, record) in first_by_path {
+            let abs = PathBuf::from(&path);
+            if !is_path_inside(allowed_root, &abs) { continue; }

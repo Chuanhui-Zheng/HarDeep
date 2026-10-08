@@ -180,3 +180,14 @@ impl GoalStore {
         Ok(Some(out))
     }
     pub fn clear(&self, session_id: &str) -> Result<bool> {
+        let mut data = self.load()?; let now = now_iso(); let mut changed = false;
+        for g in data.goals.iter_mut() { if g.session_id == session_id && !["superseded", "cleared"].contains(&g.status.as_str()) { g.status = "cleared".into(); g.updated_at = now.clone(); changed = true; } }
+        if changed { self.save(&data)?; }
+        Ok(changed)
+    }
+    pub fn auto_continue(&self, session_id: &str, max_auto_turns: usize) -> Result<Option<Goal>> {
+        let Some(goal) = self.get(session_id)? else { return Ok(None); };
+        if goal.status != "active" { return Ok(None); }
+        let limit = goal.max_auto_turns.unwrap_or(max_auto_turns);
+        if goal.turns >= limit { return Ok(None); }
+        if goal.token_budget > 0 && goal.tokens_used >= goal.token_budget { return Ok(None); }

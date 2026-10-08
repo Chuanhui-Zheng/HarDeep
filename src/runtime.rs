@@ -414,3 +414,17 @@ impl CheckpointStore {
     }
 }
 
+// ── approvals ───────────────────────────────────────────────────────────
+type Handler = Arc<dyn Fn(ApprovalRequest) -> BoxFuture<ApprovalDecision> + Send + Sync>;
+#[derive(Clone, Default)]
+pub struct ApprovalBroker {
+    handler: Option<Handler>,
+    exact: Arc<Mutex<HashSet<String>>>,
+    sessions: Arc<Mutex<HashSet<(String, String)>>>,
+}
+impl ApprovalBroker {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_handler(&mut self, handler: Handler) { self.handler = Some(handler); }
+    fn exact_key(req: &ApprovalRequest) -> String { format!("{}|{}|{}", req.session_id, req.tool, req.args) }
+    pub fn is_granted(&self, session_id: &str, tool: &str, args: &Value) -> Option<String> {
+        if self.sessions.lock().unwrap().contains(&(session_id.to_string(), tool.to_string())) { return Some("session".into()); }

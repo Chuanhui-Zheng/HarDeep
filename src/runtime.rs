@@ -294,3 +294,31 @@ pub fn validate_workflow(raw: &Value, source: &str) -> std::result::Result<Workf
         if prompt.chars().count() > 12_000 { return Err(format!("step {id}: prompt is too long (max 12000 chars)")); }
         let role = so.get("role").and_then(Value::as_str).unwrap_or("general").to_string();
         if !["general", "explorer", "reviewer"].contains(&role.as_str()) { return Err(format!("step {id}: role must be general|explorer|reviewer")); }
+        let mode = so.get("mode").and_then(Value::as_str).map(String::from);
+        if let Some(m) = &mode { if !MODES.contains(&m.as_str()) { return Err(format!("step {id}: mode must be plan|suggest|auto-edit|full-auto")); } }
+        steps.push(WorkflowStep { id, role, mode, prompt });
+    }
+    Ok(WorkflowDef { name, description: obj.get("description").and_then(Value::as_str).unwrap_or("").trim().chars().take(300).collect(), steps, source: source.into(), file: None })
+}
+pub struct WorkflowManager {
+    pub home: PathBuf, pub cwd: PathBuf, pub trusted: bool, pub warnings: Vec<String>,
+}
+impl WorkflowManager {
+    pub fn new(home: &Path, cwd: &Path, trusted: bool) -> Self { Self { home: home.to_path_buf(), cwd: cwd.to_path_buf(), trusted, warnings: vec![] } }
+    fn load(&mut self) -> BTreeMap<String, WorkflowDef> {
+        self.warnings.clear();
+        let mut map = BTreeMap::new();
+        for (src, text) in [("builtin", include_str!("../workflows/plan.json")), ("builtin", include_str!("../workflows/review.json"))] {
+            if let Ok(v) = serde_json::from_str::<Value>(text) {
+                match validate_workflow(&v, src) { Ok(d) => { map.insert(d.name.clone(), d); }, Err(e) => self.warnings.push(format!("builtin: {e}")) }
+            }
+        }
+        let mut dirs = vec![(home_paths(&self.home).user_workflows, "user")];
+        if self.trusted { dirs.push((project_paths(&self.cwd).workflows, "project")); }
+        for (dir, source) in dirs {
+            let Ok(rd) = fs::read_dir(&dir) else { continue; };
+            let mut entries: Vec<_> = rd.flatten().collect();
+            entries.sort_by_key(|e| e.file_name());
+            for e in entries {
+                let path = e.path();
+                if !path.is_file() || path.extension().and_then(|s| s.to_str()) != Some("json") { continue; }

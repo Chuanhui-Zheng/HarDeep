@@ -450,3 +450,13 @@ impl ApprovalBroker {
     pub fn normalize_decision_str(s: &str) -> ApprovalDecision { ApprovalDecision::from_str(s) }
 }
 
+// ── extensions / Pi packages ────────────────────────────────────────────
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PromptTemplate { pub name: String, pub description: String, #[serde(default, rename = "argumentHint")] pub argument_hint: String, pub template: String, #[serde(default)] pub source: String }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageRecord { pub source: String, #[serde(rename = "type")] pub kind: String, pub spec: String, pub name: String, pub version: String, pub path: String, pub installed_at: String }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NormalizedSource { #[serde(rename = "type")] pub kind: String, pub spec: String }
+
+pub fn safe_name(name: &str) -> String {

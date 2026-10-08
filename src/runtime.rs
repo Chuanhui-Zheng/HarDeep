@@ -322,3 +322,19 @@ impl WorkflowManager {
             for e in entries {
                 let path = e.path();
                 if !path.is_file() || path.extension().and_then(|s| s.to_str()) != Some("json") { continue; }
+                let display = e.file_name().to_string_lossy().to_string();
+                match fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).ok_or_else(|| "invalid JSON".to_string()).and_then(|v| validate_workflow(&v, source)) {
+                    Ok(mut d) => { d.file = Some(path.to_string_lossy().to_string()); map.insert(d.name.clone(), d); }
+                    Err(err) => self.warnings.push(format!("{display} ({source}): {err}")),
+                }
+            }
+        }
+        map
+    }
+    pub fn list(&mut self) -> Vec<WorkflowDef> { self.load().into_values().collect() }
+    pub fn get(&mut self, name: &str) -> Option<WorkflowDef> { self.load().get(name).cloned() }
+    pub fn render(&self, template: &str, task: &str, prev: &str, steps: &BTreeMap<String, String>) -> String {
+        let re = Regex::new(r"\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}").unwrap();
+        re.replace_all(template, |caps: &regex::Captures| {
+            let key = &caps[1];
+            if key == "task" { task.to_string() } else if key == "prev" { prev.to_string() } else if let Some(k) = key.strip_prefix("steps.") { steps.get(k).cloned().unwrap_or_default() } else { String::new() }

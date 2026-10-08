@@ -191,3 +191,32 @@ impl GoalStore {
         let limit = goal.max_auto_turns.unwrap_or(max_auto_turns);
         if goal.turns >= limit { return Ok(None); }
         if goal.token_budget > 0 && goal.tokens_used >= goal.token_budget { return Ok(None); }
+        Ok(Some(goal))
+    }
+    pub fn auto_continue_prompt(&self, goal: &Goal) -> String {
+        format!("[goal continuation {}] Continue the active goal:\n\"{}\"\n\nReview the current state, take the next concrete step using tools as needed, and report progress briefly. If the goal is fully achieved and verified, include the exact line GOAL_COMPLETE in your final answer. If you are truly blocked by something you cannot resolve, include GOAL_BLOCKED: <reason>. Otherwise just keep working; you will be continued again.", goal.turns + 1, goal.objective)
+    }
+    pub fn extract_marker(&self, text: &str) -> Option<(String, Option<String>)> {
+        let complete = Regex::new(r"(?m)^\s*GOAL_COMPLETE\s*$").unwrap();
+        if complete.is_match(text) { return Some(("completed".into(), Some("Completed by agent marker".into()))); }
+        let blocked = Regex::new(r"(?m)^\s*GOAL_BLOCKED:\s*(.+)$").unwrap();
+        if let Some(c) = blocked.captures(text) { return Some(("blocked".into(), Some(c[1].trim().chars().take(500).collect()))); }
+        None
+    }
+}
+use regex::Regex;
+
+// ── skills ──────────────────────────────────────────────────────────────
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Skill { pub name: String, pub description: String, pub content: String, pub source: String, pub file: String }
+pub struct SkillStore {
+    home: PathBuf, cwd: PathBuf, trusted: bool, extra_dirs: Vec<(PathBuf, String)>,
+}
+impl SkillStore {
+    pub fn new(home: &Path, cwd: &Path, trusted: bool, extra_dirs: Vec<PathBuf>) -> Self {
+        let mut dirs = vec![(home_paths(home).user_skills, "user".to_string())];
+        for d in extra_dirs { if !dirs.iter().any(|(x, _)| x == &d) { dirs.push((d, "extension".into())); } }
+        if trusted { dirs.push((project_paths(cwd).skills, "project".into())); }
+        Self { home: home.to_path_buf(), cwd: cwd.to_path_buf(), trusted, extra_dirs: dirs }
+    }
+    fn parse_frontmatter(raw: &str) -> (BTreeMap<String, String>, String) {

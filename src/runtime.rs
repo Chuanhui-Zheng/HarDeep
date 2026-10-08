@@ -270,3 +270,27 @@ impl SkillStore {
     }
 }
 
+// ── workflows ───────────────────────────────────────────────────────────
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkflowStep { pub id: String, #[serde(default = "d_general")] pub role: String, #[serde(default)] pub mode: Option<String>, pub prompt: String }
+fn d_general() -> String { "general".into() }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkflowDef { pub name: String, #[serde(default)] pub description: String, pub steps: Vec<WorkflowStep>, #[serde(default)] pub source: String, #[serde(default, skip_serializing_if = "Option::is_none")] pub file: Option<String> }
+pub fn validate_workflow(raw: &Value, source: &str) -> std::result::Result<WorkflowDef, String> {
+    let obj = raw.as_object().ok_or("workflow must be a JSON object")?;
+    let name = obj.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if !Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,40}$").unwrap().is_match(&name) { return Err("workflow name must match [a-z0-9][a-z0-9_-]{0,40}".into()); }
+    let steps_raw = obj.get("steps").and_then(Value::as_array).ok_or("workflow must define at least one step")?;
+    if steps_raw.is_empty() { return Err("workflow must define at least one step".into()); }
+    if steps_raw.len() > 10 { return Err("workflow supports at most 10 steps".into()); }
+    let mut seen = HashSet::new(); let mut steps = Vec::new();
+    for (idx, step) in steps_raw.iter().enumerate() {
+        let so = step.as_object().ok_or_else(|| format!("step {}: must be an object", idx + 1))?;
+        let id = so.get("id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| format!("step{}", idx + 1));
+        if !Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,40}$").unwrap().is_match(&id) { return Err(format!("step {}: invalid id \"{id}\"", idx + 1)); }
+        if !seen.insert(id.clone()) { return Err(format!("step {}: duplicate id \"{id}\"", idx + 1)); }
+        let prompt = so.get("prompt").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if prompt.is_empty() { return Err(format!("step {id}: prompt is required")); }
+        if prompt.chars().count() > 12_000 { return Err(format!("step {id}: prompt is too long (max 12000 chars)")); }
+        let role = so.get("role").and_then(Value::as_str).unwrap_or("general").to_string();
+        if !["general", "explorer", "reviewer"].contains(&role.as_str()) { return Err(format!("step {id}: role must be general|explorer|reviewer")); }

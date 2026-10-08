@@ -428,3 +428,25 @@ impl ApprovalBroker {
     fn exact_key(req: &ApprovalRequest) -> String { format!("{}|{}|{}", req.session_id, req.tool, req.args) }
     pub fn is_granted(&self, session_id: &str, tool: &str, args: &Value) -> Option<String> {
         if self.sessions.lock().unwrap().contains(&(session_id.to_string(), tool.to_string())) { return Some("session".into()); }
+        if self.exact.lock().unwrap().contains(&format!("{session_id}|{tool}|{args}")) { return Some("exact".into()); }
+        None
+    }
+    pub async fn approve(&self, mut req: ApprovalRequest) -> (ApprovalDecision, bool) {
+        if let Some(scope) = self.is_granted(&req.session_id, &req.tool, &req.args) { return (if scope == "exact" { ApprovalDecision::AllowExact } else { ApprovalDecision::AllowSession }, true); }
+        if req.session_id.is_empty() { return (ApprovalDecision::Deny, false); }
+        let Some(handler) = self.handler.clone() else { return (ApprovalDecision::Deny, false); };
+        let decision = match handler(req.clone()).await { d => d };
+        match decision {
+            ApprovalDecision::AllowExact => { self.exact.lock().unwrap().insert(format!("{}|{}|{}", req.session_id, req.tool, req.args)); }
+            ApprovalDecision::AllowSession => { self.sessions.lock().unwrap().insert((req.session_id.clone(), req.tool.clone())); }
+            _ => {}
+        }
+        (decision, false)
+    }
+    pub fn clear_session(&self, session_id: &str) {
+        self.sessions.lock().unwrap().retain(|(s, _)| s != session_id);
+        self.exact.lock().unwrap().retain(|k| !k.starts_with(&format!("{session_id}|")));
+    }
+    pub fn normalize_decision_str(s: &str) -> ApprovalDecision { ApprovalDecision::from_str(s) }
+}
+

@@ -220,3 +220,53 @@ impl SkillStore {
         Self { home: home.to_path_buf(), cwd: cwd.to_path_buf(), trusted, extra_dirs: dirs }
     }
     fn parse_frontmatter(raw: &str) -> (BTreeMap<String, String>, String) {
+        let text = raw.replace("\r\n", "\n");
+        if !text.starts_with("---\n") { return (BTreeMap::new(), text.trim().to_string()); }
+        let Some(end) = text[4..].find("\n---\n").map(|i| i + 4) else { return (BTreeMap::new(), text.trim().to_string()); };
+        let mut meta = BTreeMap::new();
+        for line in text[4..end].split('\n') {
+            if let Some((k, v)) = line.split_once(':') {
+                let key = k.trim().to_lowercase();
+                if key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                    meta.insert(key, v.trim().trim_matches('"').trim_matches('\'').to_string());
+                }
+            }
+        }
+        (meta, text[end + 5..].trim().to_string())
+    }
+    fn scan_dir(dir: &Path, source: &str) -> Vec<Skill> {
+        let mut found = Vec::new();
+        let Ok(rd) = fs::read_dir(dir) else { return found; };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let name_os = entry.file_name();
+            let mut name = name_os.to_string_lossy().to_string();
+            let mut file: Option<PathBuf> = None;
+            if path.is_dir() {
+                for cand in ["SKILL.md", "skill.md"] { let p = path.join(cand); if p.is_file() { file = Some(p); break; } }
+            } else if path.is_file() && name.to_lowercase().ends_with(".md") {
+                file = Some(path.clone()); name = name.trim_end_matches(".md").trim_end_matches(".MD").to_string();
+            }
+            let Some(file) = file else { continue; };
+            let valid_name = Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$").unwrap();
+            if !valid_name.is_match(&name) { continue; }
+            let Ok(raw) = fs::read_to_string(&file) else { continue; };
+            let (meta, body) = Self::parse_frontmatter(&raw);
+            let description = meta.get("description").cloned().or_else(|| body.lines().find(|l| !l.trim().is_empty() && !l.starts_with('#')).map(|l| l.trim().chars().take(200).collect())).unwrap_or_default();
+            let skill_name = meta.get("name").filter(|n| valid_name.is_match(n)).cloned().unwrap_or(name);
+            found.push(Skill { name: skill_name, description, content: body, source: source.into(), file: file.to_string_lossy().to_string() });
+        }
+        found
+    }
+    pub fn all(&self) -> Vec<Skill> {
+        let mut map: BTreeMap<String, Skill> = BTreeMap::new();
+        for (dir, source) in &self.extra_dirs { for s in Self::scan_dir(dir, source) { map.insert(s.name.clone(), s); } }
+        map.into_values().collect()
+    }
+    pub fn list(&self) -> Vec<Skill> { self.all() }
+    pub fn get(&self, name: &str) -> Option<Skill> {
+        if !Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$").unwrap().is_match(name) { return None; }
+        self.all().into_iter().find(|s| s.name == name)
+    }
+}
+

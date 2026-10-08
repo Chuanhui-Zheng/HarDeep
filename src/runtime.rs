@@ -338,3 +338,27 @@ impl WorkflowManager {
         re.replace_all(template, |caps: &regex::Captures| {
             let key = &caps[1];
             if key == "task" { task.to_string() } else if key == "prev" { prev.to_string() } else if let Some(k) = key.strip_prefix("steps.") { steps.get(k).cloned().unwrap_or_default() } else { String::new() }
+        }).into_owned()
+    }
+    pub fn effective_mode(step: &WorkflowStep, parent_mode: &str) -> String {
+        if step.role == "explorer" || step.role == "reviewer" { return "plan".into(); }
+        if parent_mode == "plan" { return "plan".into(); }
+        let rank = |m: &str| match m { "plan" => 0, "suggest" => 1, "auto-edit" => 2, "full-auto" => 3, _ => 0 };
+        let requested = step.mode.as_deref().unwrap_or(parent_mode);
+        if rank(requested) <= rank(parent_mode) { requested.to_string() } else { parent_mode.to_string() }
+    }
+    pub fn summarize_run(run: &Value) -> String {
+        let steps = run["steps"].as_array().map(|a| a.iter().map(|s| {
+            let mark = match s["status"].as_str().unwrap_or("") { "done" => "✓", "failed" => "✗", "aborted" => "■", _ => "…" };
+            format!("  {mark} {} · {} · {}{}", s["id"].as_str().unwrap_or(""), s["role"].as_str().unwrap_or(""), s["mode"].as_str().unwrap_or(""), s["sessionId"].as_str().map(|id| format!(" · {id}")).unwrap_or_default())
+        }).collect::<Vec<_>>().join("\n")).unwrap_or_default();
+        format!("{} [{}] {}\n{}{}", run["name"].as_str().unwrap_or(""), run["status"].as_str().unwrap_or(""), run["id"].as_str().unwrap_or(""), steps, run["error"].as_str().map(|e| format!("\nerror: {}", truncate_end(e, 300, "…"))).unwrap_or_default())
+    }
+}
+
+// ── checkpoints ─────────────────────────────────────────────────────────
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CheckpointRecord {
+    #[serde(rename = "turnId")] pub turn_id: String,
+    pub path: String,
+    #[serde(default)] pub relative: String,

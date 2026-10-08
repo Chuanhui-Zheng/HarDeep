@@ -399,3 +399,18 @@ impl CheckpointStore {
         for (path, record) in first_by_path {
             let abs = PathBuf::from(&path);
             if !is_path_inside(allowed_root, &abs) { continue; }
+            if abs.exists() { let name = abs.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into()); let _ = fs::copy(&abs, backup_root.join(format!("{name}.bak"))); }
+            match &record.before_hash {
+                Some(hash) => {
+                    let src = home_paths(&self.home).checkpoints.join(hash);
+                    if let Some(parent) = abs.parent() { fs::create_dir_all(parent)?; }
+                    fs::copy(src, &abs)?;
+                    restored.push(json!({"path": path, "action": "restore"}));
+                }
+                None => { if abs.exists() { let _ = fs::remove_file(&abs); } restored.push(json!({"path": path, "action": "remove"})); }
+            }
+        }
+        Ok((restored, backup_root.to_string_lossy().to_string()))
+    }
+}
+

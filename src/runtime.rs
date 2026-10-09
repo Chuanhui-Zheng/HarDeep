@@ -558,3 +558,16 @@ pub fn install_package(home: &Path, source: &str, cwd: &Path) -> Result<PackageR
 pub fn uninstall_package(home: &Path, record: &Value) -> Result<()> {
     let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
     if kind == "local" { return Ok(()); }
+    let name = record.get("name").and_then(Value::as_str).unwrap_or("");
+    if name.is_empty() { return Ok(()); }
+    let prefix = home.join("packages");
+    let _ = std::process::Command::new("npm").args(["uninstall", "--prefix", &prefix.to_string_lossy(), "--no-fund", "--no-audit", name]).current_dir(home).output();
+    Ok(())
+}
+
+#[derive(Clone)]
+pub struct ExtensionManager {
+    pub home: PathBuf, pub cwd: PathBuf, pub trusted: bool,
+    pub packages: Vec<Value>, pub extension_files: Vec<String>, pub prompts: BTreeMap<String, PromptTemplate>, pub theme_names: Vec<String>, pub extra_themes: BTreeMap<String, BTreeMap<String, String>>, pub skill_dirs: Vec<PathBuf>, pub mcp_servers: BTreeMap<String, Value>, pub warnings: Vec<String>, pub commands: BTreeMap<String, Value>, pub hooks: Vec<String>,
+}
+impl ExtensionManager {

@@ -604,3 +604,39 @@ impl ExtensionManager {
             } else if rec.get("type").and_then(Value::as_str) == Some("local") {
                 rec.get("path").or_else(|| rec.get("spec")).and_then(Value::as_str).map(PathBuf::from)
             } else if let Some(p) = rec.get("path").and_then(Value::as_str) {
+                Some(self.home.join("packages").join(p))
+            } else { rec.get("name").and_then(Value::as_str).map(|n| prefix_modules.join(n)) };
+            if let Some(d) = dir { if d.join("package.json").is_file() && !pkg_dirs.contains(&d) { pkg_dirs.push(d); } }
+        }
+        for pkg_dir in pkg_dirs {
+            let Some(pkg) = read_json_file(&pkg_dir.join("package.json")).ok().flatten() else { continue; };
+            let manifest = pkg.get("pi").filter(|v| v.is_object()).or_else(|| pkg.get("hardeep").filter(|v| v.is_object()));
+            let conventional_exists = ["extensions", "prompts", "themes", "skills"].iter().any(|d| pkg_dir.join(d).exists());
+            let keyword_pi = pkg.get("keywords").and_then(Value::as_array).map(|a| a.iter().any(|v| v.as_str() == Some("pi-package"))).unwrap_or(false);
+            if manifest.is_none() && !keyword_pi && !conventional_exists { continue; }
+            self.packages.push(json!({"dir": pkg_dir.to_string_lossy(), "name": pkg.get("name").and_then(Value::as_str).unwrap_or("package"), "version": pkg.get("version").and_then(Value::as_str).unwrap_or("0.0.0"), "manifest": manifest.is_some()}));
+            let m = manifest.and_then(Value::as_object).cloned().unwrap_or_default();
+            let expand = |key: &str, default_dir: &str, exts: &[&str]| -> Vec<PathBuf> {
+                let patterns: Vec<String> = if let Some(arr) = m.get(key).and_then(Value::as_array) { arr.iter().filter_map(Value::as_str).map(String::from).collect() }
+                else if pkg_dir.join(default_dir).exists() { vec![default_dir.to_string()] } else { vec![] };
+                let mut out = Vec::new();
+                for pat in patterns {
+                    if let Some(rest) = pat.strip_prefix('!') { let _ = rest; continue; }
+                    let p = pkg_dir.join(pat.trim_start_matches("./"));
+                    if p.is_file() && exts.iter().any(|e| p.to_string_lossy().to_lowercase().ends_with(e)) { out.push(p); continue; }
+                    if p.is_dir() {
+                        for f in walk_files(&p, &["node_modules", ".git"], 5000) { if exts.iter().any(|e| f.to_string_lossy().to_lowercase().ends_with(e)) { out.push(f); } }
+                    } else if pat.contains('*') {
+                        for f in walk_files(&pkg_dir, &["node_modules", ".git"], 5000) {
+                            let rel = f.strip_prefix(&pkg_dir).unwrap_or(&f).to_string_lossy().replace('\\', "/");
+                            if glob_to_regex(&pat.replace("./", ""), true).is_match(&rel) && exts.iter().any(|e| rel.to_lowercase().ends_with(e)) { out.push(f); }
+                        }
+                    }
+                }
+                out
+            };
+            for f in expand("extensions", "extensions", &[".ts", ".mjs", ".js", ".cjs"]) { self.extension_files.push(f.to_string_lossy().to_string()); }
+            for f in expand("prompts", "prompts", &[".md"]) { prompt_files.push(f); }
+            for f in expand("themes", "themes", &[".json"]) { theme_files.push(f); }
+            for f in expand("skills", "skills", &[".md"]) { if let Some(parent) = f.parent() { let p = if f.file_name().map(|n| n.to_string_lossy().to_lowercase() == "skill.md").unwrap_or(false) { parent.to_path_buf() } else { parent.to_path_buf() }; if !self.skill_dirs.contains(&p) { self.skill_dirs.push(p); } } }
+            if let Some(mcp) = m.get("mcpServers").or_else(|| m.get("mcp").and_then(|x| x.get("servers"))) {

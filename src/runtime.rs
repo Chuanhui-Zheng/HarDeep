@@ -571,3 +571,36 @@ pub struct ExtensionManager {
     pub packages: Vec<Value>, pub extension_files: Vec<String>, pub prompts: BTreeMap<String, PromptTemplate>, pub theme_names: Vec<String>, pub extra_themes: BTreeMap<String, BTreeMap<String, String>>, pub skill_dirs: Vec<PathBuf>, pub mcp_servers: BTreeMap<String, Value>, pub warnings: Vec<String>, pub commands: BTreeMap<String, Value>, pub hooks: Vec<String>,
 }
 impl ExtensionManager {
+    pub fn new(home: &Path, cwd: &Path, trusted: bool) -> Self { Self { home: home.to_path_buf(), cwd: cwd.to_path_buf(), trusted, packages: vec![], extension_files: vec![], prompts: BTreeMap::new(), theme_names: vec![], extra_themes: BTreeMap::new(), skill_dirs: vec![], mcp_servers: BTreeMap::new(), warnings: vec![], commands: BTreeMap::new(), hooks: vec![] } }
+    pub fn load(&mut self, config: &Config) {
+        self.packages.clear(); self.extension_files.clear(); self.prompts.clear(); self.theme_names.clear(); self.skill_dirs.clear(); self.mcp_servers.clear(); self.warnings.clear();
+        if !config.extensions.enabled { return; }
+        let mut prompt_files = Vec::new(); let mut theme_files = Vec::new();
+        for (sub, kind) in [("extensions", "ext"), ("prompts", "prompt"), ("themes", "theme")] {
+            let dir = self.home.join(sub);
+            if !dir.exists() { continue; }
+            let files = walk_files(&dir, &["node_modules", ".git"], 2000);
+            for f in files {
+                let s = f.to_string_lossy().to_string();
+                if kind == "ext" && Regex::new(r"(?i)\.(ts|mjs|js|cjs)$").unwrap().is_match(&s) { self.extension_files.push(s); }
+                else if kind == "prompt" && s.to_lowercase().ends_with(".md") { prompt_files.push(f); }
+                else if kind == "theme" && s.to_lowercase().ends_with(".json") { theme_files.push(f); }
+            }
+            if sub == "extensions" { self.skill_dirs.push(self.home.join("skills")); }
+        }
+        // package dirs
+        let mut pkg_dirs: Vec<PathBuf> = Vec::new();
+        let prefix_modules = self.home.join("packages").join("node_modules");
+        if let Ok(rd) = fs::read_dir(&prefix_modules) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if e.file_name().to_string_lossy().starts_with('@') { if let Ok(inner) = fs::read_dir(&p) { for x in inner.flatten() { if x.path().is_dir() { pkg_dirs.push(x.path()); } } } }
+                else if p.is_dir() { pkg_dirs.push(p); }
+            }
+        }
+        for rec in &config.extensions.packages {
+            let dir = if let Some(s) = rec.as_str() {
+                match normalize_package_source(s) { Ok(n) if n.kind == "local" => Some(PathBuf::from(n.spec)), Ok(_) => package_name_from_spec(s).map(|n| prefix_modules.join(n)), Err(_) => None }
+            } else if rec.get("type").and_then(Value::as_str) == Some("local") {
+                rec.get("path").or_else(|| rec.get("spec")).and_then(Value::as_str).map(PathBuf::from)
+            } else if let Some(p) = rec.get("path").and_then(Value::as_str) {

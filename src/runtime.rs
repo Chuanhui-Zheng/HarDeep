@@ -640,3 +640,51 @@ impl ExtensionManager {
             for f in expand("themes", "themes", &[".json"]) { theme_files.push(f); }
             for f in expand("skills", "skills", &[".md"]) { if let Some(parent) = f.parent() { let p = if f.file_name().map(|n| n.to_string_lossy().to_lowercase() == "skill.md").unwrap_or(false) { parent.to_path_buf() } else { parent.to_path_buf() }; if !self.skill_dirs.contains(&p) { self.skill_dirs.push(p); } } }
             if let Some(mcp) = m.get("mcpServers").or_else(|| m.get("mcp").and_then(|x| x.get("servers"))) {
+                if let Some(obj) = mcp.as_object() { for (k, v) in obj { self.mcp_servers.insert(k.clone(), v.clone()); } }
+            }
+        }
+        if self.trusted {
+            for (sub, kind) in [("extensions", "ext"), ("prompts", "prompt"), ("themes", "theme")] {
+                let dir = project_paths(&self.cwd).state.join(sub);
+                if !dir.exists() { continue; }
+                for f in walk_files(&dir, &["node_modules", ".git"], 2000) {
+                    let s = f.to_string_lossy().to_string();
+                    if kind == "ext" && Regex::new(r"(?i)\.(ts|mjs|js|cjs)$").unwrap().is_match(&s) { self.extension_files.push(s); }
+                    else if kind == "prompt" && s.to_lowercase().ends_with(".md") { prompt_files.push(f); }
+                    else if kind == "theme" && s.to_lowercase().ends_with(".json") { theme_files.push(f); }
+                }
+            }
+        }
+        for file in prompt_files {
+            match fs::read_to_string(&file) {
+                Ok(raw) => {
+                    let (meta, body) = parse_frontmatter(&raw);
+                    let base = file.file_stem().and_then(|s| s.to_str()).unwrap_or("prompt");
+                    let name = safe_name(meta.get("name").map(String::as_str).unwrap_or(base));
+                    if !name.is_empty() && !body.is_empty() {
+                        self.prompts.insert(name.clone(), PromptTemplate { name, description: meta.get("description").cloned().unwrap_or_else(|| format!("Prompt template {base}")), argument_hint: meta.get("argument-hint").or_else(|| meta.get("argument_hint")).cloned().unwrap_or_default(), template: body, source: file.to_string_lossy().to_string() });
+                    }
+                }
+                Err(e) => self.warnings.push(format!("prompt {}: {e}", file.display())),
+            }
+        }
+        for file in theme_files {
+            match fs::read_to_string(&file).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
+                Some(v) => {
+                    let name = safe_name(v.get("name").and_then(Value::as_str).unwrap_or_else(|| file.file_stem().and_then(|s| s.to_str()).unwrap_or("theme")));
+                    if name.is_empty() { continue; }
+                    let mut palette = BTreeMap::new();
+                    if let Some(obj) = v.as_object() {
+                        let src = obj.get("vars").and_then(Value::as_object).unwrap_or(obj);
+                        let map = [("background", "bg"), ("bg", "bg"), ("surface", "panel"), ("panel", "panel"), ("foreground", "text"), ("text", "text"), ("primary", "accent"), ("accent", "accent"), ("secondary", "accent2"), ("accent2", "accent2"), ("warning", "amber"), ("success", "green"), ("error", "red"), ("danger", "red"), ("muted", "muted"), ("border", "border")];
+                        for (from, to) in map { if let Some(s) = src.get(from).and_then(Value::as_str) { if Regex::new(r"^#[0-9a-fA-F]{6}$").unwrap().is_match(s) { palette.insert(to.to_string(), s.to_string()); } } }
+                    }
+                    self.extra_themes.insert(name.clone(), palette);
+                    self.theme_names.push(name);
+                }
+                None => self.warnings.push(format!("theme {}: invalid JSON", file.display())),
+            }
+        }
+        self.extension_files.sort(); self.extension_files.dedup();
+        // Lightweight manifest extraction for TypeScript/JavaScript extensions: static
+        // prompt/command declarations are loadable without executing arbitrary code.

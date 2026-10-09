@@ -486,3 +486,33 @@ pub fn render_prompt_template(template: &str, args_text: &str) -> String {
     }).into_owned()
 }
 pub fn normalize_package_source(raw: &str) -> Result<NormalizedSource> {
+    let source = raw.trim();
+    if source.is_empty() { return Err(HarDeepError::new("Package source is required")); }
+    if let Some(rest) = source.strip_prefix("npm:") { return Ok(NormalizedSource { kind: "npm".into(), spec: rest.into() }); }
+    if let Some(rest) = source.strip_prefix("git:") {
+        let (repo, ref_part) = split_ref(rest);
+        let base = if repo.starts_with("http://") || repo.starts_with("https://") { repo.to_string() } else { format!("https://{}", repo) };
+        let spec = format!("git+{}{}", base.trim_end_matches(".git"), ref_part.map(|r| format!("#{r}")).unwrap_or_default());
+        return Ok(NormalizedSource { kind: "git".into(), spec });
+    }
+    if source.starts_with("github:") || source.starts_with("gitlab:") || source.starts_with("bitbucket:") {
+        let (head, ref_part) = split_hash(source);
+        let (host, repo) = head.split_once(':').unwrap_or(("github", head));
+        return Ok(NormalizedSource { kind: "git".into(), spec: format!("git+https://{host}.com/{repo}.git{}", ref_part.map(|r| format!("#{r}")).unwrap_or_default()) });
+    }
+    if source.starts_with("http://") || source.starts_with("https://") {
+        let (base, ref_part) = split_hash(source);
+        return Ok(NormalizedSource { kind: "git".into(), spec: format!("git+{}.git{}", base.trim_end_matches(".git"), ref_part.map(|r| format!("#{r}")).unwrap_or_default()) });
+    }
+    if source.starts_with("./") || source.starts_with("../") || source.starts_with('/') || source.starts_with("~/") || Path::new(source).exists() {
+        return Ok(NormalizedSource { kind: "local".into(), spec: expand_tilde(source).to_string_lossy().to_string() });
+    }
+    Ok(NormalizedSource { kind: "npm".into(), spec: source.into() })
+}
+fn split_hash(s: &str) -> (&str, Option<&str>) { match s.split_once('#') { Some((a, b)) => (a, Some(b)), None => (s, None) } }
+fn split_ref(s: &str) -> (&str, Option<&str>) {
+    if s.starts_with("http://") || s.starts_with("https://") { return split_hash(s); }
+    if let Some((repo, ref_part)) = s.rsplit_once('@') { if !repo.is_empty() { return (repo, Some(ref_part)); } }
+    (s, None)
+}
+fn package_name_from_spec(spec: &str) -> Option<String> {

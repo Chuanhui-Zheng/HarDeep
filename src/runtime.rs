@@ -516,3 +516,45 @@ fn split_ref(s: &str) -> (&str, Option<&str>) {
     (s, None)
 }
 fn package_name_from_spec(spec: &str) -> Option<String> {
+    let spec = spec.trim_start_matches("npm:");
+    if spec.starts_with('@') {
+        let parts: Vec<&str> = spec.split('@').collect();
+        if parts.len() >= 3 { return Some(format!("@{}", parts[1])); }
+        return Some(spec.to_string());
+    }
+    Some(spec.split('@').next().unwrap_or(spec).to_string())
+}
+pub fn install_package(home: &Path, source: &str, cwd: &Path) -> Result<PackageRecord> {
+    let parsed = normalize_package_source(source)?;
+    let prefix = home.join("packages");
+    fs::create_dir_all(&prefix)?;
+    if parsed.kind == "local" {
+        let pkg_path = PathBuf::from(&parsed.spec);
+        let pkg = read_json_file(&pkg_path.join("package.json"))?.ok_or_else(|| HarDeepError::new(format!("Local package has no readable package.json: {}", parsed.spec)))?;
+        return Ok(PackageRecord { source: source.into(), kind: "local".into(), spec: parsed.spec.clone(), name: pkg.get("name").and_then(Value::as_str).unwrap_or_else(|| pkg_path.file_name().and_then(|s| s.to_str()).unwrap_or("package")).into(), version: pkg.get("version").and_then(Value::as_str).unwrap_or("0.0.0").into(), path: parsed.spec, installed_at: now_iso() });
+    }
+    let out = std::process::Command::new("npm").args(["install", "--prefix", &prefix.to_string_lossy(), "--no-fund", "--no-audit", &parsed.spec]).current_dir(cwd).output().map_err(|e| HarDeepError::new(format!("npm install failed for {source}: {e}")))?;
+    if !out.status.success() { return Err(HarDeepError::new(format!("npm install failed for {source}: {}", String::from_utf8_lossy(&out.stderr).trim()))); }
+    let expected = if parsed.kind == "npm" { package_name_from_spec(&parsed.spec) } else { None };
+    let modules = prefix.join("node_modules");
+    let mut found = None;
+    if let Some(name) = &expected { let cand = modules.join(name); if cand.join("package.json").is_file() { found = Some(cand); } }
+    if found.is_none() {
+        let mut best: Option<(PathBuf, std::time::SystemTime)> = None;
+        if let Ok(rd) = fs::read_dir(&modules) {
+            for e in rd.flatten() {
+                let p = e.path();
+                let cands: Vec<PathBuf> = if e.file_name().to_string_lossy().starts_with('@') { fs::read_dir(&p).map(|r| r.flatten().map(|x| x.path()).filter(|x| x.is_dir()).collect()).unwrap_or_default() } else if p.is_dir() { vec![p] } else { vec![] };
+                for c in cands { if let Ok(m) = fs::metadata(c.join("package.json")).and_then(|m| m.modified()) { if best.as_ref().map(|(_, t)| m > *t).unwrap_or(true) { best = Some((c, m)); } } }
+            }
+        }
+        found = best.map(|(p, _)| p);
+    }
+    let dir = found.ok_or_else(|| HarDeepError::new(format!("npm install succeeded but the package directory was not found under {}", modules.display())))?;
+    let pkg = read_json_file(&dir.join("package.json"))?.unwrap_or_else(|| json!({}));
+    let rel = dir.strip_prefix(&prefix).unwrap_or(&dir).to_string_lossy().replace('\\', "/");
+    Ok(PackageRecord { source: source.into(), kind: parsed.kind, spec: parsed.spec, name: pkg.get("name").and_then(Value::as_str).map(String::from).or(expected).unwrap_or_else(|| dir.file_name().and_then(|s| s.to_str()).unwrap_or("package").into()), version: pkg.get("version").and_then(Value::as_str).unwrap_or("0.0.0").into(), path: rel, installed_at: now_iso() })
+}
+pub fn uninstall_package(home: &Path, record: &Value) -> Result<()> {
+    let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
+    if kind == "local" { return Ok(()); }

@@ -460,3 +460,29 @@ pub struct PackageRecord { pub source: String, #[serde(rename = "type")] pub kin
 pub struct NormalizedSource { #[serde(rename = "type")] pub kind: String, pub spec: String }
 
 pub fn safe_name(name: &str) -> String {
+    name.trim().to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).collect::<String>().trim_matches('-').to_string()
+}
+pub fn parse_frontmatter(text: &str) -> (BTreeMap<String, String>, String) {
+    let raw = text.replace("\r\n", "\n");
+    if !raw.starts_with("---\n") { return (BTreeMap::new(), raw.trim().to_string()); }
+    let Some(end) = raw[4..].find("\n---\n").map(|i| i + 4) else { return (BTreeMap::new(), raw.trim().to_string()); };
+    let mut meta = BTreeMap::new();
+    for line in raw[4..end].split('\n') {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim().to_lowercase();
+            if key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') { meta.insert(key, v.trim().trim_matches('"').trim_matches('\'').to_string()); }
+        }
+    }
+    (meta, raw[end + 5..].trim().to_string())
+}
+pub fn render_prompt_template(template: &str, args_text: &str) -> String {
+    let full = args_text.trim().to_string();
+    let args = parse_args_line(&full);
+    let re_full = Regex::new(r"\$\{@\}|\$ARGUMENTS|\$@").unwrap();
+    let out = re_full.replace_all(template, full.as_str()).into_owned();
+    let re_num = Regex::new(r"\$(\d{1,2})").unwrap();
+    re_num.replace_all(&out, |caps: &regex::Captures| {
+        caps[1].parse::<usize>().ok().and_then(|n| args.get(n.saturating_sub(1))).cloned().unwrap_or_default()
+    }).into_owned()
+}
+pub fn normalize_package_source(raw: &str) -> Result<NormalizedSource> {

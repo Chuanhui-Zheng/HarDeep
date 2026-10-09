@@ -721,3 +721,17 @@ impl ExtensionManager {
 }
 fn walk_files(dir: &Path, skip: &[&str], max: usize) -> Vec<PathBuf> {
     fn visit(cur: &Path, skip: &[&str], max: usize, out: &mut Vec<PathBuf>) {
+        if out.len() >= max { return; }
+        let Ok(rd) = fs::read_dir(cur) else { return; };
+        let mut entries: Vec<_> = rd.flatten().collect(); entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            if out.len() >= max { return; }
+            let name = e.file_name().to_string_lossy().to_string();
+            if skip.contains(&name.as_str()) { continue; }
+            let p = e.path();
+            if p.is_dir() { visit(&p, skip, max, out); } else if p.is_file() { out.push(p); }
+        }
+    }
+    let mut out = Vec::new(); if dir.exists() { visit(dir, skip, max, &mut out); } out
+}
+

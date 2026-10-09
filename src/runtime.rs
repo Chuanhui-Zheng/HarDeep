@@ -688,3 +688,36 @@ impl ExtensionManager {
         self.extension_files.sort(); self.extension_files.dedup();
         // Lightweight manifest extraction for TypeScript/JavaScript extensions: static
         // prompt/command declarations are loadable without executing arbitrary code.
+        for file in self.extension_files.clone() {
+            let Ok(src) = fs::read_to_string(&file) else { continue; };
+            if let Ok(re) = Regex::new(r#"registerPrompt\s*\(\s*['"`]([^'"`]+)['"`]"#) {
+                for caps in re.captures_iter(&src) {
+                    let name = safe_name(&caps[1]);
+                    if name.is_empty() || self.prompts.contains_key(&name) { continue; }
+                    let start = caps.get(0).map(|m| m.end()).unwrap_or(0);
+                    let tail: String = src.chars().skip(start).take(600).collect();
+                    let tre = Regex::new(r#"(?s)template\s*:\s*['"`]([^'"`]*)['"`]"#).unwrap();
+                    if let Some(tc) = tre.captures(&tail) {
+                        let desc = Regex::new(r#"(?s)description\s*:\s*['"`]([^'"`]*)['"`]"#).unwrap().captures(&tail).map(|c| c[1].to_string()).unwrap_or_else(|| format!("Prompt template {name}"));
+                        self.prompts.insert(name.clone(), PromptTemplate { name, description: desc, argument_hint: String::new(), template: tc[1].to_string(), source: file.clone() });
+                    }
+                }
+            }
+            if let Ok(re) = Regex::new(r#"registerCommand\s*\(\s*['"`]([^'"`]+)['"`]"#) {
+                for caps in re.captures_iter(&src) {
+                    let name = safe_name(&caps[1]);
+                    if !name.is_empty() && !self.commands.contains_key(&name) {
+                        let start = caps.get(0).map(|m| m.end()).unwrap_or(0);
+                        let tail: String = src.chars().skip(start).take(400).collect();
+                        let desc = Regex::new(r#"(?s)description\s*:\s*['"`]([^'"`]*)['"`]"#).unwrap().captures(&tail).map(|c| c[1].to_string()).unwrap_or_else(|| "extension command".into());
+                        self.commands.insert(name, json!({"description": desc, "source": file.clone()}));
+                    }
+                }
+            }
+        }
+    }
+    pub fn render_prompt(&self, name: &str, args: &str) -> Option<String> { self.prompts.get(&safe_name(name)).map(|p| render_prompt_template(&p.template, args)) }
+    pub fn view_list(&self) -> Vec<Value> { vec![] }
+}
+fn walk_files(dir: &Path, skip: &[&str], max: usize) -> Vec<PathBuf> {
+    fn visit(cur: &Path, skip: &[&str], max: usize, out: &mut Vec<PathBuf>) {

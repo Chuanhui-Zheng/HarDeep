@@ -162,3 +162,24 @@ impl HttpClient {
         Ok(msg.get("result").cloned().unwrap_or(Value::Null))
     }
     async fn notify(&self, method: &str, params: Value) -> std::result::Result<(), String> {
+        self.post(&json!({"jsonrpc": "2.0", "method": method, "params": params}), DEFAULT_TIMEOUT_MS).await.map(|_| ())
+    }
+}
+
+impl Transport {
+    async fn request(&self, method: &str, params: Value, timeout_ms: u64) -> std::result::Result<Value, String> {
+        match self { Transport::Stdio(s) => s.request(method, params, timeout_ms).await, Transport::Http(h) => h.request(method, params, timeout_ms).await }
+    }
+    async fn notify(&self, method: &str, params: Value) -> std::result::Result<(), String> {
+        match self { Transport::Stdio(s) => s.notify(method, params).await, Transport::Http(h) => h.notify(method, params).await }
+    }
+    async fn close(&self) { if let Transport::Stdio(s) = self { s.close().await; } }
+}
+
+impl McpConnection {
+    async fn list_all(&self, method: &str, key: &str) -> std::result::Result<Vec<Value>, String> {
+        let mut out = Vec::new(); let mut cursor: Option<String> = None;
+        for _ in 0..20 {
+            let params = match &cursor { Some(c) => json!({"cursor": c}), None => json!({}) };
+            let result = self.transport.request(method, params, DEFAULT_TIMEOUT_MS).await?;
+            if let Some(arr) = result.get(key).and_then(Value::as_array) { out.extend(arr.clone()); }

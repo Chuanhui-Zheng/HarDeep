@@ -84,3 +84,41 @@ impl StdioClient {
             for (_, tx) in map.drain() { let _ = tx.send(Err("MCP server closed".into())); }
         });
         if let Some(stderr) = stderr {
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(stderr).lines();
+                let mut buf = String::new();
+                while let Ok(Some(line)) = lines.next_line().await { if buf.len() < 20_000 { buf.push_str(&line); buf.push('\n'); } }
+                let _ = buf;
+            });
+        }
+        Ok(Self { stdin: AsyncMutex::new(stdin), child: AsyncMutex::new(child), pending, next_id: AtomicU64::new(1), closed })
+    }
+    async fn write_msg(&self, message: &Value) -> std::result::Result<(), String> {
+        if self.closed.load(Ordering::SeqCst) { return Err("MCP stdio transport is closed".into()); }
+        let mut stdin = self.stdin.lock().await;
+        let line = format!("{}\n", message);
+        stdin.write_all(line.as_bytes()).await.map_err(|e| e.to_string())?;
+        stdin.flush().await.map_err(|e| e.to_string())
+    }
+    async fn request(&self, method: &str, params: Value, timeout_ms: u64) -> std::result::Result<Value, String> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(id, tx);
+        self.write_msg(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})).await?;
+        match tokio::time::timeout(Duration::from_millis(timeout_ms), rx).await {
+            Ok(Ok(res)) => res,
+            Ok(Err(_)) => Err(format!("MCP {method} channel closed")),
+            Err(_) => { self.pending.lock().unwrap().remove(&id); Err(format!("MCP {method} timed out after {timeout_ms}ms")) }
+        }
+    }
+    async fn notify(&self, method: &str, params: Value) -> std::result::Result<(), String> {
+        self.write_msg(&json!({"jsonrpc": "2.0", "method": method, "params": params})).await
+    }
+    async fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        let mut child = self.child.lock().await;
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+    }
+}
+

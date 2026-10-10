@@ -183,3 +183,39 @@ impl McpConnection {
             let params = match &cursor { Some(c) => json!({"cursor": c}), None => json!({}) };
             let result = self.transport.request(method, params, DEFAULT_TIMEOUT_MS).await?;
             if let Some(arr) = result.get(key).and_then(Value::as_array) { out.extend(arr.clone()); }
+            cursor = result.get("nextCursor").and_then(Value::as_str).map(String::from);
+            if cursor.is_none() { break; }
+        }
+        Ok(out)
+    }
+    async fn connect(name: &str, cfg: &Value, cwd: &Path) -> Self {
+        let mut conn = McpConnection { name: name.into(), cfg: cfg.clone(), transport: Transport::Http(Arc::new(HttpClient { url: String::new(), headers: BTreeMap::new(), client: reqwest::Client::new(), session_id: Mutex::new(None), next_id: AtomicU64::new(1) })), state: "connecting".into(), server_info: None, tools: vec![], resources: vec![], resource_templates: vec![], prompts: vec![], error: None, registered_names: vec![] };
+        let result: std::result::Result<Transport, String> = if let Some(url) = cfg.get("url").and_then(Value::as_str) {
+            let headers: BTreeMap<String, String> = cfg.get("headers").and_then(Value::as_object).map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect()).unwrap_or_default();
+            HttpClient::new(url, &headers).map(|h| Transport::Http(Arc::new(h)))
+        } else {
+            let command = cfg.get("command").and_then(Value::as_str).unwrap_or("");
+            let args: Vec<String> = cfg.get("args").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
+            let env = cfg.get("env").cloned().unwrap_or_else(|| json!({}));
+            let use_cwd = cfg.get("cwd").and_then(Value::as_str).map(|_| cwd).unwrap_or(cwd);
+            match StdioClient::start(command, &args, &env, Some(use_cwd)).await { Ok(c) => Ok(Transport::Stdio(Arc::new(c))), Err(e) => Err(e) }
+        };
+        let transport = match result { Ok(t) => t, Err(e) => { conn.state = "error".into(); conn.error = Some(e); return conn; } };
+        conn.transport = transport;
+        let init = match conn.transport.request("initialize", json!({"protocolVersion": PROTOCOL_VERSION, "capabilities": {"roots": {"listChanged": false}, "sampling": {}}, "clientInfo": {"name": "hardeep", "version": VERSION}}), DEFAULT_TIMEOUT_MS).await {
+            Ok(v) => v,
+            Err(e) => { conn.state = "error".into(); conn.error = Some(e); conn.transport.close().await; return conn; }
+        };
+        conn.server_info = init.get("serverInfo").cloned();
+        let _ = conn.transport.notify("notifications/initialized", json!({})).await;
+        match conn.list_all("tools/list", "tools").await {
+            Ok(list) => {
+                conn.tools = list.iter().filter_map(|t| {
+                    let name = t.get("name").and_then(Value::as_str)?.to_string();
+                    let read_only = t.get("annotations").and_then(|a| a.get("readOnlyHint")).and_then(Value::as_bool).unwrap_or(false);
+                    Some(McpTool { name, description: t.get("description").and_then(Value::as_str).unwrap_or("").into(), input_schema: t.get("inputSchema").cloned().unwrap_or_else(|| json!({"type": "object", "properties": {}})), read_only })
+                }).collect();
+            }
+            Err(e) => { conn.state = "error".into(); conn.error = Some(e); conn.transport.close().await; return conn; }
+        }
+        if let Ok(resources) = conn.list_all("resources/list", "resources").await {

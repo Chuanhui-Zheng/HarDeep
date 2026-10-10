@@ -31,3 +31,29 @@ pub struct McpTool { pub name: String, pub description: String, pub input_schema
 pub struct McpResource { pub uri: String, pub name: String, pub description: String, pub server: String }
 #[derive(Clone)]
 pub struct McpConnection {
+    pub name: String,
+    pub cfg: Value,
+    transport: Transport,
+    pub state: String,
+    pub server_info: Option<Value>,
+    pub tools: Vec<McpTool>,
+    pub resources: Vec<McpResource>,
+    pub resource_templates: Vec<Value>,
+    pub prompts: Vec<Value>,
+    pub error: Option<String>,
+    pub registered_names: Vec<String>,
+}
+
+struct StdioClient {
+    stdin: AsyncMutex<tokio::process::ChildStdin>,
+    child: AsyncMutex<tokio::process::Child>,
+    pending: Arc<Mutex<HashMap<u64, oneshot::Sender<std::result::Result<Value, String>>>>>,
+    next_id: AtomicU64,
+    closed: Arc<AtomicBool>,
+}
+impl StdioClient {
+    async fn start(command: &str, args: &[String], env: &Value, cwd: Option<&Path>) -> std::result::Result<Self, String> {
+        if command.is_empty() { return Err("MCP stdio server requires a command".into()); }
+        let mut cmd = tokio::process::Command::new(command);
+        cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if let Some(cwd) = cwd { cmd.current_dir(cwd); }

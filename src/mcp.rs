@@ -20,3 +20,14 @@ fn sanitize_name(s: &str) -> String {
     if trimmed.is_empty() { "x".into() } else { trimmed }
 }
 
+#[derive(Clone)]
+enum Transport {
+    Stdio(Arc<StdioClient>),
+    Http(Arc<HttpClient>),
+}
+#[derive(Debug, Clone)]
+pub struct McpTool { pub name: String, pub description: String, pub input_schema: Value, pub read_only: bool }
+#[derive(Debug, Clone)]
+pub struct McpResource { pub uri: String, pub name: String, pub description: String, pub server: String }
+#[derive(Clone)]
+pub struct McpConnection {

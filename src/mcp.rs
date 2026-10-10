@@ -146,3 +146,19 @@ impl HttpClient {
                     let data = data.trim();
                     if data.is_empty() { continue; }
                     if let Ok(v) = serde_json::from_str::<Value>(data) {
+                        if v.get("id") == message.get("id") || v.get("result").is_some() || v.get("error").is_some() { return Ok(Some(v)); }
+                    }
+                }
+            }
+            return Err("MCP HTTP SSE response had no matching result".into());
+        }
+        serde_json::from_str::<Value>(&text).map(Some).map_err(|e| e.to_string())
+    }
+    async fn request(&self, method: &str, params: Value, timeout_ms: u64) -> std::result::Result<Value, String> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let msg = self.post(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}), timeout_ms).await?;
+        let Some(msg) = msg else { return Ok(Value::Null); };
+        if let Some(err) = msg.get("error") { return Err(err.get("message").and_then(Value::as_str).unwrap_or("MCP error").to_string()); }
+        Ok(msg.get("result").cloned().unwrap_or(Value::Null))
+    }
+    async fn notify(&self, method: &str, params: Value) -> std::result::Result<(), String> {

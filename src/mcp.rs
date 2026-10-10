@@ -122,3 +122,27 @@ impl StdioClient {
     }
 }
 
+struct HttpClient { url: String, headers: BTreeMap<String, String>, client: reqwest::Client, session_id: Mutex<Option<String>>, next_id: AtomicU64 }
+impl HttpClient {
+    fn new(url: &str, headers: &BTreeMap<String, String>) -> std::result::Result<Self, String> {
+        if !url.starts_with("http://") && !url.starts_with("https://") { return Err("MCP HTTP server requires an http(s) url".into()); }
+        let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).build().map_err(|e| e.to_string())?;
+        Ok(Self { url: url.into(), headers: headers.clone(), client, session_id: Mutex::new(None), next_id: AtomicU64::new(1) })
+    }
+    async fn post(&self, message: &Value, timeout_ms: u64) -> std::result::Result<Option<Value>, String> {
+        let mut req = self.client.post(&self.url).timeout(Duration::from_millis(timeout_ms)).header("content-type", "application/json").header("accept", "application/json, text/event-stream").json(message);
+        for (k, v) in &self.headers { req = req.header(k, v); }
+        if let Some(sid) = self.session_id.lock().unwrap().clone() { req = req.header("mcp-session-id", sid); }
+        let resp = req.send().await.map_err(|e| e.to_string())?;
+        if let Some(sid) = resp.headers().get("mcp-session-id").and_then(|v| v.to_str().ok()) { *self.session_id.lock().unwrap() = Some(sid.to_string()); }
+        let status = resp.status();
+        if !status.is_success() { let text = resp.text().await.unwrap_or_default(); return Err(format!("MCP HTTP {}: {}", status.as_u16(), text.chars().take(300).collect::<String>())); }
+        let ctype = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        if message.get("id").is_none() { return Ok(None); }
+        let text = resp.text().await.map_err(|e| e.to_string())?;
+        if ctype.contains("text/event-stream") {
+            for line in text.lines() {
+                if let Some(data) = line.strip_prefix("data:") {
+                    let data = data.trim();
+                    if data.is_empty() { continue; }
+                    if let Ok(v) = serde_json::from_str::<Value>(data) {

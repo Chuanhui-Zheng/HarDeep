@@ -57,3 +57,30 @@ impl StdioClient {
         let mut cmd = tokio::process::Command::new(command);
         cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(cwd) = cwd { cmd.current_dir(cwd); }
+        if let Some(obj) = env.as_object() { for (k, v) in obj { if let Some(s) = v.as_str() { cmd.env(k, s); } } }
+        let mut child = cmd.spawn().map_err(|e| format!("MCP server spawn failed: {e}"))?;
+        let stdin = child.stdin.take().ok_or("MCP stdio missing stdin")?;
+        let stdout = child.stdout.take().ok_or("MCP stdio missing stdout")?;
+        let stderr = child.stderr.take();
+        let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<std::result::Result<Value, String>>>>> = Arc::new(Mutex::new(HashMap::new()));
+        let closed = Arc::new(AtomicBool::new(false));
+        let p = pending.clone(); let c = closed.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let line = line.trim().to_string();
+                if line.is_empty() { continue; }
+                if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                    if let Some(id) = v.get("id").and_then(Value::as_u64) {
+                        if let Some(tx) = p.lock().unwrap().remove(&id) {
+                            if let Some(err) = v.get("error") { let _ = tx.send(Err(err.get("message").and_then(Value::as_str).unwrap_or("MCP error").to_string())); }
+                            else { let _ = tx.send(Ok(v.get("result").cloned().unwrap_or(Value::Null))); }
+                        }
+                    }
+                }
+            }
+            c.store(true, Ordering::SeqCst);
+            let mut map = p.lock().unwrap();
+            for (_, tx) in map.drain() { let _ = tx.send(Err("MCP server closed".into())); }
+        });
+        if let Some(stderr) = stderr {

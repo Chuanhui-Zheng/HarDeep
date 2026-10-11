@@ -262,3 +262,36 @@ impl McpManager {
         for (name, cfg) in servers {
             if !cfg.is_object() { continue; }
             if cfg.get("enabled").and_then(Value::as_bool) == Some(false) {
+                let disabled = Arc::new(McpConnection { name: name.clone(), cfg: cfg.clone(), transport: Transport::Http(Arc::new(HttpClient { url: String::new(), headers: BTreeMap::new(), client: reqwest::Client::new(), session_id: Mutex::new(None), next_id: AtomicU64::new(1) })), state: "disabled".into(), server_info: None, tools: vec![], resources: vec![], resource_templates: vec![], prompts: vec![], error: None, registered_names: vec![] });
+                map.insert(name.clone(), disabled);
+                continue;
+            }
+            let conn = McpConnection::connect(name, cfg, cwd).await;
+            map.insert(name.clone(), Arc::new(conn));
+        }
+        Self { connections: Arc::new(Mutex::new(map)), registered: Arc::new(Mutex::new(BTreeMap::new())) }
+    }
+    pub fn status(&self) -> Vec<Value> {
+        let registered = self.registered.lock().unwrap().clone();
+        self.connections.lock().unwrap().values().map(|c| {
+            let names = registered.get(&c.name).cloned().unwrap_or_default();
+            let tools: Vec<Value> = c.tools.iter().enumerate().map(|(i, t)| json!({"name": t.name, "description": t.description, "registeredAs": names.get(i)})).collect();
+            json!({
+                "name": c.name, "state": c.state, "transport": if c.cfg.get("url").is_some() { "http" } else { "stdio" },
+                "target": c.cfg.get("url").or_else(|| c.cfg.get("command")).and_then(Value::as_str).unwrap_or(""),
+                "serverInfo": c.server_info,
+                "tools": tools,
+                "resources": c.resources.iter().map(|r| json!({"uri": r.uri, "name": r.name, "description": r.description})).collect::<Vec<_>>(),
+                "resourceTemplates": c.resource_templates,
+                "prompts": c.prompts.iter().map(|p| json!({"name": p.get("name").and_then(Value::as_str).unwrap_or(""), "description": p.get("description").and_then(Value::as_str).unwrap_or("")})).collect::<Vec<_>>(),
+                "error": c.error,
+            })
+        }).collect()
+    }
+    pub fn connections_for_tools(&self) -> Vec<(String, Vec<McpTool>)> {
+        self.connections.lock().unwrap().values().filter(|c| c.state == "ready").map(|c| (c.name.clone(), c.tools.clone())).collect()
+    }
+    pub fn set_registered(&self, server: &str, names: Vec<String>) {
+        self.registered.lock().unwrap().insert(server.to_string(), names);
+    }
+    pub async fn call_tool(&self, server: &str, tool: &str, args: Value) -> Result<String> {

@@ -219,3 +219,46 @@ impl McpConnection {
             Err(e) => { conn.state = "error".into(); conn.error = Some(e); conn.transport.close().await; return conn; }
         }
         if let Ok(resources) = conn.list_all("resources/list", "resources").await {
+            conn.resources = resources.iter().filter_map(|r| Some(McpResource { uri: r.get("uri").and_then(Value::as_str)?.to_string(), name: r.get("name").and_then(Value::as_str).unwrap_or("").into(), description: r.get("description").and_then(Value::as_str).unwrap_or("").into(), server: name.into() })).collect();
+        }
+        conn.resource_templates = conn.list_all("resources/templates/list", "resourceTemplates").await.unwrap_or_default();
+        conn.prompts = conn.list_all("prompts/list", "prompts").await.unwrap_or_default();
+        conn.state = "ready".into();
+        conn
+    }
+    async fn call_tool(&self, name: &str, args: Value) -> std::result::Result<String, String> {
+        let timeout = self.cfg.get("timeoutMs").and_then(Value::as_u64).unwrap_or(DEFAULT_TIMEOUT_MS).max(DEFAULT_TIMEOUT_MS);
+        let result = self.transport.request("tools/call", json!({"name": name, "arguments": if args.is_object() { args } else { json!({}) }}), timeout).await?;
+        let mut parts = Vec::new();
+        if let Some(content) = result.get("content").and_then(Value::as_array) {
+            for item in content {
+                match item.get("type").and_then(Value::as_str).unwrap_or("") {
+                    "text" => parts.push(item.get("text").and_then(Value::as_str).unwrap_or("").to_string()),
+                    "image" => parts.push(format!("[image {} · base64 omitted]", item.get("mimeType").and_then(Value::as_str).unwrap_or("image"))),
+                    "resource" => parts.push(item.get("resource").and_then(|r| r.get("text")).and_then(Value::as_str).map(String::from).unwrap_or_else(|| format!("[resource {}]", item.get("resource").and_then(|r| r.get("uri")).and_then(Value::as_str).unwrap_or("")))),
+                    "resource_link" => parts.push(format!("[resource {} · {}]", item.get("uri").and_then(Value::as_str).unwrap_or(""), item.get("name").and_then(Value::as_str).unwrap_or(""))),
+                    _ => parts.push(item.to_string()),
+                }
+            }
+        }
+        let text = if parts.is_empty() { result.get("structuredContent").map(|s| serde_json::to_string_pretty(s).unwrap_or_default()).unwrap_or_else(|| "(no output)".into()) } else { parts.join("\n").trim().to_string() };
+        if result.get("isError").and_then(Value::as_bool).unwrap_or(false) { return Err(text); }
+        Ok(text)
+    }
+    async fn read_resource(&self, uri: &str) -> std::result::Result<Vec<Value>, String> {
+        let result = self.transport.request("resources/read", json!({"uri": uri}), DEFAULT_TIMEOUT_MS).await?;
+        Ok(result.get("contents").and_then(Value::as_array).cloned().unwrap_or_default())
+    }
+}
+
+#[derive(Clone)]
+pub struct McpManager {
+    connections: Arc<Mutex<BTreeMap<String, Arc<McpConnection>>>>,
+    registered: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
+}
+impl McpManager {
+    pub async fn start(servers: &BTreeMap<String, Value>, cwd: &Path) -> Self {
+        let mut map = BTreeMap::new();
+        for (name, cfg) in servers {
+            if !cfg.is_object() { continue; }
+            if cfg.get("enabled").and_then(Value::as_bool) == Some(false) {

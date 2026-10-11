@@ -295,3 +295,20 @@ impl McpManager {
         self.registered.lock().unwrap().insert(server.to_string(), names);
     }
     pub async fn call_tool(&self, server: &str, tool: &str, args: Value) -> Result<String> {
+        let conn = self.connections.lock().unwrap().get(server).cloned().ok_or_else(|| HarDeepError::with_code(format!("MCP server \"{server}\" is not connected"), "MCP_UNAVAILABLE", 1))?;
+        if conn.state != "ready" { return Err(HarDeepError::with_code(format!("MCP server \"{server}\" is not connected"), "MCP_UNAVAILABLE", 1)); }
+        let text = conn.call_tool(tool, args).await.map_err(|e| HarDeepError::with_code(e, "MCP_TOOL_ERROR", 1))?;
+        Ok(truncate_end(&text, 200_000, "\n[MCP output truncated]"))
+    }
+    pub async fn list_resources(&self, server: Option<&str>) -> Vec<McpResource> {
+        let conns: Vec<Arc<McpConnection>> = self.connections.lock().unwrap().values().filter(|c| c.state == "ready" && server.map(|s| c.name == s).unwrap_or(true)).cloned().collect();
+        let mut out = Vec::new();
+        for c in conns { out.extend(c.resources.iter().cloned()); }
+        out
+    }
+    pub async fn read_resource(&self, uri: &str, server: Option<&str>) -> Result<Vec<Value>> {
+        let conns: Vec<Arc<McpConnection>> = self.connections.lock().unwrap().values().filter(|c| c.state == "ready" && server.map(|s| c.name == s).unwrap_or(true)).cloned().collect();
+        for c in &conns {
+            if c.resources.iter().any(|r| r.uri == uri) || !c.resource_templates.is_empty() {
+                if let Ok(res) = c.read_resource(uri).await { return Ok(res); }
+                if server.is_some() { return Err(HarDeepError::with_code(format!("MCP resource not found: {uri}"), "MCP_RESOURCE_NOT_FOUND", 1)); }

@@ -340,3 +340,35 @@ pub async fn run_fixture_stdio() {
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
         let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
         if id.is_none() { continue; }
+        let result = match method {
+            "initialize" => json!({"protocolVersion": "2024-11-05", "serverInfo": {"name": "fixture-mcp", "version": "1.0.0"}, "capabilities": {"tools": {}, "resources": {}, "prompts": {}}}),
+            "tools/list" => json!({"tools": [
+                {"name": "echo", "description": "Echo text", "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}}, "annotations": {"readOnlyHint": true}},
+                {"name": "shout", "description": "Shout text", "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}}, "annotations": {"destructiveHint": true}}
+            ]}),
+            "tools/call" => {
+                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+                let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                let text = args.get("text").and_then(Value::as_str).unwrap_or("");
+                let out_text = match name { "echo" => format!("echo:{text}"), "shout" => text.to_uppercase(), _ => format!("unknown tool {name}") };
+                json!({"content": [{"type": "text", "text": out_text}]})
+            }
+            "resources/list" => json!({"resources": [{"uri": "fixture://readme", "name": "readme", "description": "Fixture resource"}]}),
+            "resources/templates/list" => json!({"resourceTemplates": [{"uriTemplate": "fixture://items/{id}", "name": "items"}]}),
+            "prompts/list" => json!({"prompts": [{"name": "hello", "description": "Hello prompt"}]}),
+            "resources/read" => {
+                let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+                if uri == "fixture://readme" { json!({"contents": [{"uri": uri, "mimeType": "text/plain", "text": "Fixture resource body"}]}) }
+                else { json!({"__error": format!("Unknown resource: {uri}")}) }
+            }
+            _ => json!({}),
+        };
+        let response = if let Some(err) = result.get("__error").and_then(Value::as_str) {
+            json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": err}})
+        } else { json!({"jsonrpc": "2.0", "id": id, "result": result}) };
+        let _ = out.write_all(format!("{}\n", response).as_bytes()).await;
+        let _ = out.flush().await;
+    }
+}
+
+// pre-v0.9.0 baseline revision

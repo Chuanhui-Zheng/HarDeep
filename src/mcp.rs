@@ -312,3 +312,31 @@ impl McpManager {
             if c.resources.iter().any(|r| r.uri == uri) || !c.resource_templates.is_empty() {
                 if let Ok(res) = c.read_resource(uri).await { return Ok(res); }
                 if server.is_some() { return Err(HarDeepError::with_code(format!("MCP resource not found: {uri}"), "MCP_RESOURCE_NOT_FOUND", 1)); }
+            }
+        }
+        for c in &conns { if let Ok(res) = c.read_resource(uri).await { return Ok(res); } }
+        Err(HarDeepError::with_code(format!("MCP resource not found: {uri}"), "MCP_RESOURCE_NOT_FOUND", 1))
+    }
+    pub async fn stop(&self) {
+        let conns: Vec<Arc<McpConnection>> = self.connections.lock().unwrap().values().cloned().collect();
+        for c in conns { c.transport.close().await; }
+        self.connections.lock().unwrap().clear();
+    }
+}
+
+pub fn mcp_tool_full_name(server: &str, tool: &str) -> String { format!("mcp__{}__{}", sanitize_name(server), sanitize_name(tool)) }
+
+
+pub async fn run_fixture_stdio() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let stdin = tokio::io::stdin();
+    let mut lines = BufReader::new(stdin).lines();
+    let mut out = tokio::io::stdout();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let line = line.trim();
+        if line.is_empty() { continue; }
+        let Ok(msg) = serde_json::from_str::<Value>(line) else { continue; };
+        let id = msg.get("id").cloned();
+        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+        let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
+        if id.is_none() { continue; }

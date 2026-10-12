@@ -92,3 +92,27 @@ pub fn resolve_color_mode(env: &BTreeMap<String, String>) -> String {
     if ct.contains("truecolor") || ct.contains("24bit") { return "truecolor".into(); }
     let term = env.get("TERM").map(|s| s.to_lowercase()).unwrap_or_default();
     if term == "dumb" { return "none".into(); }
+    if term.contains("256") || term.contains("kitty") || term.contains("wezterm") || term.contains("ghostty") { return "256".into(); }
+    "16".into()
+}
+
+// ── screen buffer ───────────────────────────────────────────────────────
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Style { pub fg: Option<String>, pub bg: Option<String>, pub bold: bool, pub dim: bool, pub italic: bool, pub underline: bool, pub inverse: bool }
+impl Style {
+    pub fn new() -> Self { Self::default() }
+    pub fn fg(mut self, c: &str) -> Self { self.fg = Some(c.into()); self }
+    pub fn bg(mut self, c: &str) -> Self { self.bg = Some(c.into()); self }
+    pub fn bold(mut self) -> Self { self.bold = true; self }
+    pub fn dim(mut self) -> Self { self.dim = true; self }
+    pub fn italic(mut self) -> Self { self.italic = true; self }
+    pub fn underline(mut self) -> Self { self.underline = true; self }
+    pub fn inverse(mut self) -> Self { self.inverse = true; self }
+}
+pub fn parse_hex(hex: &str) -> (u8, u8, u8) {
+    let v = hex.trim().trim_start_matches('#');
+    let full = if v.len() == 3 { v.chars().flat_map(|c| [c, c]).collect::<String>() } else { format!("{:0<6}", v).chars().take(6).collect() };
+    let n = u32::from_str_radix(&full, 16).unwrap_or(0);
+    (((n >> 16) & 255) as u8, ((n >> 8) & 255) as u8, (n & 255) as u8)
+}
+fn rgb_to_256(r: u8, g: u8, b: u8) -> u8 {

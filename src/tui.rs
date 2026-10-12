@@ -42,3 +42,42 @@ impl Theme {
             accent: "#ff8c42".into(), accent2: "#ffb37a".into(), accent_dim: "#1d9d8b".into(), amber: "#ffd27a".into(), gold: "#9ed8ff".into(),
             green: "#5ef0b0".into(), red: "#ff6b7a".into(), purple: "#a99aff".into(), cyan: "#45d8e8".into(),
             user_bg: "#1b1410".into(), user_label: "#ffb37a".into(), assistant_label: "#ff8c42".into(),
+            code_bg: "#081019".into(), code_text: "#cfe7f5".into(), selection_bg: "#15485c".into(), selection_fg: "#f2fdff".into(),
+            shadow: "#000000".into(), warning_bg: "#2a2415".into(), warning_text: "#ffd27a".into(), error_bg: "#2b141a".into(), error_text: "#ffb3bd".into(),
+            pill_bg: "#102433".into(), pill_text: "#bfe3ff".into(), ctx_bar_empty: "#3a2b24".into(), stat_box_bg: "#111923".into(), stat_box_border: "#8892a6".into(),
+        }
+    }
+    pub fn from_override(&self, palette: &BTreeMap<String, String>) -> Self {
+        let mut t = self.clone();
+        let set = |field: &mut String, key: &str| { if let Some(v) = palette.get(key) { if v.len() == 7 && v.starts_with('#') { *field = v.clone(); } } };
+        set(&mut t.bg, "bg"); set(&mut t.panel, "panel"); set(&mut t.panel_alt, "panelAlt"); set(&mut t.overlay_bg, "overlayBg"); set(&mut t.tool_bg, "toolBg"); set(&mut t.tool_header_bg, "toolHeaderBg");
+        set(&mut t.border, "border"); set(&mut t.border_strong, "borderStrong"); set(&mut t.border_focus, "borderFocus");
+        set(&mut t.text, "text"); set(&mut t.text_strong, "textStrong"); set(&mut t.muted, "muted"); set(&mut t.faint, "faint");
+        set(&mut t.accent, "accent"); set(&mut t.accent2, "accent2"); set(&mut t.accent_dim, "accentDim"); set(&mut t.amber, "amber"); set(&mut t.gold, "gold");
+        set(&mut t.green, "green"); set(&mut t.red, "red"); set(&mut t.purple, "purple"); set(&mut t.cyan, "cyan");
+        set(&mut t.user_bg, "userBg"); set(&mut t.user_label, "userLabel"); set(&mut t.assistant_label, "assistantLabel");
+        set(&mut t.code_bg, "codeBg"); set(&mut t.code_text, "codeText"); set(&mut t.selection_bg, "selectionBg"); set(&mut t.selection_fg, "selectionFg");
+        set(&mut t.warning_bg, "warningBg"); set(&mut t.warning_text, "warningText"); set(&mut t.error_bg, "errorBg"); set(&mut t.error_text, "errorText");
+        t
+    }
+}
+pub fn builtin_themes() -> BTreeMap<String, Theme> {
+    let mut map = BTreeMap::new();
+    map.insert("abyss".into(), Theme::base("Abyss"));
+    let mut dawn = Theme::base("Dawn");
+    dawn.bg = "#f5efe4".into(); dawn.panel = "#fffaf1".into(); dawn.panel_alt = "#efe4d1".into(); dawn.overlay_bg = "#fffaf1".into(); dawn.tool_bg = "#f1e9db".into(); dawn.tool_header_bg = "#e9dcc7".into();
+    dawn.border = "#d5c2a4".into(); dawn.border_strong = "#b89f7c".into(); dawn.border_focus = "#0f8b8d".into(); dawn.text = "#243340".into(); dawn.text_strong = "#111b24".into(); dawn.muted = "#69737f".into(); dawn.faint = "#9b9182".into();
+    dawn.accent = "#0f8b8d".into(); dawn.accent2 = "#0b6f74".into(); dawn.accent_dim = "#5fa8a5".into(); dawn.amber = "#c66a1f".into(); dawn.gold = "#a87815".into(); dawn.green = "#257a50".into(); dawn.red = "#bf3f33".into();
+    dawn.user_bg = "#f2e2c7".into(); dawn.user_label = "#b35a12".into(); dawn.assistant_label = "#0f7f82".into(); dawn.code_bg = "#efe6d6".into(); dawn.code_text = "#263f4d".into(); dawn.selection_bg = "#f3d6a8".into(); dawn.selection_fg = "#1b2832".into();
+    dawn.warning_bg = "#faedc9".into(); dawn.warning_text = "#7a4e08".into(); dawn.error_bg = "#f8dcd6".into(); dawn.error_text = "#8d2a20".into(); dawn.stat_box_bg = "#efe7d9".into(); dawn.stat_box_border = "#b8a98f".into(); dawn.ctx_bar_empty = "#c7bca8".into();
+    map.insert("dawn".into(), dawn);
+    let mut kelp = Theme::base("Kelp");
+    kelp.bg = "#061513".into(); kelp.panel = "#0a211d".into(); kelp.panel_alt = "#0f3029".into(); kelp.overlay_bg = "#0a211d".into(); kelp.tool_bg = "#08201b".into(); kelp.tool_header_bg = "#0d2a24".into(); kelp.border = "#1d463d".into(); kelp.border_strong = "#2c6557".into(); kelp.border_focus = "#7fe3c0".into();
+    kelp.text = "#dbeee6".into(); kelp.muted = "#84a89b".into(); kelp.faint = "#53786d".into(); kelp.accent = "#7fe3c0".into(); kelp.accent2 = "#39b79c".into(); kelp.green = "#a5e87f".into(); kelp.cyan = "#70d8e8".into(); kelp.user_bg = "#0f2d27".into(); kelp.user_label = "#f2c078".into(); kelp.assistant_label = "#7fe3c0".into();
+    map.insert("kelp".into(), kelp);
+    let mut mono = Theme::base("Mono");
+    mono.bg = "#0c0d10".into(); mono.panel = "#15171c".into(); mono.panel_alt = "#1c1f26".into(); mono.overlay_bg = "#15171c".into(); mono.tool_bg = "#13151a".into(); mono.tool_header_bg = "#1a1d23".into(); mono.border = "#343842".into(); mono.border_strong = "#505663".into(); mono.border_focus = "#e8b866".into(); mono.accent = "#e8b866".into(); mono.accent2 = "#c99a4e".into(); mono.user_bg = "#1b1d22".into(); mono.user_label = "#e8b866".into(); mono.assistant_label = "#f2f2f2".into();
+    map.insert("mono".into(), mono);
+    map
+}
+pub fn resolve_color_mode(env: &BTreeMap<String, String>) -> String {

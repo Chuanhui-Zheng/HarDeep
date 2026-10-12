@@ -116,3 +116,20 @@ pub fn parse_hex(hex: &str) -> (u8, u8, u8) {
     (((n >> 16) & 255) as u8, ((n >> 8) & 255) as u8, (n & 255) as u8)
 }
 fn rgb_to_256(r: u8, g: u8, b: u8) -> u8 {
+    let levels = [0u8, 95, 135, 175, 215, 255];
+    let mut best = (u8::MAX, 0i32, 0.0f64);
+    for (ri, rv) in levels.iter().enumerate() { for (gi, gv) in levels.iter().enumerate() { for (bi, bv) in levels.iter().enumerate() {
+        let d = 0.3 * (*rv as f64 - r as f64).powi(2) + 0.59 * (*gv as f64 - g as f64).powi(2) + 0.11 * (*bv as f64 - b as f64).powi(2);
+        if d < best.2 { best = (16 + (36 * ri + 6 * gi + bi) as u8, 0, d); }
+    } } }
+    for i in 0..24 { let v = 8 + i * 10; let d = 0.3 * (v as f64 - r as f64).powi(2) + 0.59 * (v as f64 - g as f64).powi(2) + 0.11 * (v as f64 - b as f64).powi(2); if d < best.2 { best = (232 + i as u8, 0, d); } }
+    best.0
+}
+const ANSI16: [(u8,u8,u8); 16] = [(0,0,0),(128,0,0),(0,128,0),(128,128,0),(0,0,128),(128,0,128),(0,128,128),(192,192,192),(128,128,128),(255,0,0),(0,255,0),(255,255,0),(0,0,255),(255,0,255),(0,255,255),(255,255,255)];
+fn rgb_to_16(r: u8, g: u8, b: u8, bg: bool) -> String {
+    let mut best = (0usize, f64::MAX);
+    for (i, p) in ANSI16.iter().enumerate() { let d = 0.3 * (r as f64 - p.0 as f64).powi(2) + 0.59 * (g as f64 - p.1 as f64).powi(2) + 0.11 * (b as f64 - p.2 as f64).powi(2); if d < best.1 { best = (i, d); } }
+    let code = if best.0 < 8 { if bg { 40 + best.0 } else { 30 + best.0 } } else { if bg { 100 + (best.0 - 8) } else { 90 + (best.0 - 8) } };
+    code.to_string()
+}
+pub fn sgr_style(style: &Style, mode: &str) -> String {

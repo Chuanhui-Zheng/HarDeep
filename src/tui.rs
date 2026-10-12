@@ -81,3 +81,14 @@ pub fn builtin_themes() -> BTreeMap<String, Theme> {
     map
 }
 pub fn resolve_color_mode(env: &BTreeMap<String, String>) -> String {
+    if let Some(v) = env.get("HARDEEP_COLOR").map(|s| s.to_lowercase()) {
+        if ["truecolor", "24bit", "true"].contains(&v.as_str()) { return "truecolor".into(); }
+        if v == "256" { return "256".into(); }
+        if v == "16" { return "16".into(); }
+        if v == "none" || v == "0" { return "none".into(); }
+    }
+    if env.get("NO_COLOR").map(|v| !v.is_empty()).unwrap_or(false) { return "none".into(); }
+    let ct = env.get("COLORTERM").map(|s| s.to_lowercase()).unwrap_or_default();
+    if ct.contains("truecolor") || ct.contains("24bit") { return "truecolor".into(); }
+    let term = env.get("TERM").map(|s| s.to_lowercase()).unwrap_or_default();
+    if term == "dumb" { return "none".into(); }

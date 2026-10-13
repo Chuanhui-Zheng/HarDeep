@@ -174,3 +174,13 @@ impl Screen {
         }
     }
     pub fn write(&mut self, x: usize, y: usize, text: &str, style: Style, max_width: usize) -> usize {
+        if y >= self.height { return x; }
+        let mut cx = x;
+        let limit = (x + max_width).min(self.width);
+        for ch in text.chars() {
+            if ch == '\n' { continue; }
+            let w = ch.width().unwrap_or(0);
+            if w == 0 { continue; }
+            if cx + w > limit { break; }
+            self.clear_wide_overlap(cx, y);
+            if let Some(i) = self.idx(cx, y) { self.cells[i] = Cell { ch: ch.to_string(), style: style.clone(), skip: false }; }

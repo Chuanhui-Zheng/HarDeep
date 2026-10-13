@@ -184,3 +184,14 @@ impl Screen {
             if cx + w > limit { break; }
             self.clear_wide_overlap(cx, y);
             if let Some(i) = self.idx(cx, y) { self.cells[i] = Cell { ch: ch.to_string(), style: style.clone(), skip: false }; }
+            if w == 2 { if let Some(i) = self.idx(cx + 1, y) { self.cells[i] = Cell { ch: String::new(), style: style.clone(), skip: true }; } }
+            cx += w;
+        }
+        cx
+    }
+    pub fn draw_box(&mut self, x: usize, y: usize, w: usize, h: usize, border_style: Style, fill_style: Style, title: Option<&str>, title_style: Style) {
+        if w < 2 || h < 2 { return; }
+        self.fill_rect(x, y, w, h, fill_style);
+        let top = "─".repeat(w.saturating_sub(2));
+        self.write(x, y, &format!("╭{top}╮"), border_style.clone(), w);
+        if h > 1 { self.write(x, y + h - 1, &format!("╰{top}╯"), border_style.clone(), w); }

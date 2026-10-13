@@ -230,3 +230,18 @@ impl Screen {
             row.push_str("\x1b[0m");
             out.push_str(&row);
             if y + 1 < self.height { out.push('\n'); }
+        }
+        out
+    }
+}
+
+pub fn char_width(c: char) -> usize { c.width().unwrap_or(0) }
+pub fn string_width(s: &str) -> usize { s.width() }
+pub fn truncate_width(text: &str, width: usize) -> String {
+    if width == 0 { return String::new(); }
+    if string_width(text) <= width { return text.to_string(); }
+    if width == 1 { return "…".into(); }
+    let mut out = String::new(); let mut used = 0usize;
+    for ch in text.chars() {
+        let w = char_width(ch);
+        if used + w + 1 > width { break; }

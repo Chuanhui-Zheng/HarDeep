@@ -148,3 +148,13 @@ pub fn sgr_style(style: &Style, mode: &str) -> String {
     };
     if let Some(f) = style.fg.as_deref().and_then(|h| color(h, false)) { parts.push(f); }
     if let Some(b) = style.bg.as_deref().and_then(|h| color(h, true)) { parts.push(b); }
+    parts.join(";")
+}
+
+#[derive(Clone, Debug)]
+struct Cell { ch: String, style: Style, skip: bool }
+impl Default for Cell { fn default() -> Self { Self { ch: " ".into(), style: Style::default(), skip: false } } }
+
+pub struct Screen { pub width: usize, pub height: usize, cells: Vec<Cell>, pub theme: Theme }
+impl Screen {
+    pub fn new(width: usize, height: usize, theme: &Theme) -> Self {

@@ -133,3 +133,18 @@ fn rgb_to_16(r: u8, g: u8, b: u8, bg: bool) -> String {
     code.to_string()
 }
 pub fn sgr_style(style: &Style, mode: &str) -> String {
+    let mut parts = Vec::new();
+    if style.bold { parts.push("1".into()); }
+    if style.dim { parts.push("2".into()); }
+    if style.italic { parts.push("3".into()); }
+    if style.underline { parts.push("4".into()); }
+    if style.inverse { parts.push("7".into()); }
+    if mode == "none" { return parts.join(";"); }
+    let color = |hex: &str, is_bg: bool| -> Option<String> {
+        if hex.is_empty() { return None; }
+        if mode == "truecolor" { let (r, g, b) = parse_hex(hex); Some(format!("{};2;{};{};{}", if is_bg { 48 } else { 38 }, r, g, b)) }
+        else if mode == "256" { let (r, g, b) = parse_hex(hex); Some(format!("{};5;{}", if is_bg { 48 } else { 38 }, rgb_to_256(r, g, b))) }
+        else { let (r, g, b) = parse_hex(hex); Some(rgb_to_16(r, g, b, is_bg)) }
+    };
+    if let Some(f) = style.fg.as_deref().and_then(|h| color(h, false)) { parts.push(f); }
+    if let Some(b) = style.bg.as_deref().and_then(|h| color(h, true)) { parts.push(b); }

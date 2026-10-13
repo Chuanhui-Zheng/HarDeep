@@ -195,3 +195,38 @@ impl Screen {
         let top = "─".repeat(w.saturating_sub(2));
         self.write(x, y, &format!("╭{top}╮"), border_style.clone(), w);
         if h > 1 { self.write(x, y + h - 1, &format!("╰{top}╯"), border_style.clone(), w); }
+        for row in y + 1..y + h - 1 { self.write(x, row, "│", border_style.clone(), 1); self.write(x + w - 1, row, "│", border_style.clone(), 1); }
+        if let Some(t) = title { if w > 4 { self.write(x + 1, y, &format!(" {t} "), title_style, w - 2); } }
+    }
+    pub fn to_lines(&self) -> Vec<String> {
+        let mut out = Vec::with_capacity(self.height);
+        for y in 0..self.height {
+            let mut line = String::new();
+            for x in 0..self.width { let c = &self.cells[y * self.width + x]; if !c.skip { line.push_str(&c.ch); } }
+            out.push(line.trim_end().to_string());
+        }
+        out
+    }
+    pub fn to_ansi(&self, mode: &str) -> String {
+        if mode == "none" { return self.to_lines().join("\n"); }
+        let mut out = String::new();
+        for y in 0..self.height {
+            let mut current = Style::default(); let mut current_code = String::new();
+            let mut row = String::new();
+            let mut last_non_space = 0usize;
+            let mut temp: Vec<(String, String)> = Vec::new();
+            for x in 0..self.width {
+                let c = &self.cells[y * self.width + x];
+                if c.skip { continue; }
+                let code = sgr_style(&c.style, mode);
+                let col = if code.is_empty() { format!("\x1b[0m") } else { format!("\x1b[0;{code}m") };
+                temp.push((col, c.ch.clone()));
+                if !c.ch.trim().is_empty() { last_non_space = temp.len(); }
+                current = c.style.clone();
+                current_code = code;
+            }
+            let _ = (current, current_code);
+            for (col, ch) in temp.into_iter().take(last_non_space.max(1)) { row.push_str(&col); row.push_str(&ch); }
+            row.push_str("\x1b[0m");
+            out.push_str(&row);
+            if y + 1 < self.height { out.push('\n'); }

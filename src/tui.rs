@@ -158,3 +158,19 @@ impl Default for Cell { fn default() -> Self { Self { ch: " ".into(), style: Sty
 pub struct Screen { pub width: usize, pub height: usize, cells: Vec<Cell>, pub theme: Theme }
 impl Screen {
     pub fn new(width: usize, height: usize, theme: &Theme) -> Self {
+        let mut s = Self { width, height, cells: vec![Cell::default(); width * height], theme: theme.clone() };
+        s.fill(Style::new().bg(&theme.bg).fg(&theme.text));
+        s
+    }
+    fn idx(&self, x: usize, y: usize) -> Option<usize> { if x < self.width && y < self.height { Some(y * self.width + x) } else { None } }
+    pub fn fill(&mut self, style: Style) { for c in &mut self.cells { c.ch = " ".into(); c.style = style.clone(); c.skip = false; } }
+    pub fn fill_rect(&mut self, x: usize, y: usize, w: usize, h: usize, style: Style) {
+        for yy in y..(y + h).min(self.height) { for xx in x..(x + w).min(self.width) { if let Some(i) = self.idx(xx, yy) { self.cells[i] = Cell { ch: " ".into(), style: style.clone(), skip: false }; } } }
+    }
+    fn clear_wide_overlap(&mut self, x: usize, y: usize) {
+        if let Some(i) = self.idx(x, y) {
+            if self.cells[i].skip { if x > 0 { if let Some(pi) = self.idx(x - 1, y) { if self.cells[pi].ch.width() == 2 { self.cells[pi].ch = " ".into(); self.cells[pi].skip = false; } } } }
+            if self.cells[i].ch.width() == 2 && x + 1 < self.width { if let Some(ni) = self.idx(x + 1, y) { if self.cells[ni].skip { self.cells[ni].skip = false; self.cells[ni].ch = " ".into(); } } }
+        }
+    }
+    pub fn write(&mut self, x: usize, y: usize, text: &str, style: Style, max_width: usize) -> usize {

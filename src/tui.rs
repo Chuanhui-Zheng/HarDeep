@@ -245,3 +245,28 @@ pub fn truncate_width(text: &str, width: usize) -> String {
     for ch in text.chars() {
         let w = char_width(ch);
         if used + w + 1 > width { break; }
+        out.push(ch); used += w;
+    }
+    format!("{}…", out.trim_end())
+}
+pub fn pad_width(text: &str, width: usize, align: &str) -> String {
+    let w = string_width(text);
+    if w >= width { return text.to_string(); }
+    let pad = width - w;
+    match align {
+        "right" => format!("{}{text}", " ".repeat(pad)),
+        "center" => { let left = pad / 2; format!("{}{text}{}", " ".repeat(left), " ".repeat(pad - left)) }
+        _ => format!("{text}{}", " ".repeat(pad)),
+    }
+}
+pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut out = Vec::new();
+    for raw in text.split('\n') {
+        if raw.is_empty() { out.push(String::new()); continue; }
+        let mut tokens: Vec<(String, bool)> = Vec::new(); // (text, is_space)
+        let chars: Vec<char> = raw.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            let ch = chars[i];
+            if ch.is_whitespace() {

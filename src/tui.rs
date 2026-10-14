@@ -326,3 +326,13 @@ impl TuiKey {
     pub fn enter() -> Self { Self::named("enter") }
     pub fn escape() -> Self { Self::named("escape") }
     pub fn backspace() -> Self { Self::named("backspace") }
+    pub fn delete() -> Self { Self::named("delete") }
+    pub fn up() -> Self { Self::named("up") }
+    pub fn down() -> Self { Self::named("down") }
+    pub fn left() -> Self { Self::named("left") }
+    pub fn right() -> Self { Self::named("right") }
+    pub fn home() -> Self { Self::named("home") }
+    pub fn end() -> Self { Self::named("end") }
+    pub fn page_up() -> Self { Self::named("pgup") }
+    pub fn page_down() -> Self { Self::named("pgdn") }
+    pub fn paste(text: &str) -> Self { Self { name: "paste".into(), text: Some(text.into()), ctrl: false, shift: false, alt: false } }

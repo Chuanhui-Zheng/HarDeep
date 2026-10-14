@@ -298,3 +298,21 @@ pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
                 for (ci, ch) in remaining.chars().enumerate() {
                     let w = char_width(ch);
                     if pw + w > width && idx > 0 { break; }
+                    piece.push(ch); pw += w; idx = ci + 1;
+                }
+                if piece.is_empty() { break; }
+                cur.push_str(&piece); cur_w = pw;
+                remaining = remaining.chars().skip(idx).collect();
+                if !remaining.is_empty() { push_line(&mut lines, &mut cur, &mut cur_w); }
+            }
+        }
+        lines.push(cur.trim_end().to_string());
+        // preserve original trailing empty line? raw non-empty so at least one line
+        out.extend(lines);
+    }
+    if out.is_empty() { out.push(String::new()); }
+    out
+}
+
+// ── key types ───────────────────────────────────────────────────────────
+#[derive(Clone, Debug, PartialEq, Eq)]

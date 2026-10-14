@@ -365,3 +365,29 @@ pub struct Onboarding {
     pub resolved_kind: Option<String>,
     pub provider_id: Option<String>,
     pub error: Option<String>,
+    pub fetching: bool,
+    pub models: Vec<String>,
+    pub selected: BTreeSet<String>,
+    pub model_index: usize,
+}
+impl Default for Onboarding {
+    fn default() -> Self { Self { trust_index: 0, setup_step: "connect".into(), connect_index: 0, provider_kind: "auto".into(), base_url: String::new(), api_key: String::new(), resolved_kind: None, provider_id: None, error: None, fetching: false, models: vec![], selected: BTreeSet::new(), model_index: 0 } }
+}
+
+#[derive(Clone, Debug)]
+pub struct ProviderEdit {
+    pub id: Option<String>,
+    pub kind: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub models: Vec<String>,
+    pub field: usize, // 0 kind, 1 base url, 2 api key
+    pub message: Option<String>,
+}
+#[derive(Clone, Debug)]
+pub enum SessionMode {
+    List,
+    Search,
+    ConfirmDelete { id: String, title: String, choice: usize },
+}
+#[derive(Clone, Debug)]

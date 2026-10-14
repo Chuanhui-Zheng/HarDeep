@@ -270,3 +270,31 @@ pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
         while i < chars.len() {
             let ch = chars[i];
             if ch.is_whitespace() {
+                let mut s = String::new(); while i < chars.len() && chars[i].is_whitespace() { s.push(' '); i += 1; }
+                tokens.push((s, true));
+            } else if (ch as u32) < 128 {
+                let mut s = String::new(); while i < chars.len() && !chars[i].is_whitespace() && (chars[i] as u32) < 128 { s.push(chars[i]); i += 1; }
+                tokens.push((s, false));
+            } else {
+                tokens.push((ch.to_string(), false)); i += 1;
+            }
+        }
+        let mut lines: Vec<String> = Vec::new();
+        let mut cur = String::new(); let mut cur_w = 0usize;
+        let push_line = |lines: &mut Vec<String>, cur: &mut String, cur_w: &mut usize| { lines.push(cur.trim_end().to_string()); cur.clear(); *cur_w = 0; };
+        for (tok, is_space) in tokens {
+            if is_space {
+                if !cur.is_empty() && cur_w + 1 <= width { cur.push(' '); cur_w += 1; }
+                continue;
+            }
+            let mut remaining = tok;
+            while !remaining.is_empty() {
+                let rw = string_width(&remaining);
+                if cur_w + rw <= width { cur.push_str(&remaining); cur_w += rw; break; }
+                if !cur.is_empty() { push_line(&mut lines, &mut cur, &mut cur_w); }
+                if string_width(&remaining) <= width { cur.push_str(&remaining); cur_w = string_width(&remaining); break; }
+                // hard split by display width
+                let mut piece = String::new(); let mut pw = 0usize; let mut idx = 0usize;
+                for (ci, ch) in remaining.chars().enumerate() {
+                    let w = char_width(ch);
+                    if pw + w > width && idx > 0 { break; }

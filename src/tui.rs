@@ -336,3 +336,32 @@ impl TuiKey {
     pub fn page_up() -> Self { Self::named("pgup") }
     pub fn page_down() -> Self { Self::named("pgdn") }
     pub fn paste(text: &str) -> Self { Self { name: "paste".into(), text: Some(text.into()), ctrl: false, shift: false, alt: false } }
+}
+
+// ── app state ───────────────────────────────────────────────────────────
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenKind { Trust, Setup, Ready, Launch, Main }
+
+#[derive(Clone, Debug)]
+pub struct TuiInit {
+    pub skip_launch: bool,
+    pub initial_screen: Option<ScreenKind>,
+    pub cols: usize,
+    pub rows: usize,
+    pub color_mode: Option<String>,
+    pub clock_text: Option<String>,
+    pub now_ms: Option<u64>,
+}
+impl Default for TuiInit { fn default() -> Self { Self { skip_launch: false, initial_screen: None, cols: 108, rows: 32, color_mode: None, clock_text: None, now_ms: None } } }
+
+#[derive(Clone, Debug)]
+pub struct Onboarding {
+    pub trust_index: usize,
+    pub setup_step: String, // connect | models
+    pub connect_index: usize,
+    pub provider_kind: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub resolved_kind: Option<String>,
+    pub provider_id: Option<String>,
+    pub error: Option<String>,

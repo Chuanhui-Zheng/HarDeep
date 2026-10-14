@@ -316,3 +316,13 @@ pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
 
 // ── key types ───────────────────────────────────────────────────────────
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TuiKey { pub name: String, pub text: Option<String>, pub ctrl: bool, pub shift: bool, pub alt: bool }
+impl TuiKey {
+    pub fn named(name: &str) -> Self { Self { name: name.into(), text: None, ctrl: false, shift: false, alt: false } }
+    pub fn ch(text: &str) -> Self { Self { name: "char".into(), text: Some(text.into()), ctrl: false, shift: false, alt: false } }
+    pub fn ctrl(c: &str) -> Self { Self { name: c.to_lowercase(), text: Some(c.into()), ctrl: true, shift: false, alt: false } }
+    pub fn shift_tab() -> Self { Self { name: "tab".into(), text: None, ctrl: false, shift: true, alt: false } }
+    pub fn tab() -> Self { Self { name: "tab".into(), text: None, ctrl: false, shift: false, alt: false } }
+    pub fn enter() -> Self { Self::named("enter") }
+    pub fn escape() -> Self { Self::named("escape") }
+    pub fn backspace() -> Self { Self::named("backspace") }

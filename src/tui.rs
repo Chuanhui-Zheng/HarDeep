@@ -391,3 +391,18 @@ pub enum SessionMode {
     ConfirmDelete { id: String, title: String, choice: usize },
 }
 #[derive(Clone, Debug)]
+pub enum Overlay {
+    ProviderList { index: usize, message: Option<String> },
+    ProviderEdit { edit: ProviderEdit, message: Option<String> },
+    ProviderConfirmDelete { id: String, index: usize },
+    Model { index: usize, entries: Vec<(String, String)>, effort: String, effort_index: usize, message: Option<String> },
+    Sessions { index: usize, query: String, mode: SessionMode, entries: Vec<SessionMeta>, message: Option<String> },
+    Text { title: String, lines: Vec<String>, scroll: usize },
+    Help { scroll: usize },
+}
+#[derive(Clone, Debug)]
+pub struct PopupMatch { pub name: String, pub args: String, pub description: String }
+#[derive(Clone, Debug)]
+pub struct Popup { pub kind: String, pub matches: Vec<PopupMatch>, pub index: usize }
+
+#[derive(Clone, Debug)]

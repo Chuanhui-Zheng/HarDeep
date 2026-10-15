@@ -406,3 +406,49 @@ pub struct PopupMatch { pub name: String, pub args: String, pub description: Str
 pub struct Popup { pub kind: String, pub matches: Vec<PopupMatch>, pub index: usize }
 
 #[derive(Clone, Debug)]
+pub struct AssistantUsage { pub input_tokens: u64, pub output_tokens: u64, pub cache_hit_rate: f64 }
+#[derive(Clone, Debug)]
+pub enum Block {
+    User { text: String, clock: Option<String>, images: usize },
+    Assistant { text: String, reasoning: String, latency_ms: Option<u64>, ttft_ms: Option<u64>, usage: Option<AssistantUsage>, resumed: bool },
+    Tool { id: String, name: String, args_summary: String, output: String, status: String, duration_ms: Option<u64>, started_at: u64, expanded: bool },
+    Notice { tone: String, text: String },
+    Error { message: String },
+}
+#[derive(Clone, Debug)]
+pub struct Streaming { pub text: String, pub reasoning: String, pub started_at: u64 }
+
+pub struct TuiApp {
+    pub host: Arc<Host>,
+    pub launch_options: TuiLaunchOptions,
+    pub init_opts: TuiInit,
+    pub cols: usize,
+    pub rows: usize,
+    pub screen: ScreenKind,
+    pub onboarding: Onboarding,
+    pub input: String,
+    pub cursor: usize,
+    pub input_history: Vec<String>,
+    pub history_index: Option<usize>,
+    pub attachments: Vec<String>,
+    pub overlay: Option<Overlay>,
+    pub popup: Option<Popup>,
+    pub runtime: Option<Arc<AsyncMutex<SessionRuntime>>>,
+    pub runtime_id: Option<String>,
+    pub title: String,
+    pub title_auto: bool,
+    pub mode: String,
+    pub selection: Option<Selection>,
+    pub transcript: Vec<Block>,
+    pub streaming: Option<Streaming>,
+    pub ledger: Option<Ledger>,
+    pub running: bool,
+    pub queue: Vec<String>,
+    pub scroll: usize,
+    pub max_scroll: usize,
+    pub expand_all: bool,
+    pub tick_count: u64,
+    pub toast: Option<(String, String, u64)>,
+    pub update_prompt: Option<UpdateInfo>,
+    pub exited: bool,
+    pub exit_code: i32,

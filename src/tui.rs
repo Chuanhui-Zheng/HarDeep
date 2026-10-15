@@ -571,3 +571,21 @@ impl TuiApp {
         if self.input.starts_with('/') && !self.input.contains(char::is_whitespace) {
             let matches: Vec<PopupMatch> = self.all_slash_commands().into_iter().filter(|c| c.name.to_lowercase().starts_with(&query) || c.name.to_lowercase().contains(&query)).collect();
             if matches.is_empty() { self.popup = None; } else {
+                let idx = self.popup.as_ref().map(|p| p.index.min(matches.len().saturating_sub(1))).unwrap_or(0);
+                self.popup = Some(Popup { kind: "slash".into(), matches, index: idx });
+            }
+        } else { self.popup = None; }
+    }
+    pub fn all_slash_commands(&self) -> Vec<PopupMatch> {
+        let mut list = vec![
+            ("help", "?", "", "key map, panels and context tiers"),
+            ("model", "models", "", "open the model deck: switch model, effort"),
+            ("provider", "providers", "", "manage provider connections, keys and model lists"),
+            ("mode", "", "[plan|suggest|auto-edit|full-auto]", "cycle or set the approval mode"),
+            ("plan", "", "", "enter read-only plan mode"),
+            ("yolo", "", "", "enter full-auto mode"),
+            ("goal", "", "[objective | pause | resume | done | clear]", "persistent goal"),
+            ("context", "tide", "", "inspect the context ledger, hold band and chronicles"),
+            ("compact", "", "", "force an append-only chronicle fold now"),
+            ("memory", "", "", "open the memory vault"),
+            ("remember", "", "<fact>", "save a durable project/user memory"),

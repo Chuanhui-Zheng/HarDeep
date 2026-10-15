@@ -732,3 +732,22 @@ impl TuiApp {
             ScreenKind::Main => self.handle_main_key(key).await,
         }
     }
+    async fn handle_update_prompt_key(&mut self, key: &TuiKey) -> Result<()> {
+        if key.name == "escape" || key.name == "n" || (key.name == "char" && key.text.as_deref() == Some("n")) { self.update_prompt = None; self.force_redraw = true; return Ok(()); }
+        if key.name == "enter" || key.name == "y" || (key.name == "char" && key.text.as_deref() == Some("y")) {
+            match crate::update::perform_update().await {
+                Ok(msg) => { self.toast(&msg, "success"); self.update_prompt = None; }
+                Err(e) => { self.toast(&format!("Update failed: {}", e.message), "error"); }
+            }
+            self.force_redraw = true;
+        }
+        Ok(())
+    }
+    pub fn set_update_available(&mut self, info: UpdateInfo) { if info.update_available { self.update_prompt = Some(info); self.force_redraw = true; } }
+
+    async fn handle_trust_key(&mut self, key: TuiKey) -> Result<()> {
+        match key.name.as_str() {
+            "up" | "k" => self.onboarding.trust_index = 0,
+            "down" | "j" | "tab" => self.onboarding.trust_index = 1,
+            "enter" => {
+                if self.onboarding.trust_index == 0 { self.host.trust_current_workspace().await?; self.toast("Workspace trusted", "success"); }

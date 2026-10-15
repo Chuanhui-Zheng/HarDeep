@@ -694,3 +694,41 @@ impl TuiApp {
         }
     }
     fn record_assistant_stat(&mut self, _usage: Option<&AssistantUsage>, _latency: Option<u64>) {
+        // persisted stats are appended by the runtime via metadata on completion; live blocks already hold usage
+    }
+    fn spawn_turn(&mut self, text: String) {
+        let Some(rt) = self.runtime.clone() else { self.toast("No active session", "error"); return; };
+        let host = self.host.clone();
+        let images = std::mem::take(&mut self.attachments);
+        self.running = true;
+        self.streaming = Some(Streaming { text: String::new(), reasoning: String::new(), started_at: self.now_ms() });
+        self.scroll = 0;
+        let external_cancel = self.cancel_flag.clone();
+        tokio::spawn(async move {
+            let mut r = rt.lock().await;
+            if let Err(e) = r.send_message(&text, images, external_cancel).await {
+                host.emit(json!({"type": "client_error", "message": e.message}));
+                host.emit(json!({"type": "turn_end", "status": "error", "error": e.message}));
+            }
+        });
+    }
+
+    // ── actions ─────────────────────────────────────────────────────────
+    pub async fn handle_key(&mut self, key: TuiKey) -> Result<()> {
+        self.force_redraw = true;
+        if self.update_prompt.is_some() {
+            return self.handle_update_prompt_key(&key).await;
+        }
+        if key.ctrl && key.name == "c" {
+            if let Some(flag) = &self.cancel_flag { if self.running { flag.store(true, Ordering::SeqCst); self.toast("cancelling…", "warning"); return Ok(()); } }
+            self.exited = true; self.exit_code = 0; return Ok(());
+        }
+        if let Some(overlay) = self.overlay.clone() { return self.handle_overlay_key(key, overlay).await; }
+        match self.screen {
+            ScreenKind::Trust => self.handle_trust_key(key).await,
+            ScreenKind::Setup => self.handle_setup_key(key).await,
+            ScreenKind::Ready => { if key.name == "enter" { self.screen = ScreenKind::Launch; } Ok(()) }
+            ScreenKind::Launch => self.handle_launch_key(key).await,
+            ScreenKind::Main => self.handle_main_key(key).await,
+        }
+    }

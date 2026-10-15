@@ -627,3 +627,38 @@ impl TuiApp {
         while let Ok(ev) = self.event_rx.try_recv() { events.push(ev); }
         for ev in events { self.process_event(ev).await; }
         if self.running || self.streaming.is_some() { self.force_redraw = true; }
+        if let Some((_, _, until)) = &self.toast { if self.now_ms() > *until { self.toast = None; self.force_redraw = true; } }
+    }
+    async fn process_event(&mut self, ev: Value) {
+        self.force_redraw = true;
+        let typ = ev.get("type").and_then(Value::as_str).unwrap_or("");
+        match typ {
+            "turn_start" => { self.running = true; self.streaming = Some(Streaming { text: String::new(), reasoning: String::new(), started_at: self.now_ms() }); if self.title == "New session" || self.title == "Untitled session" { self.title_auto = true; } }
+            "user_message" => {
+                let text = ev.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+                let images = ev.get("images").and_then(Value::as_u64).unwrap_or(0) as usize;
+                if self.title_auto && (self.title == "New session" || self.title == "Untitled session") { self.title = title_from_prompt(&json!(text), 48); self.title_auto = false; }
+                self.transcript.push(Block::User { text: text.clone(), clock: Some(self.clock_label()), images });
+                self.scroll = 0;
+            }
+            "reasoning_delta" => { let d = ev.get("delta").and_then(Value::as_str).unwrap_or("").to_string(); if let Some(s) = &mut self.streaming { s.reasoning.push_str(&d); } else { self.streaming = Some(Streaming { text: String::new(), reasoning: d, started_at: self.now_ms() }); } }
+            "text_delta" => { let d = ev.get("delta").and_then(Value::as_str).unwrap_or("").to_string(); if let Some(s) = &mut self.streaming { s.text.push_str(&d); } else { self.streaming = Some(Streaming { text: d, reasoning: String::new(), started_at: self.now_ms() }); } }
+            "assistant_message" => {
+                let msg_val = ev.get("message").cloned().unwrap_or(Value::Null);
+                let msg: Message = serde_json::from_value(msg_val).unwrap_or_else(|_| Message::new("assistant", json!("")));
+                let text = msg.text();
+                let reasoning = msg.reasoning_content.clone().unwrap_or_default();
+                let has_tools = msg.tool_calls.as_ref().map(|c| !c.is_empty()).unwrap_or(false);
+                let usage = ev.get("usage").and_then(|u| serde_json::from_value::<Usage>(u.clone()).ok()).map(|u| AssistantUsage { input_tokens: u.input_tokens, output_tokens: u.output_tokens, cache_hit_rate: u.cache_hit_rate });
+                if !text.trim().is_empty() || !reasoning.trim().is_empty() {
+                    self.transcript.push(Block::Assistant { text, reasoning, latency_ms: ev.get("latencyMs").and_then(Value::as_u64), ttft_ms: ev.get("ttftMs").and_then(Value::as_u64), usage: usage.clone(), resumed: false });
+                }
+                self.streaming = None;
+                let _ = has_tools;
+                self.record_assistant_stat(usage.as_ref(), ev.get("latencyMs").and_then(Value::as_u64));
+            }
+            "tool_start" => {
+                let id = ev.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                let name = ev.get("name").and_then(Value::as_str).unwrap_or("tool").to_string();
+                let args = ev.get("args").cloned().unwrap_or_else(|| json!({}));
+                let args_summary = summarize_tool_args(&name, &args);

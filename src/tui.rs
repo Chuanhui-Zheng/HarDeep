@@ -589,3 +589,41 @@ impl TuiApp {
             ("compact", "", "", "force an append-only chronicle fold now"),
             ("memory", "", "", "open the memory vault"),
             ("remember", "", "<fact>", "save a durable project/user memory"),
+            ("tasks", "", "", "background shell tasks and their output"),
+            ("agents", "", "", "subagent conversations and reports"),
+            ("workflows", "", "", "workflow definitions and runs"),
+            ("sessions", "resume", "", "search and resume sessions; d deletes"),
+            ("new", "", "", "start a new session"),
+            ("fork", "", "", "fork the current session"),
+            ("rename", "", "[title]", "rename this session"),
+            ("archive", "", "", "archive this session and start fresh"),
+            ("delete", "", "", "delete this session after confirmation"),
+            ("rewind", "", "", "restore files and conversation before a user turn"),
+            ("copy", "", "", "copy the last assistant answer"),
+            ("export", "", "[path]", "export this transcript as markdown"),
+            ("theme", "", "[abyss|dawn|kelp|mono]", "cycle or set the TUI palette"),
+            ("image", "attach", "<path> | clear", "attach a workspace image to the next prompt"),
+            ("prompt", "template", "[name] [text]", "expand a prompt template into the composer"),
+            ("mcp", "", "", "MCP servers, tools and resources"),
+            ("ext", "extensions", "", "extension packages, commands, prompts and themes"),
+            ("status", "usage", "", "session, route, usage and state report"),
+            ("trust", "", "", "trust this workspace after confirmation"),
+            ("update", "", "", "check for a newer HarDeep release"),
+            ("quit", "exit", "", "leave the TUI cleanly"),
+        ].into_iter().map(|(name, aliases, args, desc)| PopupMatch { name: name.into(), args: if args.is_empty() { aliases.into() } else { args.into() }, description: desc.into() }).collect::<Vec<_>>();
+        for alias in [("models", "model"), ("providers", "provider"), ("resume", "sessions"), ("tide", "context"), ("? ", "help")] { let _ = alias; }
+        for p in self.host.extensions().prompts.values() { list.push(PopupMatch { name: p.name.clone(), args: p.argument_hint.clone(), description: p.description.clone() }); }
+        list
+    }
+    pub fn last_assistant_text(&self) -> String {
+        for b in self.transcript.iter().rev() { if let Block::Assistant { text, .. } = b { if !text.trim().is_empty() { return text.clone(); } } }
+        String::new()
+    }
+
+    // ── event drain / tick ──────────────────────────────────────────────
+    pub async fn tick(&mut self) {
+        self.tick_count += 1;
+        let mut events = Vec::new();
+        while let Ok(ev) = self.event_rx.try_recv() { events.push(ev); }
+        for ev in events { self.process_event(ev).await; }
+        if self.running || self.streaming.is_some() { self.force_redraw = true; }

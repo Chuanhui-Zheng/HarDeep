@@ -544,3 +544,30 @@ impl TuiApp {
         Ok(())
     }
     pub fn select_model_info(&self) -> Option<&ModelInfo> { self.selection.as_ref().map(|s| &s.info) }
+    pub fn current_context_window(&self) -> u64 { self.selection.as_ref().map(|s| s.info.context_window).or_else(|| self.ledger.as_ref().map(|l| l.window)).unwrap_or(0) }
+
+    // ── input editing ───────────────────────────────────────────────────
+    pub fn insert_input(&mut self, text: &str) {
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        let idx = self.byte_index(self.cursor);
+        self.input.insert_str(idx, &normalized);
+        self.cursor += normalized.chars().count();
+        self.after_input_change();
+    }
+    pub fn clear_input(&mut self) { self.input.clear(); self.cursor = 0; self.popup = None; self.force_redraw = true; }
+    fn byte_index(&self, char_idx: usize) -> usize { self.input.char_indices().nth(char_idx).map(|(i, _)| i).unwrap_or(self.input.len()) }
+    fn input_chars(&self) -> Vec<char> { self.input.chars().collect() }
+    fn delete_before_cursor(&mut self) { if self.cursor > 0 { let idx = self.byte_index(self.cursor - 1); self.input.remove(idx); self.cursor -= 1; self.after_input_change(); } }
+    fn delete_at_cursor(&mut self) { if self.cursor < self.input.chars().count() { let idx = self.byte_index(self.cursor); self.input.remove(idx); self.after_input_change(); } }
+    fn after_input_change(&mut self) {
+        self.force_redraw = true;
+        self.update_popup();
+    }
+    pub fn update_popup(&mut self) {
+        if !self.input.starts_with('/') || self.overlay.is_some() || self.screen != ScreenKind::Main || self.input.contains('\n') { self.popup = None; return; }
+        let first = self.input.split_whitespace().next().unwrap_or("/");
+        if self.input.contains(' ') && self.input.ends_with(' ') { self.popup = None; return; }
+        let query = first.trim_start_matches('/').to_lowercase();
+        if self.input.starts_with('/') && !self.input.contains(char::is_whitespace) {
+            let matches: Vec<PopupMatch> = self.all_slash_commands().into_iter().filter(|c| c.name.to_lowercase().starts_with(&query) || c.name.to_lowercase().contains(&query)).collect();
+            if matches.is_empty() { self.popup = None; } else {

@@ -476,3 +476,34 @@ impl TuiApp {
         let theme_name = if themes.contains_key(&cfg.theme) { cfg.theme.clone() } else { "abyss".into() };
         let color_mode = init.color_mode.clone().unwrap_or_else(|| resolve_color_mode(&std::env::vars().collect()));
         let mut app = Self {
+            host: host.clone(), launch_options: launch_options.clone(), init_opts: init.clone(), cols: init.cols, rows: init.rows, screen: ScreenKind::Launch,
+            onboarding: Onboarding::default(), input: String::new(), cursor: 0, input_history: vec![], history_index: None, attachments: vec![], overlay: None, popup: None,
+            runtime: None, runtime_id: None, title: "New session".into(), title_auto: true, mode: if host.trusted() { host.effective_mode() } else { "plan".into() },
+            selection: host.selection(), transcript: vec![], streaming: None, ledger: None, running: false, queue: vec![], scroll: 0, max_scroll: 0, expand_all: false, tick_count: 0,
+            toast: None, update_prompt: None, exited: false, exit_code: 0, theme_name, themes, color_mode, clock_text: init.clock_text.clone(), now_ms_override: init.now_ms,
+            event_rx: rx, cancel_flag: None, new_session_hit: None, force_redraw: true, launch_update_notice: None, pending_mouse_click: None,
+        };
+        if let Some(screen) = init.initial_screen { app.screen = screen; if screen == ScreenKind::Setup { app.prepare_setup_from_config(); } }
+        else if !host.trusted() { app.screen = ScreenKind::Trust; }
+        else if app.needs_setup() { app.prepare_setup_from_config(); app.screen = ScreenKind::Setup; }
+        else if init.skip_launch { app.enter_main().await?; }
+        else { app.screen = ScreenKind::Launch; }
+        Ok(app)
+    }
+    pub fn now_ms(&self) -> u64 { self.now_ms_override.unwrap_or_else(|| now_ms() as u64) }
+    pub fn theme(&self) -> Theme { self.themes.get(&self.theme_name).cloned().unwrap_or_else(|| Theme::base("Abyss")) }
+    pub fn clock_label(&self) -> String { self.clock_text.clone().unwrap_or_else(|| format_clock(Some(&now_iso()))) }
+    pub fn toast(&mut self, text: &str, tone: &str) { self.toast = Some((text.to_string(), tone.into(), self.now_ms() + 3200)); self.force_redraw = true; }
+    pub fn prepare_setup_from_config(&mut self) {
+        let sel = self.host.selection();
+        let kind = sel.as_ref().map(|s| s.provider_kind.clone()).filter(|k| PROVIDER_KINDS.contains(&k.as_str())).unwrap_or_else(|| "auto".into());
+        let base_url = sel.as_ref().map(|s| s.base_url.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| provider_kind_base_url(&kind).to_string());
+        self.onboarding = Onboarding { provider_kind: kind, base_url, ..Default::default() };
+    }
+    pub fn needs_setup(&self) -> bool {
+        let Some(sel) = self.host.selection() else { return true; };
+        if sel.base_url.is_empty() || sel.model.is_empty() { return true; }
+        if is_local_base_url(&sel.base_url) { return false; }
+        self.host.resolve_key(&sel.provider).is_empty()
+    }
+    pub fn setup_cycle_provider(&mut self, delta: i32) {

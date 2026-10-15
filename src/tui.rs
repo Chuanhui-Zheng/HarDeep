@@ -507,3 +507,40 @@ impl TuiApp {
         self.host.resolve_key(&sel.provider).is_empty()
     }
     pub fn setup_cycle_provider(&mut self, delta: i32) {
+        let idx = PROVIDER_KINDS.iter().position(|k| *k == self.onboarding.provider_kind).unwrap_or(0) as i32;
+        let len = PROVIDER_KINDS.len() as i32;
+        let next = ((idx + delta) % len + len) % len;
+        self.onboarding.provider_kind = PROVIDER_KINDS[next as usize].to_string();
+        if self.onboarding.base_url.is_empty() { self.onboarding.base_url = provider_kind_base_url(&self.onboarding.provider_kind).to_string(); }
+        self.force_redraw = true;
+    }
+    pub async fn enter_main(&mut self) -> Result<()> {
+        self.screen = ScreenKind::Main;
+        let rt = if let Some(fork) = self.launch_options.fork.clone() {
+            self.host.fork_runtime(&fork).await?
+        } else if let Some(resume) = self.launch_options.resume.clone() {
+            self.host.resume_session(Some(&resume), false).await?
+        } else {
+            match self.host.resume_session(Some("last"), false).await {
+                Ok(r) => r,
+                Err(e) if e.code == "NO_SESSION" => self.host.new_session(None).await?,
+                Err(e) => return Err(e),
+            }
+        };
+        self.attach_runtime(rt).await?;
+        self.force_redraw = true;
+        Ok(())
+    }
+    async fn attach_runtime(&mut self, rt: Arc<AsyncMutex<SessionRuntime>>) -> Result<()> {
+        let (id, meta, selection, mode, ledger, messages, cancel_flag, stats) = {
+            let r = rt.lock().await;
+            let stats = r.meta.extra.get("assistantStats").cloned().unwrap_or(Value::Null);
+            (r.id.clone(), r.meta.clone(), r.selection.clone(), r.mode.clone(), r.ledger.clone().or_else(|| r.engine.state.last_ledger.as_ref().and_then(|v| serde_json::from_value::<Ledger>(v.clone()).ok())), r.messages(), r.cancel_flag.clone(), stats)
+        };
+        self.runtime = Some(rt); self.runtime_id = Some(id); self.title = meta.title.clone(); self.title_auto = meta.title_auto;
+        self.mode = mode; self.selection = selection.or_else(|| self.host.selection()); self.ledger = ledger; self.cancel_flag = Some(cancel_flag);
+        self.transcript = transcript_from_messages(&messages, &stats);
+        self.running = false; self.streaming = None; self.scroll = 0;
+        Ok(())
+    }
+    pub fn select_model_info(&self) -> Option<&ModelInfo> { self.selection.as_ref().map(|s| &s.info) }

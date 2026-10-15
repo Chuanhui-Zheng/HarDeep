@@ -662,3 +662,35 @@ impl TuiApp {
                 let name = ev.get("name").and_then(Value::as_str).unwrap_or("tool").to_string();
                 let args = ev.get("args").cloned().unwrap_or_else(|| json!({}));
                 let args_summary = summarize_tool_args(&name, &args);
+                self.transcript.push(Block::Tool { id, name, args_summary, output: String::new(), status: "running".into(), duration_ms: None, started_at: self.now_ms(), expanded: false });
+                self.streaming = None;
+                self.scroll = 0;
+            }
+            "tool_end" => {
+                let id = ev.get("id").and_then(Value::as_str).unwrap_or("");
+                let output = ev.get("output").and_then(Value::as_str).unwrap_or("").to_string();
+                let status = ev.get("status").and_then(Value::as_str).unwrap_or("done").to_string();
+                let duration_ms = ev.get("durationMs").and_then(Value::as_u64);
+                for b in self.transcript.iter_mut().rev() { if let Block::Tool { id: bid, output: bo, status: bs, duration_ms: bd, .. } = b { if bid == id { *bo = output; *bs = status; *bd = duration_ms; break; } } }
+                self.scroll = 0;
+            }
+            "context" => { if let Some(ledger) = ev.get("ledger") { if let Ok(l) = serde_json::from_value::<Ledger>(ledger.clone()) { self.ledger = Some(l); } } }
+            "turn_end" => {
+                self.running = false; self.streaming = None;
+                let status = ev.get("status").and_then(Value::as_str).unwrap_or("completed");
+                if status != "completed" {
+                    let msg = ev.get("error").and_then(Value::as_str).unwrap_or(if status == "aborted" { "Aborted by user" } else { "Turn failed" }).to_string();
+                    if !self.transcript.iter().rev().take(1).any(|b| matches!(b, Block::Error { message } if message == &msg)) { self.transcript.push(Block::Error { message: msg }); }
+                }
+                let next = if !self.queue.is_empty() { Some(self.queue.remove(0)) } else { None };
+                if let Some(text) = next { self.spawn_turn(text); }
+            }
+            "error" | "client_error" => {
+                if let Some(msg) = ev.get("message").and_then(Value::as_str) { if !self.transcript.iter().rev().take(1).any(|b| matches!(b, Block::Error { message } if message == msg)) { self.transcript.push(Block::Error { message: msg.to_string() }); } }
+            }
+            "mode_change" => { if let Some(m) = ev.get("mode").and_then(Value::as_str) { self.mode = m.to_string(); } }
+            "provider_retry" => { let msg = format!("retrying provider ({}/{})", ev.get("attempt").and_then(Value::as_u64).unwrap_or(0), ev.get("maxRetries").and_then(Value::as_u64).unwrap_or(0)); self.toast(&msg, "warning"); }
+            _ => {}
+        }
+    }
+    fn record_assistant_stat(&mut self, _usage: Option<&AssistantUsage>, _latency: Option<u64>) {

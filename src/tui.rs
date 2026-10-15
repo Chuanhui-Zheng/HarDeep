@@ -452,3 +452,27 @@ pub struct TuiApp {
     pub update_prompt: Option<UpdateInfo>,
     pub exited: bool,
     pub exit_code: i32,
+    pub theme_name: String,
+    pub themes: BTreeMap<String, Theme>,
+    pub color_mode: String,
+    pub clock_text: Option<String>,
+    pub now_ms_override: Option<u64>,
+    pub event_rx: mpsc::UnboundedReceiver<Value>,
+    pub cancel_flag: Option<Arc<AtomicBool>>,
+    pub new_session_hit: Option<(usize, usize, usize, usize)>,
+    pub force_redraw: bool,
+    pub launch_update_notice: Option<String>,
+    pub pending_mouse_click: Option<(usize, usize)>,
+}
+
+impl TuiApp {
+    pub async fn create(host: Arc<Host>, launch_options: TuiLaunchOptions, init: TuiInit) -> Result<Self> {
+        let (tx, rx) = mpsc::unbounded_channel::<Value>();
+        host.set_event_sink(Some(Arc::new(move |ev| { let _ = tx.send(ev); })));
+        let mut themes = builtin_themes();
+        let ext = host.extensions();
+        for (name, palette) in &ext.extra_themes { let base = themes.get("abyss").cloned().unwrap_or_else(|| Theme::base("Custom")).from_override(palette); themes.insert(name.clone(), Theme { label: name.clone(), ..base }); }
+        let cfg = host.config();
+        let theme_name = if themes.contains_key(&cfg.theme) { cfg.theme.clone() } else { "abyss".into() };
+        let color_mode = init.color_mode.clone().unwrap_or_else(|| resolve_color_mode(&std::env::vars().collect()));
+        let mut app = Self {

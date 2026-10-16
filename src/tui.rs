@@ -1027,3 +1027,32 @@ impl TuiApp {
         if let Some(Overlay::Sessions { entries: e, index, .. }) = &mut self.overlay { *e = entries; if *index >= e.len() { *index = e.len().saturating_sub(1); } }
     }
     pub fn open_model_overlay(&mut self) {
+        let cfg = self.host.config();
+        let entries: Vec<(String, String)> = enabled_model_entries(&cfg).into_iter().map(|(p, m, _)| (p, m)).collect();
+        let current = self.selection.as_ref().map(|s| (s.provider.clone(), s.model.clone()));
+        let index = current.as_ref().and_then(|(p, m)| entries.iter().position(|e| e.0 == *p && e.1 == *m)).unwrap_or(0);
+        let effort = self.selection.as_ref().map(|s| s.effort.clone()).unwrap_or_else(|| "off".into());
+        let info_efforts = self.selection.as_ref().map(|s| s.info.efforts.clone()).unwrap_or_else(|| vec!["off".into()]);
+        let effort_index = info_efforts.iter().position(|e| e == &effort).unwrap_or(0);
+        self.overlay = Some(Overlay::Model { index, entries, effort, effort_index, message: None });
+        self.force_redraw = true;
+    }
+    pub fn open_provider_overlay(&mut self) {
+        let cfg = self.host.config(); let count = cfg.providers.len();
+        let idx = cfg.providers.keys().position(|k| k == &cfg.provider).unwrap_or(0).min(count.saturating_sub(1));
+        self.overlay = Some(Overlay::ProviderList { index: idx, message: None });
+        self.force_redraw = true;
+    }
+    pub fn open_provider_edit_new(&mut self) {
+        self.overlay = Some(Overlay::ProviderEdit { edit: ProviderEdit { id: None, kind: "auto".into(), base_url: String::new(), api_key: String::new(), models: vec![], field: 0, message: None }, message: None });
+        self.force_redraw = true;
+    }
+    pub fn open_provider_edit_existing(&mut self, id: &str) {
+        let cfg = self.host.config();
+        if let Some(p) = cfg.providers.get(id) {
+            self.overlay = Some(Overlay::ProviderEdit { edit: ProviderEdit { id: Some(id.into()), kind: p.kind.clone(), base_url: p.base_url.clone(), api_key: String::new(), models: p.models.clone(), field: 0, message: None }, message: None });
+        }
+    }
+    pub async fn save_provider_edit(&mut self, edit: &ProviderEdit) -> Result<()> {
+        let base = edit.base_url.trim().trim_end_matches('/').to_string();
+        if url::Url::parse(&base).map(|u| !matches!(u.scheme(), "http" | "https")).unwrap_or(true) {

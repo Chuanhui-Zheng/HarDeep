@@ -842,3 +842,59 @@ impl TuiApp {
         }
     }
     pub async fn submit_setup_models(&mut self) -> Result<()> {
+        let ob = self.onboarding.clone();
+        if ob.models.is_empty() { self.onboarding.error = Some("No models were discovered. Check the endpoint and API key.".into()); return Ok(()); }
+        let mut chosen: Vec<String> = ob.models.iter().filter(|m| ob.selected.contains(*m)).cloned().collect();
+        if chosen.is_empty() { self.onboarding.error = Some("Select at least one model.".into()); return Ok(()); }
+        let default = chosen[0].clone();
+        let provider_id = ob.provider_id.clone().unwrap_or_else(|| derive_provider_id(&ob.base_url, ob.resolved_kind.as_deref().unwrap_or(&ob.provider_kind), &self.host.config().providers));
+        let kind = ob.resolved_kind.clone().unwrap_or_else(|| ob.provider_kind.clone());
+        let res = self.host.save_setup(&provider_id, &kind, &ob.base_url, &ob.api_key, &chosen, Some(&default), None, None, None).await;
+        match res {
+            Ok(sel) => { self.selection = Some(sel); self.onboarding.error = None; self.screen = ScreenKind::Ready; self.force_redraw = true; }
+            Err(e) => self.onboarding.error = Some(e.message),
+        }
+        Ok(())
+    }
+    async fn handle_launch_key(&mut self, key: TuiKey) -> Result<()> {
+        match key.name.as_str() {
+            "char" | "paste" => if let Some(t) = &key.text { self.insert_input(t); },
+            "backspace" => self.delete_before_cursor(),
+            "delete" => self.delete_at_cursor(),
+            "left" => self.cursor = self.cursor.saturating_sub(1),
+            "right" => self.cursor = (self.cursor + 1).min(self.input.chars().count()),
+            "home" => self.cursor = 0,
+            "end" => self.cursor = self.input.chars().count(),
+            "enter" => {
+                let text = self.input.trim().to_string();
+                self.input.clear(); self.cursor = 0;
+                self.enter_main().await?;
+                if !text.is_empty() { self.spawn_turn(text); }
+            }
+            "tab" if key.shift => { /* Shift+Tab on launch just updates hint mode via cycle */ self.toast("Shift+Tab cycles mode inside a session", "muted"); }
+            _ => {}
+        }
+        Ok(())
+    }
+    async fn handle_main_key(&mut self, key: TuiKey) -> Result<()> {
+        // Ctrl shortcuts first
+        if key.ctrl {
+            match key.name.as_str() {
+                "n" => { self.cmd_new().await?; return Ok(()); }
+                "k" => { self.open_sessions_overlay(); return Ok(()); }
+                "p" => { self.open_model_overlay(); return Ok(()); }
+                "o" => { self.expand_all = !self.expand_all; self.toast(if self.expand_all { "Tools expanded" } else { "Tools collapsed" }, "muted"); return Ok(()); }
+                "g" => { self.open_context_overlay().await; return Ok(()); }
+                "t" => { self.cycle_theme(None); return Ok(()); }
+                "l" => { self.clear_input(); return Ok(()); }
+                _ => {}
+            }
+        }
+        if self.popup.is_some() {
+            match key.name.as_str() {
+                "up" => { if let Some(p) = &mut self.popup { p.index = p.index.saturating_sub(1); } return Ok(()); }
+                "down" => { if let Some(p) = &mut self.popup { p.index = (p.index + 1).min(p.matches.len().saturating_sub(1)); } return Ok(()); }
+                "escape" => { self.popup = None; return Ok(()); }
+                "tab" => { if !key.shift { if let Some(p) = &self.popup { if let Some(m) = p.matches.get(p.index) { self.input = format!("/{} ", m.name); self.cursor = self.input.chars().count(); self.popup = None; } } return Ok(()); } }
+                "enter" => {
+                    if let Some(p) = &self.popup {

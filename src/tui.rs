@@ -898,3 +898,24 @@ impl TuiApp {
                 "tab" => { if !key.shift { if let Some(p) = &self.popup { if let Some(m) = p.matches.get(p.index) { self.input = format!("/{} ", m.name); self.cursor = self.input.chars().count(); self.popup = None; } } return Ok(()); } }
                 "enter" => {
                     if let Some(p) = &self.popup {
+                        if let Some(m) = p.matches.get(p.index).cloned() {
+                            if !self.input.contains(char::is_whitespace) && !self.input.trim().eq_ignore_ascii_case(&format!("/{}", m.name)) {
+                                self.input = format!("/{}{}", m.name, if m.args.starts_with('[') || m.args.is_empty() || m.args.starts_with('<') { " " } else { " " });
+                                self.cursor = self.input.chars().count(); self.popup = None; return Ok(());
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        match key.name.as_str() {
+            "char" | "paste" => if let Some(t) = &key.text { self.insert_input(t); },
+            "backspace" => self.delete_before_cursor(),
+            "delete" => self.delete_at_cursor(),
+            "left" => { self.cursor = self.cursor.saturating_sub(1); self.update_popup(); }
+            "right" => { self.cursor = (self.cursor + 1).min(self.input.chars().count()); self.update_popup(); }
+            "home" => self.cursor = 0,
+            "end" => self.cursor = self.input.chars().count(),
+            "up" => {
+                if self.input.is_empty() && !self.input_history.is_empty() { let idx = self.history_index.map(|i| i.saturating_sub(1)).unwrap_or(self.input_history.len() - 1); self.history_index = Some(idx); self.input = self.input_history[idx].clone(); self.cursor = self.input.chars().count(); self.update_popup(); }

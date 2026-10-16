@@ -919,3 +919,29 @@ impl TuiApp {
             "end" => self.cursor = self.input.chars().count(),
             "up" => {
                 if self.input.is_empty() && !self.input_history.is_empty() { let idx = self.history_index.map(|i| i.saturating_sub(1)).unwrap_or(self.input_history.len() - 1); self.history_index = Some(idx); self.input = self.input_history[idx].clone(); self.cursor = self.input.chars().count(); self.update_popup(); }
+                else if self.popup.is_some() { if let Some(p) = &mut self.popup { p.index = p.index.saturating_sub(1); } }
+                else { self.scroll = (self.scroll + 1).min(self.max_scroll); }
+            }
+            "down" => {
+                if let Some(idx) = self.history_index { if idx + 1 < self.input_history.len() { self.history_index = Some(idx + 1); self.input = self.input_history[idx + 1].clone(); self.cursor = self.input.chars().count(); } else { self.history_index = None; self.input.clear(); self.cursor = 0; } self.update_popup(); }
+                else if self.popup.is_some() { if let Some(p) = &mut self.popup { p.index = (p.index + 1).min(p.matches.len().saturating_sub(1)); } }
+                else { self.scroll = self.scroll.saturating_sub(1); }
+            }
+            "pgup" => self.scroll = (self.scroll + 10).min(self.max_scroll),
+            "pgdn" => self.scroll = self.scroll.saturating_sub(10),
+            "tab" => {
+                if key.shift {
+                    let next = cycle_mode(&self.mode, false);
+                    if let Err(e) = self.host.set_mode(self.runtime.as_ref(), &next).await { self.toast(&e.message, "error"); }
+                    else { self.mode = next.clone(); self.toast(&format!("mode: {next}"), "accent"); }
+                } // plain Tab is not a mode key
+            }
+            "escape" => {
+                if self.running { if let Some(flag) = &self.cancel_flag { flag.store(true, Ordering::SeqCst); } self.toast("cancelling…", "warning"); }
+                else if !self.input.is_empty() { self.clear_input(); }
+                else { self.scroll = 0; }
+            }
+            "enter" => {
+                let line = self.input.trim().to_string();
+                self.input.clear(); self.cursor = 0; self.popup = None; self.history_index = None;
+                if line.is_empty() { return Ok(()); }

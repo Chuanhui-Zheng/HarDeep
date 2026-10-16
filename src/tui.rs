@@ -809,3 +809,36 @@ impl TuiApp {
         let ob = &mut self.onboarding;
         let base = ob.base_url.trim().trim_end_matches('/').to_string();
         if url::Url::parse(&base).map(|u| !matches!(u.scheme(), "http" | "https")).unwrap_or(true) {
+            ob.error = Some("Enter a valid http(s) base URL".into()); return;
+        }
+        if !is_local_base_url(&base) && ob.api_key.trim().is_empty() {
+            // allow environment keys if present
+            let kind_env = provider_kind_key_env(&ob.provider_kind);
+            let has_env = std::env::var(kind_env).map(|v| !v.trim().is_empty()).unwrap_or(false) || std::env::var("HARDEEP_API_KEY").map(|v| !v.trim().is_empty()).unwrap_or(false);
+            if !has_env { ob.error = Some("Enter the API key for this endpoint".into()); return; }
+        }
+        let kind = ob.provider_kind.clone(); let key = ob.api_key.clone();
+        ob.fetching = true;
+        let result = self.host.discover_provider_connection(&kind, &base, &key).await;
+        let ob = &mut self.onboarding;
+        ob.fetching = false;
+        match result {
+            Ok(disc) => {
+                ob.resolved_kind = Some(disc.kind.clone());
+                ob.provider_id = Some(derive_provider_id(&base, &disc.kind, &self.host.config().providers));
+                ob.base_url = base;
+                let mut ids: Vec<String> = disc.models.clone();
+                ids.sort_by(|a, b| {
+                    let score = |id: &str| if id.to_lowercase().contains("deepseek") { 0 } else if regex::Regex::new(r"(?i)(embedding|embed|whisper|tts|moderation|image)").unwrap().is_match(id) { 2 } else { 1 };
+                    score(a).cmp(&score(b)).then_with(|| a.cmp(b))
+                });
+                ids.dedup();
+                ob.models = ids;
+                ob.selected = ob.models.iter().filter(|m| !regex::Regex::new(r"(?i)(embedding|embed|whisper|tts|moderation|image)").unwrap().is_match(m)).cloned().collect();
+                if ob.selected.is_empty() { if let Some(first) = ob.models.first() { ob.selected.insert(first.clone()); } }
+                ob.model_index = 0; ob.setup_step = "models".into(); ob.error = None;
+            }
+            Err(e) => { ob.error = Some(e.message); }
+        }
+    }
+    pub async fn submit_setup_models(&mut self) -> Result<()> {

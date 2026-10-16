@@ -1056,3 +1056,24 @@ impl TuiApp {
     pub async fn save_provider_edit(&mut self, edit: &ProviderEdit) -> Result<()> {
         let base = edit.base_url.trim().trim_end_matches('/').to_string();
         if url::Url::parse(&base).map(|u| !matches!(u.scheme(), "http" | "https")).unwrap_or(true) {
+            if let Some(Overlay::ProviderEdit { edit, .. }) = &mut self.overlay { edit.message = Some("Enter a valid http(s) base URL".into()); }
+            return Ok(());
+        }
+        if !PROVIDER_KINDS.contains(&edit.kind.as_str()) { if let Some(Overlay::ProviderEdit { edit, .. }) = &mut self.overlay { edit.message = Some("Invalid provider kind".into()); } return Ok(()); }
+        let existing = self.host.config().providers.get(edit.id.as_deref().unwrap_or("")).cloned();
+        let id = edit.id.clone().unwrap_or_else(|| derive_provider_id(&base, &edit.kind, &self.host.config().providers));
+        let mut models = edit.models.clone();
+        let mut resolved_kind = edit.kind.clone();
+        if models.is_empty() {
+            let key = if edit.api_key.is_empty() { self.host.resolve_key(&id) } else { edit.api_key.clone() };
+            let disc = self.host.discover_provider_connection(&edit.kind, &base, &key).await;
+            match disc {
+                Ok(d) => { resolved_kind = d.kind; models = d.models; if models.is_empty() { if let Some(Overlay::ProviderEdit { edit, .. }) = &mut self.overlay { edit.message = Some("Endpoint returned no models".into()); } return Ok(()); } }
+                Err(e) => { if existing.is_some() { models = existing.as_ref().unwrap().models.clone(); } else { if let Some(Overlay::ProviderEdit { edit, .. }) = &mut self.overlay { edit.message = Some(format!("Fetch models failed: {}", e.message)); } return Ok(()); } }
+            }
+        }
+        let api_key = if edit.api_key.is_empty() { None } else { Some(edit.api_key.as_str()) };
+        let update_res = self.host.update_provider(&id, Some(&resolved_kind), None, Some(&base), api_key, false, Some(true), Some(models), None).await;
+        match update_res {
+            Ok(_) => {
+                self.selection = self.host.selection();

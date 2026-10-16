@@ -993,3 +993,37 @@ impl TuiApp {
             let button = " + New session "; let bw = string_width(button); let bx = self.new_session_button_x(self.cols);
             if y == 0 && x >= bx && x < bx + bw { self.cmd_new().await.ok(); return; }
             if let Some((bx, by, bw, bh)) = self.new_session_hit { if x >= bx && x < bx + bw && y >= by && y < by + bh { self.cmd_new().await.ok(); return; } }
+        }
+    }
+    pub fn handle_mouse_event(&mut self, ev: MouseEvent) {
+        match ev.kind {
+            MouseEventKind::ScrollUp => self.handle_scroll(3),
+            MouseEventKind::ScrollDown => self.handle_scroll(-3),
+            MouseEventKind::Down(MouseButton::Left) => { self.pending_mouse_click = Some((ev.column as usize, ev.row as usize)); }
+            _ => {}
+        }
+    }
+
+    // ── commands / sessions / overlays ──────────────────────────────────
+    pub async fn cmd_new(&mut self) -> Result<()> {
+        if self.running { self.toast("Finish or cancel the current turn before creating a new session", "warning"); return Ok(()); }
+        if self.host.selection().is_none() { self.toast("No provider/model configured — open /provider", "error"); return Ok(()); }
+        match self.host.new_session(None).await {
+            Ok(rt) => { self.attach_runtime(rt).await?; self.overlay = None; self.toast("New session", "success"); }
+            Err(e) => self.toast(&e.message, "error"),
+        }
+        Ok(())
+    }
+    pub fn open_sessions_overlay(&mut self) {
+        let entries = self.host.store.list(false, Some(&self.host.cwd), None).unwrap_or_default();
+        let idx = entries.iter().position(|m| Some(&m.id) == self.runtime_id.as_ref()).unwrap_or(0);
+        self.overlay = Some(Overlay::Sessions { index: idx.min(entries.len().saturating_sub(1)), query: String::new(), mode: SessionMode::List, entries, message: None });
+        self.force_redraw = true;
+    }
+    fn refresh_sessions_overlay(&mut self, query: &str) {
+        let mut entries = self.host.store.list(false, Some(&self.host.cwd), None).unwrap_or_default();
+        let q = query.to_lowercase();
+        if !q.is_empty() { entries.retain(|m| m.title.to_lowercase().contains(&q) || m.id.to_lowercase().contains(&q) || m.model.to_lowercase().contains(&q)); }
+        if let Some(Overlay::Sessions { entries: e, index, .. }) = &mut self.overlay { *e = entries; if *index >= e.len() { *index = e.len().saturating_sub(1); } }
+    }
+    pub fn open_model_overlay(&mut self) {

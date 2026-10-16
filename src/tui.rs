@@ -945,3 +945,40 @@ impl TuiApp {
                 let line = self.input.trim().to_string();
                 self.input.clear(); self.cursor = 0; self.popup = None; self.history_index = None;
                 if line.is_empty() { return Ok(()); }
+                self.input_history.push(line.clone());
+                if line.starts_with('/') { self.handle_slash(&line).await?; }
+                else if self.running { self.queue.push(line.clone()); self.toast("queued for the next turn", "muted"); }
+                else { self.spawn_turn(line); }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    pub fn handle_scroll(&mut self, delta: i32) {
+        if let Some(Overlay::Sessions { index, entries, mode: SessionMode::List, .. }) = &mut self.overlay {
+            if delta > 0 { *index = index.saturating_sub(1); } else { *index = (*index + 1).min(entries.len().saturating_sub(1)); }
+            self.force_redraw = true; return;
+        }
+        if let Some(Overlay::Model { index, entries, .. }) = &mut self.overlay {
+            if delta > 0 { *index = index.saturating_sub(1); } else { *index = (*index + 1).min(entries.len().saturating_sub(1)); }
+            self.force_redraw = true; return;
+        }
+        if let Some(Overlay::Text { scroll, .. } | Overlay::Help { scroll }) = &mut self.overlay {
+            if delta > 0 { *scroll = scroll.saturating_sub(delta as usize); } else { *scroll = scroll.saturating_add((-delta) as usize); }
+            self.force_redraw = true; return;
+        }
+        let step = 3usize;
+        let trans_h = self.estimated_transcript_height();
+        let max_scroll = self.build_transcript_lines(self.cols.saturating_sub(4).max(20)).len().saturating_sub(trans_h);
+        self.max_scroll = max_scroll;
+        if delta > 0 { self.scroll = (self.scroll + step).min(max_scroll); } else { self.scroll = self.scroll.saturating_sub((-delta) as usize * step); }
+        self.force_redraw = true;
+    }
+    fn estimated_transcript_height(&self) -> usize {
+        let input_lines = if self.input.is_empty() { 1 } else { wrap_text(&self.input.replace('\t', "  "), self.cols.saturating_sub(8).max(1)).len() };
+        let vis = input_lines.clamp(1, 4);
+        let comp_top = self.rows.saturating_sub(2 + vis);
+        let popup_h = if self.popup.is_some() { self.popup.as_ref().map(|p| p.matches.len().min(6) + 2).unwrap_or(0) } else { 0 };
+        comp_top.saturating_sub(popup_h + 2).saturating_sub(2).max(1)
+    }
+    pub fn new_session_button_x(&self, width: usize) -> usize {

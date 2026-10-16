@@ -982,3 +982,14 @@ impl TuiApp {
         comp_top.saturating_sub(popup_h + 2).saturating_sub(2).max(1)
     }
     pub fn new_session_button_x(&self, width: usize) -> usize {
+        let button = " + New session "; let btn_w = string_width(button);
+        let brand_w = string_width("◉ HAR⋆DEEP") + 2; let target_x = brand_w + 2;
+        let mut bx = width.saturating_sub(2 + btn_w); if bx < target_x + 4 { bx = target_x + 4; }
+        bx
+    }
+    pub async fn handle_mouse_click(&mut self, x: usize, y: usize) {
+        if self.overlay.is_some() || self.update_prompt.is_some() { return; }
+        if self.screen == ScreenKind::Main {
+            let button = " + New session "; let bw = string_width(button); let bx = self.new_session_button_x(self.cols);
+            if y == 0 && x >= bx && x < bx + bw { self.cmd_new().await.ok(); return; }
+            if let Some((bx, by, bw, bh)) = self.new_session_hit { if x >= bx && x < bx + bw && y >= by && y < by + bh { self.cmd_new().await.ok(); return; } }

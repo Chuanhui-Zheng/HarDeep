@@ -751,3 +751,22 @@ impl TuiApp {
             "down" | "j" | "tab" => self.onboarding.trust_index = 1,
             "enter" => {
                 if self.onboarding.trust_index == 0 { self.host.trust_current_workspace().await?; self.toast("Workspace trusted", "success"); }
+                if self.needs_setup() { self.prepare_setup_from_config(); self.screen = ScreenKind::Setup; }
+                else if self.init_opts.skip_launch { self.enter_main().await?; }
+                else { self.screen = ScreenKind::Launch; }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    async fn handle_setup_key(&mut self, key: TuiKey) -> Result<()> {
+        if self.onboarding.setup_step == "connect" {
+            match key.name.as_str() {
+                "up" => self.onboarding.connect_index = self.onboarding.connect_index.saturating_sub(1),
+                "down" => self.onboarding.connect_index = (self.onboarding.connect_index + 1).min(2),
+                "left" | "right" => { if self.onboarding.connect_index == 0 { self.setup_cycle_provider(if key.name == "right" { 1 } else { -1 }); } else { self.edit_setup_field(&key); } }
+                "paste" => { self.onboarding.error = None; self.edit_setup_field(&key); }
+                "backspace" => { self.onboarding.error = None; let _ = key; self.edit_setup_field(&TuiKey::backspace()); }
+                "char" => { self.onboarding.error = None; self.edit_setup_field(&key); }
+                "enter" => {
+                    if self.onboarding.connect_index == 0 { self.setup_cycle_provider(1); }

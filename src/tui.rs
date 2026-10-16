@@ -770,3 +770,42 @@ impl TuiApp {
                 "char" => { self.onboarding.error = None; self.edit_setup_field(&key); }
                 "enter" => {
                     if self.onboarding.connect_index == 0 { self.setup_cycle_provider(1); }
+                    else { self.onboarding.error = None; self.submit_setup_connect().await; }
+                }
+                _ => {}
+            }
+        } else {
+            match key.name.as_str() {
+                "up" => if self.onboarding.model_index > 0 { self.onboarding.model_index -= 1; },
+                "down" => if self.onboarding.model_index + 1 < self.onboarding.models.len() { self.onboarding.model_index += 1; },
+                "char" if key.text.as_deref() == Some(" ") => {
+                    if let Some(m) = self.onboarding.models.get(self.onboarding.model_index).cloned() { if !self.onboarding.selected.remove(&m) { self.onboarding.selected.insert(m); } }
+                }
+                "enter" => { self.submit_setup_models().await?; }
+                "escape" => { self.onboarding.setup_step = "connect".into(); self.onboarding.error = None; }
+                _ => {}
+            }
+        }
+        self.force_redraw = true;
+        Ok(())
+    }
+    fn edit_setup_field(&mut self, key: &TuiKey) {
+        let field = self.onboarding.connect_index;
+        if field == 1 {
+            match key.name.as_str() {
+                "char" | "paste" => if let Some(t) = &key.text { self.onboarding.base_url.push_str(t); },
+                "backspace" => { self.onboarding.base_url.pop(); }
+                _ => {}
+            }
+        } else if field == 2 {
+            match key.name.as_str() {
+                "char" | "paste" => if let Some(t) = &key.text { self.onboarding.api_key.push_str(t); },
+                "backspace" => { self.onboarding.api_key.pop(); }
+                _ => {}
+            }
+        }
+    }
+    pub async fn submit_setup_connect(&mut self) {
+        let ob = &mut self.onboarding;
+        let base = ob.base_url.trim().trim_end_matches('/').to_string();
+        if url::Url::parse(&base).map(|u| !matches!(u.scheme(), "http" | "https")).unwrap_or(true) {

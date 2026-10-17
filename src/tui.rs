@@ -1182,3 +1182,23 @@ impl TuiApp {
                                     match self.host.store.delete(&id) {
                                         Ok(()) => {
                                             if deleting_current { self.runtime = None; self.runtime_id = None; self.transcript.clear(); self.ledger = None; }
+                                            self.open_sessions_overlay();
+                                            if let Some(Overlay::Sessions { message, .. }) = &mut self.overlay { *message = Some(format!("deleted {id}")); }
+                                            if deleting_current { self.enter_main().await?; self.overlay = None; }
+                                        }
+                                        Err(e) => { self.toast(&e.message, "error"); }
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                        return Ok(());
+                    }
+                    SessionMode::Search => {
+                        match key.name.as_str() {
+                            "escape" | "enter" => { if let Some(Overlay::Sessions { mode, .. }) = &mut self.overlay { *mode = SessionMode::List; } }
+                            "char" | "paste" => { if let Some(t) = &key.text { query.push_str(t); } self.refresh_sessions_overlay(&query); if let Some(Overlay::Sessions { query: q, .. }) = &mut self.overlay { *q = query.clone(); } }
+                            "backspace" => { query.pop(); self.refresh_sessions_overlay(&query); if let Some(Overlay::Sessions { query: q, .. }) = &mut self.overlay { *q = query.clone(); } }
+                            _ => { if let Some(Overlay::Sessions { query: q, mode, .. }) = &mut self.overlay { *q = query.clone(); *mode = SessionMode::Search; } }
+                        }
+                        if let Some(Overlay::Sessions { query: q, .. }) = &mut self.overlay { *q = query; }

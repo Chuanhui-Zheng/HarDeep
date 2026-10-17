@@ -1202,3 +1202,39 @@ impl TuiApp {
                             _ => { if let Some(Overlay::Sessions { query: q, mode, .. }) = &mut self.overlay { *q = query.clone(); *mode = SessionMode::Search; } }
                         }
                         if let Some(Overlay::Sessions { query: q, .. }) = &mut self.overlay { *q = query; }
+                        return Ok(());
+                    }
+                    SessionMode::List => {}
+                }
+                let selected = entries.get(index).cloned();
+                match key.name.as_str() {
+                    "escape" => { self.overlay = None; }
+                    "up" => index = index.saturating_sub(1),
+                    "down" => index = (index + 1).min(entries.len().saturating_sub(1)),
+                    "enter" => { if let Some(s) = selected { match self.host.resume_session(Some(&s.id), false).await { Ok(rt) => { self.attach_runtime(rt).await?; self.overlay = None; self.toast(&format!("resumed {}", s.title), "success"); }, Err(e) => self.toast(&e.message, "error") } } }
+                    "char" => match key.text.as_deref() {
+                        Some("/") => { if let Some(Overlay::Sessions { mode, .. }) = &mut self.overlay { *mode = SessionMode::Search; } }
+                        Some("n") => { self.overlay = None; self.cmd_new().await?; }
+                        Some("d") => { if let Some(s) = selected { self.overlay = Some(Overlay::Sessions { index, query, mode: SessionMode::ConfirmDelete { id: s.id, title: s.title, choice: 0 }, entries, message }); } }
+                        Some("f") => { if let Some(s) = selected { match self.host.fork_runtime(&s.id).await { Ok(rt) => { self.attach_runtime(rt).await?; self.overlay = None; self.toast("Forked session", "success"); }, Err(e) => self.toast(&e.message, "error") } } }
+                        Some("a") => { if let Some(s) = selected { if let Ok(mut full) = self.host.store.load(&s.id) { let _ = self.host.store.set_archived(&mut full, !s.archived); self.refresh_sessions_overlay(&query); } } }
+                        _ => {}
+                    },
+                    _ => { self.overlay = Some(Overlay::Sessions { index, query, mode: SessionMode::List, entries, message }); }
+                }
+            }
+            Overlay::Text { title, lines, mut scroll } => {
+                match key.name.as_str() {
+                    "escape" | "enter" => self.overlay = None,
+                    "up" | "k" => scroll = scroll.saturating_sub(1),
+                    "down" | "j" => scroll = (scroll + 1).min(lines.len().saturating_sub(1)),
+                    "pgup" => scroll = scroll.saturating_sub(8),
+                    "pgdn" => scroll = (scroll + 8).min(lines.len().saturating_sub(1)),
+                    _ => { self.overlay = Some(Overlay::Text { title, lines, scroll }); }
+                }
+            }
+            Overlay::Help { mut scroll } => {
+                match key.name.as_str() {
+                    "escape" | "enter" | "char" if key.name != "char" || key.text.as_deref() == Some("?") => self.overlay = None,
+                    "up" | "k" => scroll = scroll.saturating_sub(1),
+                    "down" | "j" => scroll = (scroll + 1).min(30),

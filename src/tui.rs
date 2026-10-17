@@ -1266,3 +1266,42 @@ impl TuiApp {
         self.force_redraw = true;
     }
     pub async fn handle_slash(&mut self, line: &str) -> Result<()> {
+        let trimmed = line.trim().trim_start_matches('/');
+        let (name, args) = match trimmed.split_once(char::is_whitespace) { Some((n, a)) => (n.to_lowercase(), a.trim().to_string()), None => (trimmed.to_lowercase(), String::new()) };
+        match name.as_str() {
+            "help" | "?" => { self.overlay = Some(Overlay::Help { scroll: 0 }); }
+            "model" | "models" => self.open_model_overlay(),
+            "provider" | "providers" => self.open_provider_overlay(),
+            "mode" => {
+                if args.is_empty() { let next = cycle_mode(&self.mode, false); if let Err(e) = self.host.set_mode(self.runtime.as_ref(), &next).await { self.toast(&e.message, "error"); } else { self.mode = next.clone(); self.toast(&format!("mode: {next}"), "accent"); } }
+                else if MODES.contains(&args.as_str()) { match self.host.set_mode(self.runtime.as_ref(), &args).await { Ok(()) => { self.mode = args.clone(); self.toast(&format!("mode: {args}"), "accent"); }, Err(e) => self.toast(&e.message, "error") } }
+                else { self.toast("mode must be plan|suggest|auto-edit|full-auto", "error"); }
+            }
+            "plan" => { let _ = self.host.set_mode(self.runtime.as_ref(), "plan").await; self.mode = "plan".into(); self.toast("mode: plan", "accent"); }
+            "yolo" => { let _ = self.host.set_mode(self.runtime.as_ref(), "full-auto").await; self.mode = "full-auto".into(); self.toast("mode: full-auto", "accent"); }
+            "context" | "tide" | "ledger" => self.open_context_overlay().await,
+            "compact" => {
+                if let Some(rt) = self.runtime.clone() {
+                    match self.host.compact(&rt).await { Ok(l) => { self.ledger = Some(l); self.toast("compacted session history", "success"); self.open_context_overlay().await; }, Err(e) => self.toast(&e.message, "error") }
+                } else { self.toast("No active session", "error"); }
+            }
+            "sessions" | "resume" => self.open_sessions_overlay(),
+            "new" => self.cmd_new().await?,
+            "fork" => { if let Some(id) = self.runtime_id.clone() { match self.host.fork_runtime(&id).await { Ok(rt) => { self.attach_runtime(rt).await?; self.toast("Forked session", "success"); }, Err(e) => self.toast(&e.message, "error") } } }
+            "rename" => { if let Some(rt) = self.runtime.clone() { if args.is_empty() { self.toast("Usage: /rename <title>", "warning"); } else { let mut r = rt.lock().await; match self.host.store.rename(&mut r.session, &args) { Ok(t) => { self.title = t.clone(); r.meta.title = t.clone(); self.title_auto = false; self.toast(&format!("renamed: {t}"), "success"); }, Err(e) => self.toast(&e.message, "error") } } } }
+            "archive" => { if let Some(rt) = self.runtime.clone() { let mut r = rt.lock().await; let _ = self.host.store.set_archived(&mut r.session, true); drop(r); self.toast("Archived session", "success"); if let Err(e) = self.cmd_new().await { self.toast(&e.message, "error"); } self.overlay = None; } }
+            "delete" => { if let (Some(id), Some(title)) = (self.runtime_id.clone(), Some(self.title.clone())) { self.open_sessions_overlay(); if let Some(Overlay::Sessions { mode, .. }) = &mut self.overlay { *mode = SessionMode::ConfirmDelete { id, title, choice: 0 }; } } }
+            "rewind" => {
+                if let Some(rt) = self.runtime.clone() { let r = rt.lock().await; let turns = Host::rewind_list(&r); let lines: Vec<String> = if turns.is_empty() { vec!["No user turns to rewind.".into()] } else { turns.iter().map(|t| format!("--at {}  {}  removes {} message(s)  {}", t["index"], t["ts"].as_str().unwrap_or(""), t["removeMessages"], t["preview"].as_str().unwrap_or(""))).collect() }; self.overlay = Some(Overlay::Text { title: "REWIND".into(), lines, scroll: 0 }); }
+            }
+            "theme" => self.cycle_theme(if args.is_empty() { None } else { Some(args.trim()) }),
+            "image" | "attach" => {
+                if args.trim() == "clear" { self.attachments.clear(); self.toast("Images cleared", "muted"); }
+                else if args.trim().is_empty() { self.toast("Usage: /image <path> | clear", "warning"); }
+                else {
+                    match resolve_inside_workspace(&self.host.cwd, args.trim(), true, "path") {
+                        Ok(abs) => match std::fs::read(&abs) { Ok(buf) => match detect_image_mime(&buf, &abs.to_string_lossy()) {
+                            Some(mime) => { self.attachments.push(format!("data:{mime};base64,{}", b64_encode(&buf))); self.toast(&format!("attached {} image(s)", self.attachments.len()), "success"); }
+                            None => self.toast("Not a supported image", "error"),
+                        }, Err(e) => self.toast(&format!("Cannot read image: {e}"), "error") },
+                        Err(e) => self.toast(&e.message, "error"),

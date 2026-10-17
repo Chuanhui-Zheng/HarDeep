@@ -1140,3 +1140,23 @@ impl TuiApp {
                             if let Some(rt) = self.runtime.clone() { let mut r = rt.lock().await; r.refresh_from_host(); self.selection = r.selection.clone(); }
                             self.open_provider_overlay();
                             if let Some(Overlay::ProviderList { message, .. }) = &mut self.overlay { *message = Some(format!("removed {id}")); }
+                        }
+                    }
+                    _ => { self.overlay = Some(Overlay::ProviderConfirmDelete { id, index }); }
+                }
+            }
+            Overlay::Model { mut index, entries, mut effort, mut effort_index, .. } => {
+                let entry = entries.get(index).cloned();
+                let info = entry.as_ref().map(|(p, m)| infer_model_info(p, m, Some(&self.host.config())));
+                match key.name.as_str() {
+                    "escape" => self.overlay = None,
+                    "up" => index = index.saturating_sub(1),
+                    "down" => index = (index + 1).min(entries.len().saturating_sub(1)),
+                    "char" if key.text.as_deref() == Some("e") => { if let Some(inf) = &info { if !inf.efforts.is_empty() { effort_index = (effort_index + 1) % inf.efforts.len(); effort = inf.efforts[effort_index].clone(); } } }
+                    "enter" => {
+                        if let Some((provider, model)) = entry {
+                            if let Some(inf) = &info { if !inf.efforts.contains(&effort) { effort = inf.default_effort.clone(); } }
+                            match self.host.set_model_config(&provider, &model, &effort) {
+                                Ok(sel) => {
+                                    self.selection = Some(sel.clone());
+                                    if let Some(rt) = self.runtime.clone() { let mut r = rt.lock().await; let _ = r.set_model(Some(&provider), Some(&model), Some(&effort)).await; self.selection = r.selection.clone(); self.mode = r.mode.clone(); }

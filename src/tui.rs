@@ -1160,3 +1160,25 @@ impl TuiApp {
                                 Ok(sel) => {
                                     self.selection = Some(sel.clone());
                                     if let Some(rt) = self.runtime.clone() { let mut r = rt.lock().await; let _ = r.set_model(Some(&provider), Some(&model), Some(&effort)).await; self.selection = r.selection.clone(); self.mode = r.mode.clone(); }
+                                    self.overlay = None; self.toast(&format!("model: {provider}/{model} · {effort}"), "success");
+                                }
+                                Err(e) => { if let Some(Overlay::Model { message, .. }) = &mut self.overlay { *message = Some(e.message); } }
+                            }
+                        }
+                    }
+                    _ => { self.overlay = Some(Overlay::Model { index, entries, effort, effort_index, message: None }); }
+                }
+            }
+            Overlay::Sessions { mut index, mut query, mode, mut entries, message } => {
+                match mode {
+                    SessionMode::ConfirmDelete { id, title, mut choice } => {
+                        match key.name.as_str() {
+                            "escape" => { if let Some(Overlay::Sessions { mode, .. }) = &mut self.overlay { *mode = SessionMode::List; } }
+                            "up" | "down" | "left" | "right" => { choice = 1 - choice; if let Some(Overlay::Sessions { mode, .. }) = &mut self.overlay { *mode = SessionMode::ConfirmDelete { id: id.clone(), title: title.clone(), choice }; } }
+                            "enter" => {
+                                if choice == 0 { if let Some(Overlay::Sessions { mode, .. }) = &mut self.overlay { *mode = SessionMode::List; } }
+                                else {
+                                    let deleting_current = self.runtime_id.as_deref() == Some(id.as_str());
+                                    match self.host.store.delete(&id) {
+                                        Ok(()) => {
+                                            if deleting_current { self.runtime = None; self.runtime_id = None; self.transcript.clear(); self.ledger = None; }

@@ -1305,3 +1305,21 @@ impl TuiApp {
                             None => self.toast("Not a supported image", "error"),
                         }, Err(e) => self.toast(&format!("Cannot read image: {e}"), "error") },
                         Err(e) => self.toast(&e.message, "error"),
+                    }
+                }
+            }
+            "prompt" | "template" => {
+                let ext = self.host.extensions();
+                if args.is_empty() {
+                    let lines: Vec<String> = if ext.prompts.is_empty() { vec!["No prompt templates found. Add Markdown files under ~/.hardeep/prompts or package prompts/.".into()] } else { ext.prompts.values().map(|p| format!("{:<20} {}{}", p.name, p.description, if p.argument_hint.is_empty() { String::new() } else { format!("  {}", p.argument_hint) })).collect() };
+                    self.overlay = Some(Overlay::Text { title: "PROMPTS".into(), lines, scroll: 0 });
+                } else {
+                    let mut parts = args.splitn(2, char::is_whitespace); let pname = parts.next().unwrap_or(""); let rest = parts.next().unwrap_or("");
+                    if let Some(rendered) = ext.render_prompt(pname, rest) { self.input = rendered; self.cursor = self.input.chars().count(); self.update_popup(); }
+                    else { self.toast(&format!("Unknown prompt template: {pname}"), "error"); }
+                }
+            }
+            "mcp" => {
+                let status = self.host.mcp().status();
+                let mut lines = Vec::new();
+                if status.is_empty() { lines.push("No MCP servers configured.".into()); }

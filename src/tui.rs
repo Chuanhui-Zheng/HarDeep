@@ -1077,3 +1077,35 @@ impl TuiApp {
         match update_res {
             Ok(_) => {
                 self.selection = self.host.selection();
+                self.overlay = Some(Overlay::ProviderList { index: 0, message: Some(format!("saved {id}")) });
+                self.force_redraw = true;
+            }
+            Err(e) => { if let Some(Overlay::ProviderEdit { edit, .. }) = &mut self.overlay { edit.message = Some(e.message); } }
+        }
+        Ok(())
+    }
+    async fn handle_overlay_key(&mut self, key: TuiKey, overlay: Overlay) -> Result<()> {
+        match overlay {
+            Overlay::ProviderList { mut index, .. } => {
+                let cfg = self.host.config();
+                let ids: Vec<String> = cfg.providers.keys().cloned().collect();
+                match key.name.as_str() {
+                    "escape" => { self.overlay = None; }
+                    "up" => { if let Some(Overlay::ProviderList { index, .. }) = &mut self.overlay { *index = index.saturating_sub(1); } }
+                    "down" => { if let Some(Overlay::ProviderList { index, .. }) = &mut self.overlay { *index = (*index + 1).min(ids.len().saturating_sub(1)); } }
+                    "enter" => { if let Some(id) = ids.get(index) { let id = id.clone(); self.open_provider_edit_existing(&id); } }
+                    "char" => match key.text.as_deref() {
+                        Some("a") => self.open_provider_edit_new(),
+                        Some("d") => { if let Some(id) = ids.get(index) { let id = id.clone(); self.overlay = Some(Overlay::ProviderConfirmDelete { id, index: 0 }); } }
+                        Some("f") => {
+                            if let Some(id) = ids.get(index) { let id = id.clone(); match self.host.fetch_provider_models(Some(&id), None, None, None).await {
+                                Ok(models) => { let _ = self.host.update_provider(&id, None, None, None, None, false, None, Some(models), None).await; if let Some(Overlay::ProviderList { message, .. }) = &mut self.overlay { *message = Some(format!("fetched models for {id}")); } }
+                                Err(e) => { if let Some(Overlay::ProviderList { message, .. }) = &mut self.overlay { *message = Some(format!("fetch failed: {}", e.message)); } }
+                            } }
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            Overlay::ProviderEdit { mut edit, .. } => {

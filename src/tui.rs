@@ -1238,3 +1238,31 @@ impl TuiApp {
                     "escape" | "enter" | "char" if key.name != "char" || key.text.as_deref() == Some("?") => self.overlay = None,
                     "up" | "k" => scroll = scroll.saturating_sub(1),
                     "down" | "j" => scroll = (scroll + 1).min(30),
+                    _ => { self.overlay = Some(Overlay::Help { scroll }); }
+                }
+            }
+        }
+        Ok(())
+    }
+    pub async fn cmd_new_from_overlay(&mut self) { self.overlay = None; let _ = self.cmd_new().await; }
+    pub fn cycle_theme(&mut self, name: Option<&str>) {
+        let names: Vec<String> = self.themes.keys().cloned().collect();
+        if let Some(n) = name { if self.themes.contains_key(n) { self.theme_name = n.to_string(); self.toast(&format!("theme: {n}"), "accent"); return; } self.toast(&format!("Unknown theme: {n}"), "error"); return; }
+        let idx = names.iter().position(|n| n == &self.theme_name).unwrap_or(0);
+        self.theme_name = names[(idx + 1) % names.len()].clone();
+        let name = self.theme_name.clone();
+        self.toast(&format!("theme: {name}"), "accent");
+    }
+    pub async fn open_context_overlay(&mut self) {
+        let lines = if let Some(l) = &self.ledger { crate::commands::format_ledger_public(l).lines().map(String::from).collect() }
+        else if let Some(rt) = self.runtime.clone() {
+            let mut r = rt.lock().await;
+            let system = r.spine_system.clone(); let msgs = r.messages(); let tools = r.tools.clone();
+            let assembled = r.engine.build_provider_messages(&system, &msgs, &tools);
+            self.ledger = Some(assembled.ledger.clone());
+            crate::commands::format_ledger_public(&assembled.ledger).lines().map(String::from).collect()
+        } else { vec!["No context ledger yet. Send a prompt first.".into()] };
+        self.overlay = Some(Overlay::Text { title: "CONTEXT TIDE".into(), lines, scroll: 0 });
+        self.force_redraw = true;
+    }
+    pub async fn handle_slash(&mut self, line: &str) -> Result<()> {

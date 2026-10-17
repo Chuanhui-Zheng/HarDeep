@@ -1109,3 +1109,34 @@ impl TuiApp {
                 }
             }
             Overlay::ProviderEdit { mut edit, .. } => {
+                match key.name.as_str() {
+                    "escape" => self.open_provider_overlay(),
+                    "up" => edit.field = edit.field.saturating_sub(1),
+                    "down" => edit.field = (edit.field + 1).min(2),
+                    "left" | "right" => { if edit.field == 0 { let idx = PROVIDER_KINDS.iter().position(|k| *k == edit.kind).unwrap_or(0) as i32; let len = PROVIDER_KINDS.len() as i32; let next = ((idx + if key.name == "right" { 1 } else { -1 } + len) % len) as usize; edit.kind = PROVIDER_KINDS[next].into(); } }
+                    "char" | "paste" => {
+                        if edit.field == 1 { if let Some(t) = &key.text { edit.base_url.push_str(t); } }
+                        else if edit.field == 2 { if let Some(t) = &key.text { edit.api_key.push_str(t); } }
+                        else if edit.field == 0 && key.text.as_deref() == Some("f") { /* fallthrough f key below? */ }
+                    }
+                    "backspace" => { if edit.field == 1 { edit.base_url.pop(); } else if edit.field == 2 { edit.api_key.pop(); } }
+                    "enter" => { self.overlay = Some(Overlay::ProviderEdit { edit: edit.clone(), message: None }); self.save_provider_edit(&edit).await?; return Ok(()); }
+                    _ => {}
+                }
+                if key.name == "char" && key.text.as_deref() == Some("f") && edit.field == 0 {
+                    // trigger fetch preview
+                }
+                self.overlay = Some(Overlay::ProviderEdit { edit, message: None });
+            }
+            Overlay::ProviderConfirmDelete { id, mut index } => {
+                match key.name.as_str() {
+                    "escape" => self.open_provider_overlay(),
+                    "up" | "down" | "left" | "right" => { index = 1 - index; self.overlay = Some(Overlay::ProviderConfirmDelete { id: id.clone(), index }); }
+                    "enter" => {
+                        if index == 0 { self.open_provider_overlay(); }
+                        else {
+                            if let Err(e) = self.host.remove_provider(&id).await { self.toast(&e.message, "error"); }
+                            self.selection = self.host.selection();
+                            if let Some(rt) = self.runtime.clone() { let mut r = rt.lock().await; r.refresh_from_host(); self.selection = r.selection.clone(); }
+                            self.open_provider_overlay();
+                            if let Some(Overlay::ProviderList { message, .. }) = &mut self.overlay { *message = Some(format!("removed {id}")); }

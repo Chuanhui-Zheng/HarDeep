@@ -1323,3 +1323,34 @@ impl TuiApp {
                 let status = self.host.mcp().status();
                 let mut lines = Vec::new();
                 if status.is_empty() { lines.push("No MCP servers configured.".into()); }
+                for s in status { lines.push(format!("{} · {} · {} · {} tool(s) · {} resource(s){}", s["name"].as_str().unwrap_or(""), s["state"].as_str().unwrap_or(""), s["transport"].as_str().unwrap_or(""), s["tools"].as_array().map(|a| a.len()).unwrap_or(0), s["resources"].as_array().map(|a| a.len()).unwrap_or(0), s["error"].as_str().map(|e| format!(" · {e}")).unwrap_or_default())); }
+                self.overlay = Some(Overlay::Text { title: "MCP".into(), lines, scroll: 0 });
+            }
+            "ext" | "extensions" => {
+                let ext = self.host.extensions();
+                let mut lines = vec![format!("packages ({}): {}", ext.packages.len(), ext.packages.iter().map(|p| format!("{}@{}", p["name"].as_str().unwrap_or(""), p["version"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(", "))];
+                lines.push(format!("extensions ({}): {}", ext.extension_files.len(), ext.extension_files.iter().map(|f| std::path::Path::new(f).file_name().and_then(|s| s.to_str()).unwrap_or(f).to_string()).collect::<Vec<_>>().join(", ")));
+                lines.push(format!("prompts ({}): {}", ext.prompts.len(), ext.prompts.keys().cloned().collect::<Vec<_>>().join(", ")));
+                lines.push(format!("themes ({}): {}", self.themes.keys().cloned().collect::<Vec<_>>().join(", "), ext.theme_names.join(", ")));
+                for w in &ext.warnings { lines.push(format!("warning: {w}")); }
+                self.overlay = Some(Overlay::Text { title: "EXTENSIONS".into(), lines, scroll: 0 });
+            }
+            "status" | "usage" => {
+                let sel = self.selection.as_ref(); let l = self.ledger.as_ref(); let cfg = self.host.config();
+                let lines = vec![
+                    format!("session: {} · {}", self.runtime_id.as_deref().unwrap_or("(none)"), self.title),
+                    format!("workspace: {} · {}", self.host.cwd.display(), if self.host.trusted() { "trusted" } else { "UNTRUSTED" }),
+                    format!("route: {}", sel.map(|s| format!("{}/{} · {} · effort {}", s.provider, s.model, s.provider_kind, s.effort)).unwrap_or_else(|| "no provider configured".into())),
+                    format!("mode: {} · theme: {} · tool pack: {}", self.mode, self.theme_name, cfg.tool_pack),
+                    format!("context: {}", l.map(|l| format!("{}/{} tokens ({:.1}%) · watermark {}", l.used_tokens, l.usable, l.ratio * 100.0, l.watermark)).unwrap_or_else(|| "not measured yet".into())),
+                    format!("approval rules: {}", cfg.approval.rules.len()),
+                ];
+                self.overlay = Some(Overlay::Text { title: "STATUS".into(), lines, scroll: 0 });
+            }
+            "remember" => { if args.is_empty() { self.toast("Usage: /remember <fact>", "warning"); } else { let scope = if self.host.trusted() { "project" } else { "user" }; match self.host.memory.add(&args, scope, &[], Some(&self.host.cwd), &self.host.home) { Ok(e) => self.toast(&format!("Remembered {} in {scope} memory", e.id), "success"), Err(e) => self.toast(&e.message, "error") } } }
+            "memory" => { let entries = self.host.memory.list(Some(&self.host.cwd), &self.host.home, "", self.host.trusted()).unwrap_or_default(); let lines = if entries.is_empty() { vec!["Memory is empty.".into()] } else { entries.iter().map(|e| format!("[{}] ({}) {}", e.id, e.scope, e.content)).collect() }; self.overlay = Some(Overlay::Text { title: "MEMORY".into(), lines, scroll: 0 }); }
+            "tasks" => { let tasks = self.host.tasks.list(None); let lines = if tasks.is_empty() { vec!["No background tasks.".into()] } else { tasks.iter().map(|t| format!("{} · {} · {} · {}", t.id, t.status, t.label, truncate_end(&self.host.tasks.output_of(&t.id), 120, "…"))).collect() }; self.overlay = Some(Overlay::Text { title: "TASKS".into(), lines, scroll: 0 }); }
+            "agents" => { let all = self.host.store.list(true, Some(&self.host.cwd), None).unwrap_or_default(); let mut lines: Vec<String> = all.iter().filter(|m| m.parent_id.is_some()).map(|m| format!("{} · {} · {}", m.id, m.model, m.title)).collect(); if lines.is_empty() { lines.push("No subagent conversations in this workspace.".into()); } self.overlay = Some(Overlay::Text { title: "AGENTS".into(), lines, scroll: 0 }); }
+            "workflows" => { let list = self.host.workflows.lock().unwrap().list(); let lines = if list.is_empty() { vec!["No workflows found.".into()] } else { list.iter().map(|w| format!("{:<14} {:<8} {} step(s)  {}", w.name, w.source, w.steps.len(), w.description)).collect() }; self.overlay = Some(Overlay::Text { title: "WORKFLOWS".into(), lines, scroll: 0 }); }
+            "goal" => {
+                if args.is_empty() {

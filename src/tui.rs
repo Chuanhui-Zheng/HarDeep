@@ -1669,3 +1669,31 @@ impl TuiApp {
             }
         } }
         // hit region for + New session
+        let _ = &runtime_sel;
+        if let Some(overlay) = &self.overlay { self.render_overlay(screen, overlay); }
+        // set mouse hit can't mutate self in &self; computed in render_screen wrapper? we use helper in handle_mouse_click with recompute: store via interior? simpler handle_mouse_click computes button rect from cols: btn_x and row 0.
+    }
+    fn render_welcome(&self, screen: &mut Screen, x: usize, y: usize, w: usize, h: usize) {
+        let t = screen.theme.clone(); let sel = self.selection.as_ref(); let mode = &self.mode;
+        let home = std::env::var("HOME").unwrap_or_default();
+        let ws = compact_cwd(&self.host.cwd.to_string_lossy(), &home, 48);
+        let mut rows: Vec<Vec<(String, Style)>> = Vec::new();
+        rows.push(vec![(format!("v{VERSION}"), Style::new().fg(&t.faint)), ("  ·  DeepSeek-native terminal harness  ·  MIT".into(), Style::new().fg(&t.muted))]);
+        if let Some(s) = sel {
+            rows.push(vec![(format!("{}/{}", s.provider, s.model), Style::new().fg(&t.text_strong).bold()), ("  ·  ".into(), Style::new().fg(&t.faint)), (s.effort.clone(), Style::new().fg(&t.gold)), ("  ·  ".into(), Style::new().fg(&t.faint)), (format!("◆ {mode}"), Style::new().fg(&mode_color(&t, mode.as_str())).bold())]);
+        } else { rows.push(vec![("No provider configured — open /provider to connect one".into(), Style::new().fg(&t.warning_text))]); }
+        rows.push(vec![("⌂ ".into(), Style::new().fg(&t.accent2)), (ws, Style::new().fg(&t.muted)), (if self.host.trusted() { String::new() } else { "  ·  UNTRUSTED".into() }, Style::new().fg(&t.red).bold())]);
+        rows.push(vec![]);
+        rows.push(vec![("Ask anything".into(), Style::new().fg(&t.text).bold()), (" — type a prompt below, or press ".into(), Style::new().fg(&t.muted)), ("^K".into(), Style::new().fg(&t.accent2)), (" to manage sessions.".into(), Style::new().fg(&t.muted))]);
+        rows.push(vec![
+            ("/".into(), Style::new().fg(&t.accent).bold()), (" commands".into(), Style::new().fg(&t.muted)),
+            ("   @".into(), Style::new().fg(&t.accent).bold()), (" files".into(), Style::new().fg(&t.muted)),
+            ("   Shift+Tab".into(), Style::new().fg(&t.accent).bold()), (" mode".into(), Style::new().fg(&t.muted)),
+            ("   ^P".into(), Style::new().fg(&t.accent).bold()), (" model".into(), Style::new().fg(&t.muted)),
+            ("   ^K".into(), Style::new().fg(&t.accent).bold()), (" sessions".into(), Style::new().fg(&t.muted)),
+            ("   ^N".into(), Style::new().fg(&t.accent).bold()), (" new".into(), Style::new().fg(&t.muted)),
+        ]);
+        let use_art = w >= BIG_LOGO_WIDTH + 4 && h >= BIG_LOGO_HEIGHT + 10;
+        let art_h = if use_art { BIG_LOGO_HEIGHT + 1 } else { 1 };
+        let total = art_h + rows.len();
+        // main welcome shifted slightly lower than center-top (user asked to move it down)

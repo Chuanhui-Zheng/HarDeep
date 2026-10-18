@@ -1544,3 +1544,29 @@ impl TuiApp {
         x = screen.write(x, 0, "  ", Style::new().bg(&t.panel), w);
         let button = " + New session "; let btn_w = string_width(button); let btn_x = w.saturating_sub(2 + btn_w).max(x + 4);
         let title_room = btn_x.saturating_sub(x + 2).max(4);
+        let title = if self.title_auto && self.title == "Untitled session" { "New session" } else if self.title.is_empty() { "New session" } else { &self.title };
+        screen.write(x, 0, &truncate_width(title, title_room), Style::new().fg(&t.text_strong).bg(&t.panel).bold(), title_room);
+        screen.fill_rect(btn_x, 0, btn_w, 1, Style::new().bg(&t.panel_alt));
+        screen.write(btn_x, 0, button, Style::new().fg(&t.text_strong).bg(&t.panel_alt).bold(), btn_w);
+        screen.write(btn_x + 1, 0, "+", Style::new().fg(&t.accent2).bg(&t.panel_alt).bold(), 1);
+        screen.write(0, 1, &"─".repeat(w), Style::new().fg(&t.border).bg(&t.bg), w);
+        // layout
+        let x0 = 2usize; let main_w = w.saturating_sub(4).max(20);
+        let input_display = self.input.replace('\t', "  ");
+        let input_lines = if input_display.is_empty() { vec!["".to_string()] } else { wrap_text(&input_display, main_w.saturating_sub(4)) };
+        let vis_count = input_lines.len().clamp(1, 4);
+        let comp_top = h.saturating_sub(2 + vis_count);
+        let popup_h = if self.popup.is_some() { self.popup.as_ref().map(|p| p.matches.len().min(6) + 2).unwrap_or(0) } else { 0 };
+        let trans_top = 2usize; let trans_h = comp_top.saturating_sub(popup_h + 2).saturating_sub(trans_top).max(1);
+        let runtime_sel = self.selection.clone();
+        if self.transcript.is_empty() && self.streaming.is_none() {
+            self.render_welcome(screen, x0, trans_top, main_w, comp_top.saturating_sub(trans_top).max(1));
+        } else {
+            let lines = self.build_transcript_lines(main_w);
+            let total = lines.len(); let max_scroll = total.saturating_sub(trans_h);
+            let scroll = self.scroll.min(max_scroll);
+            let end = total.saturating_sub(scroll).min(total);
+            let start = end.saturating_sub(trans_h);
+            for (row, line) in lines[start..end].iter().enumerate() {
+                let sy = trans_top + row;
+                if sy >= trans_top + trans_h { break; }

@@ -1452,3 +1452,39 @@ impl TuiApp {
                 cy += 1;
             }
             if let Some(err) = &self.onboarding.error { cy += 1; for line in wrap_text(&format!("! {err}"), cw) { screen.write(cx, cy, &line, Style::new().fg(&t.red).bg(&t.overlay_bg).bold(), cw); cy += 1; } }
+            if self.onboarding.fetching { screen.write(cx, cy + 1, "probing endpoint…", Style::new().fg(&t.gold).bg(&t.overlay_bg), cw); }
+            screen.write(cx, y + h - 2, &truncate_width("↑↓ field · ←→ kind · type to edit · Enter probe/continue · Ctrl+C quit", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+        } else {
+            screen.write(cx, cy, &format!("{} models found — Space toggle · ↑↓ move · Enter save", self.onboarding.models.len()), Style::new().fg(&t.muted).bg(&t.overlay_bg), cw); cy += 2;
+            let max_rows = (h as isize - (cy - y) as isize - 5).max(1) as usize;
+            let start = if self.onboarding.model_index >= max_rows { self.onboarding.model_index + 1 - max_rows } else { 0 };
+            for (i, m) in self.onboarding.models.iter().enumerate().skip(start).take(max_rows) {
+                let selected = self.onboarding.selected.contains(m);
+                let active = i == self.onboarding.model_index;
+                let bg = if active { t.panel_alt.clone() } else { t.overlay_bg.clone() };
+                if active { screen.fill_rect(cx.saturating_sub(1), cy, cw + 2, 1, Style::new().bg(&bg)); }
+                let mark = if selected { "[x]" } else { "[ ]" };
+                screen.write(cx, cy, &format!("{} {mark} {m}", if active { "›" } else { " " }), Style::new().fg(if selected { &t.accent } else { &t.muted }).bg(&bg).bold(), cw);
+                cy += 1;
+            }
+            if let Some(err) = &self.onboarding.error { screen.write(cx, y + h - 4, &truncate_width(&format!("! {err}"), cw), Style::new().fg(&t.red).bg(&t.overlay_bg).bold(), cw); }
+            screen.write(cx, y + h - 2, &truncate_width("↑↓ move · Space select · Enter save models · Esc back", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+        }
+    }
+    fn render_ready(&self, screen: &mut Screen) {
+        let t = screen.theme.clone(); let w = (screen.width.saturating_sub(8)).min(74).max(40); let h = 16;
+        let x = (screen.width.saturating_sub(w)) / 2; let y = (screen.height.saturating_sub(h)) / 2;
+        screen.fill_rect(x, y, w, h, Style::new().bg(&t.panel));
+        screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.panel), Style::new().fg(&t.text).bg(&t.panel), Some(" READY "), Style::new().fg(&t.accent).bg(&t.panel).bold());
+        let cx = x + 3; let cw = w.saturating_sub(6); let mut cy = y + 2;
+        screen.write(cx, cy, "✓ Provider configured", Style::new().fg(&t.green).bg(&t.panel).bold(), cw); cy += 2;
+        if let Some(sel) = &self.selection {
+            screen.write(cx, cy, &truncate_width(&format!("route   {}/{}", sel.provider, sel.model), cw), Style::new().fg(&t.text_strong).bg(&t.panel).bold(), cw); cy += 1;
+            screen.write(cx, cy, &truncate_width(&format!("kind    {} · effort {}", sel.provider_kind, sel.effort), cw), Style::new().fg(&t.muted).bg(&t.panel), cw); cy += 1;
+            screen.write(cx, cy, &truncate_width(&format!("url     {}", sel.base_url), cw), Style::new().fg(&t.muted).bg(&t.panel), cw); cy += 1;
+            screen.write(cx, cy, &format!("window  {} tokens", format_tokens(sel.info.context_window as f64)), Style::new().fg(&t.text).bg(&t.panel), cw); cy += 2;
+        }
+        screen.write(cx, cy, "Press Enter to open the launch screen. Your key is stored in auth.json (0600).", Style::new().fg(&t.muted).bg(&t.panel), cw);
+        screen.write(cx, y + h - 2, "Enter continue · Ctrl+C quit", Style::new().fg(&t.faint).bg(&t.panel), cw);
+    }
+    fn draw_big_logo(&self, screen: &mut Screen, x: usize, y: usize, area_w: usize, theme: &Theme) {

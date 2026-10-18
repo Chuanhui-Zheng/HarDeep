@@ -1598,3 +1598,37 @@ impl TuiApp {
             let yy = box_y + i; let active_line = i == 0;
             screen.write(x0, yy, "▌", Style::new().fg(if active_line && self.overlay.is_none() { &t.accent } else { &t.border }).bg(&t.panel).bold(), 1);
             screen.write(x0 + main_w - 1, yy, "│", Style::new().fg(&t.border).bg(&t.panel), 1);
+            if empty {
+                if i == 0 { screen.write(x0 + 3, yy, "▌", Style::new().fg(&t.accent).bg(&t.panel).bold(), 1); }
+                let placeholder = if self.running { "Queue a follow-up for the next turn…" } else { "Ask anything… \"Fix a failing test or explain this codebase\"" };
+                screen.write(x0 + 4, yy, &truncate_width(placeholder, inner_w.saturating_sub(1)), Style::new().fg(&t.faint).bg(&t.panel), inner_w.saturating_sub(1));
+            } else {
+                let line_idx = if input_lines.len() <= vis_count { i } else { 0 };
+                if let Some(line) = input_lines.get(line_idx.min(input_lines.len().saturating_sub(1))) {
+                    screen.write(x0 + 3, yy, &truncate_width(line, inner_w), Style::new().fg(&t.text_strong).bg(&t.panel), inner_w);
+                }
+                if i == 0 {
+                    let before: String = self.input.chars().take(self.cursor).collect();
+                    let col = string_width(&before.replace('\t', "  ")) % inner_w.max(1);
+                    screen.write((x0 + 3 + col).min(x0 + main_w - 2), yy, "▌", Style::new().fg(&t.accent).bg(&t.panel).bold(), 1);
+                }
+            }
+        }
+        // status bar
+        let hy = h - 1;
+        screen.fill_rect(0, hy, w, 1, Style::new().bg(&t.panel));
+        let mut left = vec![("⇧Tab ".to_string(), Style::new().fg(&t.accent2).bg(&t.panel).bold()), (self.mode.clone(), Style::new().fg(&mode_color(&t, self.mode.as_str())).bg(&t.panel).bold())];
+        if self.running { left.push(("  · working…".into(), Style::new().fg(&t.gold).bg(&t.panel))); }
+        if !self.attachments.is_empty() { left.push((format!("  · {} image(s)", self.attachments.len()), Style::new().fg(&t.accent2).bg(&t.panel))); }
+        if self.running && !self.queue.is_empty() { left.push((format!("  · queue {}", self.queue.len()), Style::new().fg(&t.amber).bg(&t.panel))); }
+        if let Some((msg, tone, _)) = &self.toast { let color = match tone.as_str() { "success" => &t.green, "error" => &t.red, "warning" => &t.amber, "muted" => &t.muted, _ => &t.accent }; left.push((format!("  ● {msg}"), Style::new().fg(color).bg(&t.panel))); }
+        let left_w: usize = left.iter().map(|(s, _)| string_width(s)).sum();
+        let used = self.ledger.as_ref().map(|l| l.used_tokens as f64).unwrap_or(0.0);
+        let window = runtime_sel.as_ref().map(|s| s.info.context_window).filter(|v| *v > 0).or_else(|| self.ledger.as_ref().map(|l| l.window)).unwrap_or(0);
+        let ctx_text = format!("ctx {}/{}", compact_token(used), compact_token(window as f64));
+        let ratio = if window > 0 { (used / window as f64).clamp(0.0, 1.0) } else { 0.0 };
+        let bar_len = if w >= 90 { 10 } else if w >= 70 { 8 } else { 6 };
+        let filled = ((ratio * bar_len as f64).round() as usize).min(bar_len);
+        let route = runtime_sel.as_ref().map(|s| format!("{}/{}", s.provider, s.model)).unwrap_or_else(|| "no provider".into());
+        let effort = runtime_sel.as_ref().map(|s| s.effort.clone()).unwrap_or_else(|| "—".into());
+        let right_max = w.saturating_sub(left_w + 2);

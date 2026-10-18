@@ -1354,3 +1354,32 @@ impl TuiApp {
             "workflows" => { let list = self.host.workflows.lock().unwrap().list(); let lines = if list.is_empty() { vec!["No workflows found.".into()] } else { list.iter().map(|w| format!("{:<14} {:<8} {} step(s)  {}", w.name, w.source, w.steps.len(), w.description)).collect() }; self.overlay = Some(Overlay::Text { title: "WORKFLOWS".into(), lines, scroll: 0 }); }
             "goal" => {
                 if args.is_empty() {
+                    if let Some(id) = self.runtime_id.as_deref() { let g = self.host.goals.get(id).unwrap_or(None); let lines = match g { Some(g) => vec![format!("Goal {} · {}", g.id, g.status), format!("objective: {}", g.objective), format!("turns: {} · tokens: {}", g.turns, g.tokens_used)], None => vec!["No goal for this session.".into()] }; self.overlay = Some(Overlay::Text { title: "GOAL".into(), lines, scroll: 0 }); } }
+                else if let Some(id) = self.runtime_id.clone() { match self.host.goals.set(&id, &args, 0, Some(self.host.config().goals.max_auto_turns)) { Ok(g) => self.toast(&format!("goal set: {}", g.objective), "success"), Err(e) => self.toast(&e.message, "error") } }
+            }
+            "copy" => { let text = self.last_assistant_text(); if text.is_empty() { self.toast("No assistant answer to copy", "warning"); } else { let copied = copy_to_clipboard(&text); self.toast(if copied { "Copied last answer" } else { "Clipboard copy unavailable" }, if copied { "success" } else { "warning" }); } }
+            "export" => { let path = if args.is_empty() { "hardeep-export.md".to_string() } else { args.clone() }; match resolve_inside_workspace(&self.host.cwd, &path, true, "path") { Ok(abs) => { let mut md = format!("# {}\n\n", self.title); for b in &self.transcript { match b { Block::User { text, .. } => md.push_str(&format!("## User\n\n{text}\n\n")), Block::Assistant { text, .. } => md.push_str(&format!("## Assistant\n\n{text}\n\n")), Block::Tool { name, output, .. } => md.push_str(&format!("### Tool {name}\n\n```\n{output}\n```\n\n")), Block::Notice { text, .. } => md.push_str(&format!("> {text}\n\n")), Block::Error { message } => md.push_str(&format!("**Error:** {message}\n\n")) } } match std::fs::write(&abs, md) { Ok(()) => self.toast(&format!("Exported to {}", display_path(&abs, &self.host.cwd)), "success"), Err(e) => self.toast(&format!("Export failed: {e}"), "error") } }, Err(e) => self.toast(&e.message, "error") } }
+            "trust" => { match self.host.trust_current_workspace().await { Ok(_) => self.toast("Workspace trusted", "success"), Err(e) => self.toast(&e.message, "error") } }
+            "update" => { let info = crate::update::check_for_update().await; if info.update_available { self.update_prompt = Some(info); } else { self.toast(&info.message(), "muted"); } }
+            "quit" | "exit" => { self.exited = true; self.exit_code = 0; }
+            _ => {
+                let ext = self.host.extensions();
+                if let Some(p) = ext.prompts.get(&name) { let rendered = crate::runtime::render_prompt_template(&p.template, &args); self.input = rendered; self.cursor = self.input.chars().count(); self.update_popup(); }
+                else { self.toast(&format!("Unknown command: /{name}"), "error"); }
+            }
+        }
+        Ok(())
+    }
+
+    // ── rendering ───────────────────────────────────────────────────────
+    pub fn snapshot(&self, width: usize, height: usize) -> Vec<String> { self.render_screen(width, height).to_lines() }
+    pub fn snapshot_ansi(&self, width: usize, height: usize, mode: &str) -> String { self.render_screen(width, height).to_ansi(mode) }
+    pub fn render_screen(&self, width: usize, height: usize) -> Screen {
+        let mut screen = Screen::new(width, height, &self.theme());
+        match self.screen {
+            ScreenKind::Trust => self.render_trust(&mut screen),
+            ScreenKind::Setup => self.render_setup(&mut screen),
+            ScreenKind::Ready => self.render_ready(&mut screen),
+            ScreenKind::Launch => self.render_launch(&mut screen),
+            ScreenKind::Main => self.render_main(&mut screen),
+        }

@@ -1570,3 +1570,31 @@ impl TuiApp {
             for (row, line) in lines[start..end].iter().enumerate() {
                 let sy = trans_top + row;
                 if sy >= trans_top + trans_h { break; }
+                let mut cx = x0;
+                if let Some(bg) = &line.bg { screen.fill_rect(x0, sy, main_w, 1, Style::new().bg(bg)); }
+                for seg in &line.segs {
+                    if cx >= x0 + main_w { break; }
+                    let room = x0 + main_w - cx;
+                    let text_w = string_width(&seg.text);
+                    if seg.right {
+                        let total_right: usize = line.segs.iter().filter(|s| s.right).map(|s| string_width(&s.text)).sum();
+                        let target = (x0 + main_w).saturating_sub(total_right);
+                        if cx < target { cx = target; }
+                        let _ = text_w;
+                    }
+                    cx = screen.write(cx, sy, &truncate_width(&seg.text, room), seg.style.clone(), room);
+                }
+            }
+            if start > 0 { let tag = format!(" ↑ {start} line{} · PgUp ", if start == 1 { "" } else { "s" }); let tw = string_width(&tag).min(main_w); screen.write(x0 + main_w - tw, trans_top, &truncate_width(&tag, main_w), Style::new().fg(&t.muted).bg(&t.panel_alt), tw); }
+            if scroll > 0 { let tag = format!(" ↓ {} more · PgDn ", scroll); let tw = string_width(&tag).min(main_w); screen.write(x0 + main_w - tw, trans_top + trans_h.saturating_sub(1).max(1), &truncate_width(&tag, main_w), Style::new().fg(&t.muted).bg(&t.panel_alt), tw); }
+        }
+        // composer
+        let box_y = comp_top + 1;
+        screen.write(x0, comp_top, &"─".repeat(main_w), Style::new().fg(&t.border).bg(&t.bg), main_w);
+        screen.fill_rect(x0, box_y, main_w, vis_count, Style::new().bg(&t.panel));
+        let empty = self.input.is_empty();
+        let inner_w = main_w.saturating_sub(4);
+        for i in 0..vis_count {
+            let yy = box_y + i; let active_line = i == 0;
+            screen.write(x0, yy, "▌", Style::new().fg(if active_line && self.overlay.is_none() { &t.accent } else { &t.border }).bg(&t.panel).bold(), 1);
+            screen.write(x0 + main_w - 1, yy, "│", Style::new().fg(&t.border).bg(&t.panel), 1);

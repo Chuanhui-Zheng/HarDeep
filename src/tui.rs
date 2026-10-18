@@ -1513,3 +1513,34 @@ impl TuiApp {
         screen.write(px + 2, box_y + 1, &truncate_width(&info, panel_w.saturating_sub(4)), Style::new().fg(&t.faint).bg(&t.panel), panel_w.saturating_sub(4));
         let inner_w = panel_w.saturating_sub(4);
         if self.input.is_empty() {
+            screen.write(px + 3, box_y + 3, "▌", Style::new().fg(&t.accent).bg(&t.panel).bold(), 1);
+            screen.write(px + 5, box_y + 3, &truncate_width("Ask anything…  Describe a task or ask a question", inner_w.saturating_sub(2)), Style::new().fg(&t.faint).bg(&t.panel).italic(), inner_w.saturating_sub(2));
+        } else {
+            let shown = truncate_width(&self.input.replace('\n', " "), inner_w.saturating_sub(2));
+            screen.write(px + 3, box_y + 3, &shown, Style::new().fg(&t.text_strong).bg(&t.panel), inner_w.saturating_sub(2));
+            let cx = px + 3 + string_width(&self.input.replace('\n', " ").chars().take(self.cursor).collect::<String>());
+            screen.write(cx.min(px + panel_w - 2), box_y + 3, "▌", Style::new().fg(&t.accent).bg(&t.panel).bold(), 1);
+        }
+        y = box_y + box_h + 1;
+        let hints = "Enter start · ⇧Tab mode · / commands · @ files · ^P model · ^K sessions";
+        if y < h.saturating_sub(1) { screen.write(px + panel_w.saturating_sub(string_width(hints).min(panel_w)) / 2, y, &truncate_width(hints, panel_w), Style::new().fg(&t.muted).bg(&t.bg), panel_w); }
+        // bottom edges
+        let home_dir = std::env::var("HOME").unwrap_or_default();
+        let cwd_text = compact_cwd(&self.host.cwd.to_string_lossy(), &home_dir, (w / 2).saturating_sub(4));
+        screen.write(2, h.saturating_sub(1), &format!("⌂ {cwd_text}"), Style::new().fg(&t.faint).bg(&t.bg), w / 2);
+        let ver = format!("v{VERSION} · abyss");
+        screen.write(w.saturating_sub(string_width(&ver) + 2), h.saturating_sub(1), &ver, Style::new().fg(&t.faint).bg(&t.bg), string_width(&ver) + 2);
+    }
+    fn render_main(&self, screen: &mut Screen) {
+        let t = screen.theme.clone(); let w = screen.width; let h = screen.height;
+        if w < 20 || h < 6 { screen.write(0, 0, "terminal too small", Style::new().fg(&t.muted).bg(&t.bg), w); return; }
+        // session bar
+        screen.fill_rect(0, 0, w, 1, Style::new().bg(&t.panel));
+        let mut x = 2;
+        x = screen.write(x, 0, "◉ ", Style::new().fg(&t.accent2).bg(&t.panel).bold(), w);
+        x = screen.write(x, 0, "HAR", Style::new().fg(&t.accent).bg(&t.panel).bold(), w);
+        x = screen.write(x, 0, "⋆", Style::new().fg(&t.gold).bg(&t.panel).bold(), w);
+        x = screen.write(x, 0, "DEEP", Style::new().fg(&t.accent).bg(&t.panel).bold(), w);
+        x = screen.write(x, 0, "  ", Style::new().bg(&t.panel), w);
+        let button = " + New session "; let btn_w = string_width(button); let btn_x = w.saturating_sub(2 + btn_w).max(x + 4);
+        let title_room = btn_x.saturating_sub(x + 2).max(4);

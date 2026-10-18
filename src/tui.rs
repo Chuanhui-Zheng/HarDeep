@@ -1632,3 +1632,40 @@ impl TuiApp {
         let route = runtime_sel.as_ref().map(|s| format!("{}/{}", s.provider, s.model)).unwrap_or_else(|| "no provider".into());
         let effort = runtime_sel.as_ref().map(|s| s.effort.clone()).unwrap_or_else(|| "—".into());
         let right_max = w.saturating_sub(left_w + 2);
+        let show_route = right_max >= string_width(&route) + string_width(&effort) + string_width(&ctx_text) + bar_len + 12;
+        let show_effort = right_max >= string_width(&effort) + string_width(&ctx_text) + bar_len + 10;
+        let show_help = w >= 84;
+        let mut rx = w.saturating_sub(2);
+        let render_right_piece = |screen: &mut Screen, rx: &mut usize, text: &str, style: Style| {
+            let tw = string_width(text); if tw > *rx { return; }
+            *rx -= tw; screen.write(*rx, hy, text, style, tw);
+        };
+        if show_help { let s = " · ? help "; if string_width(s) <= rx { rx -= string_width(s); screen.write(rx, hy, s, Style::new().fg(&t.faint).bg(&t.panel), string_width(s)); } }
+        // bar blocks right-to-left: draw bar first then ctx before it
+        if w >= 60 {
+            let bar_x = rx.saturating_sub(bar_len + 1);
+            let mut bx = bar_x + 1;
+            for i in 0..bar_len { let color = if i < filled { if ratio >= 0.86 { &t.red } else { &t.accent } } else { &t.ctx_bar_empty }; bx = screen.write(bx, hy, "█", Style::new().fg(color).bg(&t.panel), 1); }
+            rx = bar_x;
+        }
+        render_right_piece(screen, &mut rx, &ctx_text, Style::new().fg(if ratio >= 0.86 { &t.red } else { &t.accent }).bg(&t.panel).bold());
+        if show_effort { render_right_piece(screen, &mut rx, " · ", Style::new().fg(&t.faint).bg(&t.panel)); render_right_piece(screen, &mut rx, &effort, Style::new().fg(&t.gold).bg(&t.panel)); }
+        if show_route { render_right_piece(screen, &mut rx, " · ", Style::new().fg(&t.faint).bg(&t.panel)); render_right_piece(screen, &mut rx, &route, Style::new().fg(&t.muted).bg(&t.panel)); }
+        let left_limit = rx.saturating_sub(1).max(x0 + 1);
+        let mut lx = 1usize;
+        for (text, style) in left { if lx >= left_limit { break; } let room = left_limit - lx; lx = screen.write(lx, hy, &truncate_width(&text, room), style, room); }
+        // popup
+        if let Some(popup) = &self.popup { if !popup.matches.is_empty() {
+            let rows = popup.matches.len().min(6); let ph = rows + 2; let py = comp_top.saturating_sub(ph); let pw = main_w.min(86);
+            if py >= 3 {
+                screen.fill_rect(x0, py, pw, ph, Style::new().bg(&t.panel));
+                screen.draw_box(x0, py, pw, ph, Style::new().fg(&t.border_focus).bg(&t.panel), Style::new().fg(&t.text).bg(&t.panel), Some(" COMMANDS "), Style::new().fg(&t.accent).bg(&t.panel).bold());
+                let start = popup.index.saturating_sub(rows / 2).min(popup.matches.len().saturating_sub(rows));
+                for i in 0..rows { let m = &popup.matches[start + i]; let selected = start + i == popup.index; let bg = if selected { t.selection_bg.clone() } else { t.panel.clone() };
+                    if selected { screen.fill_rect(x0 + 1, py + 1 + i, pw - 2, 1, Style::new().bg(&bg)); }
+                    let text = format!(" /{} {}  {}", m.name, m.args, m.description);
+                    screen.write(x0 + 2, py + 1 + i, &truncate_width(&text, pw.saturating_sub(4)), Style::new().fg(if selected { &t.selection_fg } else { &t.text }).bg(&bg).bold(), pw.saturating_sub(4));
+                }
+            }
+        } }
+        // hit region for + New session

@@ -1383,3 +1383,46 @@ impl TuiApp {
             ScreenKind::Launch => self.render_launch(&mut screen),
             ScreenKind::Main => self.render_main(&mut screen),
         }
+        if let Some(info) = &self.update_prompt { self.render_update_prompt(&mut screen, info); }
+        screen
+    }
+    fn render_update_prompt(&self, screen: &mut Screen, info: &UpdateInfo) {
+        let t = screen.theme.clone(); let w = (screen.width.saturating_sub(8)).min(64).max(30); let h = 8;
+        let x = (screen.width.saturating_sub(w)) / 2; let y = (screen.height.saturating_sub(h)) / 2;
+        screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
+        screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(" UPDATE AVAILABLE "), Style::new().fg(&t.accent).bg(&t.overlay_bg).bold());
+        let latest = info.latest.clone().unwrap_or_else(|| "latest".into());
+        screen.write(x + 3, y + 2, &format!("HarDeep {} → {} is ready.", info.current, latest), Style::new().fg(&t.text_strong).bg(&t.overlay_bg).bold(), w - 6);
+        screen.write(x + 3, y + 4, "Update now?  [y] Update   [n] Later", Style::new().fg(&t.accent2).bg(&t.overlay_bg), w - 6);
+        screen.write(x + 3, y + 5, "Choose y to install the new version, n to keep this one.", Style::new().fg(&t.muted).bg(&t.overlay_bg), w - 6);
+        screen.write(x + 3, y + h - 2, "Enter = update · Esc = not now", Style::new().fg(&t.faint).bg(&t.overlay_bg), w - 6);
+    }
+    fn render_trust(&self, screen: &mut Screen) {
+        let t = screen.theme.clone(); let w = (screen.width.saturating_sub(6)).min(86).max(40); let h = (screen.height.saturating_sub(4)).min(26).max(18);
+        let x = (screen.width.saturating_sub(w)) / 2; let y = (screen.height.saturating_sub(h)) / 2;
+        screen.fill_rect(x, y, w, h, Style::new().bg(&t.panel));
+        screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.panel), Style::new().fg(&t.text).bg(&t.panel), Some(" trust gate "), Style::new().fg(&t.accent).bg(&t.panel).bold());
+        let cx = x + 3; let cw = w.saturating_sub(6);
+        let mut cy = y + 2;
+        screen.write(cx, cy, "  ◉  ", Style::new().fg(&t.amber).bg(&t.panel).bold(), cw);
+        screen.write(cx + 12, cy, "H A R ⋆ D E E P", Style::new().fg(&t.accent).bg(&t.panel).bold(), cw.saturating_sub(12)); cy += 1;
+        screen.write(cx + 12, cy, "a DeepSeek-native terminal harness", Style::new().fg(&t.muted).bg(&t.panel), cw.saturating_sub(12)); cy += 1;
+        screen.write(cx + 12, cy, &format!("v{VERSION} · tide-staged context · MIT · Rust"), Style::new().fg(&t.faint).bg(&t.panel), cw.saturating_sub(12)); cy += 3;
+        screen.write(cx, cy, &"─".repeat(cw), Style::new().fg(&t.border).bg(&t.panel), cw); cy += 1;
+        let kv = |screen: &mut Screen, y: &mut usize, label: &str, value: &str| { screen.write(cx, *y, &pad_width(label, 10, "left"), Style::new().fg(&t.faint).bg(&t.panel), 10); screen.write(cx + 11, *y, &truncate_width(value, cw.saturating_sub(11)), Style::new().fg(&t.text).bg(&t.panel), cw.saturating_sub(11)); *y += 1; };
+        kv(screen, &mut cy, "workspace", &self.host.cwd.to_string_lossy());
+        kv(screen, &mut cy, "home", &self.host.home.to_string_lossy());
+        cy += 1;
+        for line in wrap_text("Trusting this folder lets HarDeep read project instructions (HARDEEP.md / AGENTS.md), preferences (theme, tool pack), skills and workflows from .hardeep. It never widens the read-only plan ceiling and never bypasses approval rules or the shell sandbox.", cw) {
+            if cy >= y + h - 7 { break; }
+            screen.write(cx, cy, &line, Style::new().fg(&t.muted).bg(&t.panel), cw); cy += 1;
+        }
+        let choice_y = (cy + 1).max(y + h - 6);
+        for (i, (label, hint)) in [("Trust & continue", "loads project files"), ("Continue untrusted", "read-only plan mode")].iter().enumerate() {
+            let selected = self.onboarding.trust_index == i;
+            screen.write(cx.saturating_sub(1), choice_y + i, if selected { "›" } else { " " }, Style::new().fg(&t.accent).bg(if selected { &t.selection_bg } else { &t.panel }).bold(), 1);
+            screen.write(cx + 1, choice_y + i, &pad_width(&format!("{label}  {hint}"), cw.saturating_sub(3), "left"), Style::new().fg(if selected { &t.selection_fg } else { &t.muted }).bg(if selected { &t.selection_bg } else { &t.panel }).bold(), cw.saturating_sub(3));
+        }
+        screen.write(cx, y + h - 2, &truncate_width("↑↓ choose · Enter confirm · Ctrl+C quit", cw), Style::new().fg(&t.faint).bg(&t.panel), cw);
+    }
+    fn render_setup(&self, screen: &mut Screen) {

@@ -1488,3 +1488,28 @@ impl TuiApp {
         screen.write(cx, y + h - 2, "Enter continue · Ctrl+C quit", Style::new().fg(&t.faint).bg(&t.panel), cw);
     }
     fn draw_big_logo(&self, screen: &mut Screen, x: usize, y: usize, area_w: usize, theme: &Theme) {
+        let rows = big_logo_rows(theme); let left = x + area_w.saturating_sub(BIG_LOGO_WIDTH) / 2;
+        for (r, row) in rows.iter().enumerate() { let mut cx = left; for (text, style) in row { cx = screen.write(cx, y + r, text, style.clone(), BIG_LOGO_WIDTH.saturating_sub(cx.saturating_sub(left))); } }
+    }
+    fn render_launch(&self, screen: &mut Screen) {
+        let t = screen.theme.clone(); let w = screen.width; let h = screen.height;
+        screen.fill(Style::new().bg(&t.bg).fg(&t.text));
+        let panel_w = (w.saturating_sub(8)).min(84).max(36); let px = (w.saturating_sub(panel_w)) / 2;
+        let total = 9 + 1 + 1 + 1 + 5 + 1 + 1; // logo + tagline + info + spacer + box + hints + edges
+        let mut y = ((h.saturating_sub(total)) / 2).max(1);
+        if w >= BIG_LOGO_WIDTH + 4 && h >= 24 {
+            self.draw_big_logo(screen, px, y, panel_w, &t); y += 10;
+        } else {
+            screen.write(px, y, "◉ HAR⋆DEEP", Style::new().fg(&t.accent).bg(&t.bg).bold(), panel_w); y += 2;
+        }
+        let tagline = format!("v{VERSION} · DeepSeek-native terminal harness · MIT");
+        let tx = px + panel_w.saturating_sub(string_width(&tagline)) / 2;
+        screen.write(tx, y, &tagline, Style::new().fg(&t.muted).bg(&t.bg), panel_w); y += 2;
+        // input box
+        let box_h = 5usize; let box_y = y;
+        screen.draw_box(px, box_y, panel_w, box_h, Style::new().fg(&t.border_strong).bg(&t.panel), Style::new().fg(&t.text).bg(&t.panel), None, Style::new());
+        let sel = self.selection.as_ref(); let route = match sel { Some(s) => format!("{}/{}", s.provider, s.model), None => "no provider configured".into() };
+        let info = format!("Build · {route} · {} · {}", sel.map(|s| s.effort.as_str()).unwrap_or("—"), self.mode);
+        screen.write(px + 2, box_y + 1, &truncate_width(&info, panel_w.saturating_sub(4)), Style::new().fg(&t.faint).bg(&t.panel), panel_w.saturating_sub(4));
+        let inner_w = panel_w.saturating_sub(4);
+        if self.input.is_empty() {

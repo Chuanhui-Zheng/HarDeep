@@ -1786,3 +1786,21 @@ impl TuiApp {
                     } else {
                         for line in out_lines.iter().take(max_out) { push(vec![Seg { right: false, text: " ".into(), style: Style::new().bg(&t.tool_bg) }, Seg { right: false, text: "│ ".into(), style: Style::new().fg(status_color).bg(&t.tool_bg) }, Seg { right: false, text: truncate_width(line, w.saturating_sub(4)), style: Style::new().fg(&t.code_text).bg(&t.tool_bg) }], None); }
                         if out_lines.len() > max_out { push(vec![Seg { right: false, text: " ".into(), style: Style::new().bg(&t.tool_bg) }, Seg { right: false, text: "│ ".into(), style: Style::new().fg(status_color).bg(&t.tool_bg) }, Seg { right: false, text: truncate_width(&format!("… {} more line{} · Ctrl+O expands", out_lines.len() - max_out, if out_lines.len() - max_out == 1 { "" } else { "s" }), w.saturating_sub(4)), style: Style::new().fg(&t.faint).bg(&t.tool_bg).italic() }], None); }
+                    }
+                }
+                Block::Notice { tone, text } => {
+                    let color = match tone.as_str() { "success" => &t.green, "warning" => &t.amber, "error" => &t.red, "muted" => &t.muted, _ => &t.accent2 };
+                    for (i, line) in wrap_text(text, w.saturating_sub(4)).iter().enumerate() { push(vec![Seg { right: false, text: format!(" {} {line}", if i == 0 { "◆" } else { " " }), style: Style::new().fg(color).italic() }], None); }
+                }
+                Block::Error { message } => {
+                    let mut segs = vec![Seg { right: false, text: " ▌".into(), style: Style::new().fg(&t.red).bg(&t.error_bg).bold() }, Seg { right: false, text: " ERROR".into(), style: Style::new().fg(&t.red).bg(&t.error_bg).bold() }];
+                    push(segs, Some(t.error_bg.clone()));
+                    for line in wrap_text(message, w.saturating_sub(5)) { segs = vec![Seg { right: false, text: " ▌".into(), style: Style::new().fg(&t.red).bg(&t.error_bg) }, Seg { right: false, text: format!("  {line}"), style: Style::new().fg(&t.error_text).bg(&t.error_bg) }]; push(segs, Some(t.error_bg.clone())); }
+                }
+            }
+            push(vec![], None);
+        }
+        if let Some(s) = &self.streaming {
+            let mut header = vec![Seg { right: false, text: "●".into(), style: Style::new().fg(&t.accent).bold() }, Seg { right: false, text: " HAR".into(), style: Style::new().fg(&t.accent).bold() }, Seg { right: false, text: format!("  {} streaming", spinner(self.tick_count)), style: Style::new().fg(&t.muted) }];
+            push(header.clone(), None);
+            if !s.reasoning.is_empty() { let last = s.reasoning.lines().last().unwrap_or(""); push(vec![Seg { right: false, text: "⋯ thinking".into(), style: Style::new().fg(&t.accent2).italic() }, Seg { right: false, text: format!("  {}", truncate_width(last, w.saturating_sub(18))), style: Style::new().fg(&t.muted).italic() }], None); }

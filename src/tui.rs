@@ -1951,3 +1951,19 @@ impl TuiApp {
         }
     }
 }
+#[derive(Clone)]
+struct Seg { text: String, style: Style, right: bool }
+impl Seg { fn plain(text: String) -> Self { Self { text, style: Style::new(), right: false } }
+}
+struct TLine { segs: Vec<Seg>, bg: Option<String> }
+fn format_markdown_lines(text: &str, width: usize, t: &Theme) -> Vec<(Vec<Seg>, Option<String>)> {
+    let width = width.max(8); let mut out = Vec::new(); let mut in_code = false;
+    for raw in text.split('\n') {
+        let line = raw.trim_end_matches('\r');
+        if line.trim_start().starts_with("```") { in_code = !in_code; continue; }
+        if in_code {
+            for chunk in wrap_code_line(line, width.saturating_sub(2)) { out.push((vec![Seg { right: false, text: format!("  {chunk}"), style: Style::new().fg(&t.code_text).bg(&t.code_bg) }], Some(t.code_bg.clone()))); }
+            continue;
+        }
+        let trimmed = line.trim_end();
+        if trimmed.is_empty() { out.push((vec![], None)); continue; }

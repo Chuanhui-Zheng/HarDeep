@@ -1697,3 +1697,16 @@ impl TuiApp {
         let art_h = if use_art { BIG_LOGO_HEIGHT + 1 } else { 1 };
         let total = art_h + rows.len();
         // main welcome shifted slightly lower than center-top (user asked to move it down)
+        let start_y = y + ((h.saturating_sub(total)) as f64 * 0.55).floor() as usize;
+        let mut cy = start_y;
+        if use_art { self.draw_big_logo(screen, x, cy, w, &t); cy += art_h; }
+        else { let brand = "◉ HAR⋆DEEP"; screen.write(x + w.saturating_sub(string_width(brand)) / 2, cy, brand, Style::new().fg(&t.accent).bg(&t.bg).bold(), w); cy += 1; }
+        for row in rows {
+            if cy >= y + h { break; }
+            let total_w: usize = row.iter().map(|(s, _)| string_width(s)).sum();
+            let mut cx = x + w.saturating_sub(total_w) / 2;
+            for (text, style) in row { if cx >= x + w { break; } let room = x + w - cx; cx = screen.write(cx, cy, &truncate_width(&text, room), style, room); }
+            cy += 1;
+        }
+    }
+    fn build_transcript_lines(&self, width: usize) -> Vec<TLine> {

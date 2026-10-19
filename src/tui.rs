@@ -1927,3 +1927,27 @@ impl TuiApp {
                     cy += 1;
                 }
                 if let Some(msg) = message { screen.write(cx, y + h - 4, &truncate_width(msg, cw), Style::new().fg(&t.green).bg(&t.overlay_bg), cw); }
+                screen.write(cx, y + h - 2, &truncate_width("↑↓ switch · Enter resume · n new · f fork · a archive · d delete · / search · Esc close", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+            }
+            Overlay::Text { title, lines, scroll } => {
+                let w = (sw.saturating_sub(6)).min(100).max(48); let h = (sh.saturating_sub(4)).min(28).max(12);
+                let x = (sw.saturating_sub(w)) / 2; let y = (sh.saturating_sub(h)) / 2;
+                screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
+                screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(&format!(" {title} ")), Style::new().fg(&t.accent).bg(&t.overlay_bg).bold());
+                let cx = x + 2; let cw = w.saturating_sub(4); let rows = h.saturating_sub(4);
+                for (i, line) in lines.iter().skip(*scroll).take(rows).enumerate() { screen.write(cx, y + 2 + i, &truncate_width(line, cw), Style::new().fg(&t.text).bg(&t.overlay_bg), cw); }
+                screen.write(cx, y + h - 2, &truncate_width("↑↓ scroll · Esc close", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+            }
+            Overlay::Help { scroll } => {
+                let w = (sw.saturating_sub(6)).min(96).max(48); let h = (sh.saturating_sub(4)).min(28).max(12);
+                let x = (sw.saturating_sub(w)) / 2; let y = (sh.saturating_sub(h)) / 2;
+                screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
+                screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(" HELP "), Style::new().fg(&t.accent).bg(&t.overlay_bg).bold());
+                let lines = help_lines();
+                let cx = x + 2; let cw = w.saturating_sub(4); let rows = h.saturating_sub(4);
+                for (i, line) in lines.iter().skip(*scroll).take(rows).enumerate() { screen.write(cx, y + 2 + i, &truncate_width(line, cw), Style::new().fg(&t.text).bg(&t.overlay_bg), cw); }
+                screen.write(cx, y + h - 2, &truncate_width("↑↓ scroll · Esc close", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+            }
+        }
+    }
+}

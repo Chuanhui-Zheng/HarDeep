@@ -1902,3 +1902,28 @@ impl TuiApp {
                 screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(title), Style::new().fg(&t.accent).bg(&t.overlay_bg).bold());
                 let cx = x + 3; let cw = w.saturating_sub(6);
                 if let SessionMode::ConfirmDelete { id, title: stitle, choice } = mode {
+                    screen.write(cx, y + 3, &truncate_width(&format!("Delete session \"{stitle}\"?"), cw), Style::new().fg(&t.text_strong).bg(&t.overlay_bg).bold(), cw);
+                    screen.write(cx, y + 4, &truncate_width(&format!("{id} and its transcript will be removed permanently."), cw), Style::new().fg(&t.muted).bg(&t.overlay_bg), cw);
+                    for (i, opt) in ["Cancel".to_string(), format!("Delete {}", id.chars().take(14).collect::<String>())].iter().enumerate() {
+                        let selected = *choice == i; let bg = if selected { t.selection_bg.clone() } else { t.overlay_bg.clone() };
+                        if selected { screen.fill_rect(cx - 1, y + 7 + i, cw + 2, 1, Style::new().bg(&bg)); }
+                        screen.write(cx, y + 7 + i, &format!("{} {}", if selected { "›" } else { " " }, opt), Style::new().fg(if selected { &t.selection_fg } else if i == 1 { &t.red } else { &t.text }).bg(&bg).bold(), cw);
+                    }
+                    screen.write(cx, y + h - 2, &truncate_width("Enter confirm deletion · Esc cancel · ↑↓ choose", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+                    return;
+                }
+                let searching = matches!(mode, SessionMode::Search);
+                let search_line = format!("Search: {} {}", query, if searching { "▌" } else { "  (press / to search)" });
+                screen.write(cx, y + 2, &truncate_width(&search_line, cw), Style::new().fg(if searching { &t.accent } else { &t.muted }).bg(&t.overlay_bg), cw);
+                let mut cy = y + 4; let rows = h.saturating_sub(8).max(1); let start = if *index >= rows { *index + 1 - rows } else { 0 };
+                if entries.is_empty() { screen.write(cx, cy, "No sessions in this workspace.", Style::new().fg(&t.muted).bg(&t.overlay_bg), cw); }
+                for (i, m) in entries.iter().enumerate().skip(start).take(rows) {
+                    let selected = i == *index; let bg = if selected { t.selection_bg.clone() } else { t.overlay_bg.clone() };
+                    if selected { screen.fill_rect(cx - 1, cy, cw + 2, 1, Style::new().bg(&bg)); }
+                    let current = self.runtime_id.as_deref() == Some(m.id.as_str());
+                    let time = m.updated_at.replace('T', " ").chars().take(16).collect::<String>();
+                    let line = format!(" {} {} · {} · {}/{} · {}", if current { "●" } else { "○" }, m.id, time, m.provider, m.model, m.title);
+                    screen.write(cx, cy, &truncate_width(&line, cw), Style::new().fg(if selected { &t.selection_fg } else { &t.text }).bg(&bg), cw);
+                    cy += 1;
+                }
+                if let Some(msg) = message { screen.write(cx, y + h - 4, &truncate_width(msg, cw), Style::new().fg(&t.green).bg(&t.overlay_bg), cw); }

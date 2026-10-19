@@ -1836,3 +1836,35 @@ impl TuiApp {
                     cy += 1;
                 }
                 if let Some(msg) = message { screen.write(cx, cy + 1, &truncate_width(msg, cw), Style::new().fg(&t.green).bg(&t.overlay_bg), cw); }
+                screen.write(cx, y + h - 2, &truncate_width("↑↓ select · Enter edit · a add · f fetch models · d delete · Esc close", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+            }
+            Overlay::ProviderEdit { edit, message } => {
+                let w = (sw.saturating_sub(8)).min(84).max(46); let h = 17.min(sh.saturating_sub(2));
+                let x = (sw.saturating_sub(w)) / 2; let y = (sh.saturating_sub(h)) / 2;
+                screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
+                screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(if edit.id.is_some() { " EDIT PROVIDER " } else { " ADD PROVIDER " }), Style::new().fg(&t.accent).bg(&t.overlay_bg).bold());
+                let cx = x + 3; let cw = w.saturating_sub(6); let mut cy = y + 2;
+                let fields = [("kind", format!("‹ {} ›", provider_kind_label(&edit.kind))), ("base URL", edit.base_url.clone()), ("api key", if edit.api_key.is_empty() { String::new() } else { "•".repeat(edit.api_key.chars().count().min(56)) })];
+                for (i, (label, value)) in fields.iter().enumerate() {
+                    let active = edit.field == i; let bg = if active { t.panel_alt.clone() } else { t.overlay_bg.clone() };
+                    if active { screen.fill_rect(cx - 1, cy, cw + 2, 1, Style::new().bg(&bg)); }
+                    screen.write(cx, cy, &format!("{} {}", if active { "›" } else { " " }, pad_width(label, 9, "left")), Style::new().fg(if active { &t.accent } else { &t.muted }).bg(&bg).bold(), 12);
+                    let shown = if value.is_empty() && i > 0 { if i == 1 { "https://…".into() } else { "paste API key (leave blank to keep existing)".into() } } else { value.clone() };
+                    screen.write(cx + 13, cy, &truncate_width(&shown, cw.saturating_sub(14)), Style::new().fg(if value.is_empty() && i > 0 { &t.faint } else if active { &t.text_strong } else { &t.text }).bg(&bg).italic(), cw.saturating_sub(14));
+                    cy += 1;
+                }
+                cy += 1;
+                screen.write(cx, cy, &format!("models: {}", if edit.models.is_empty() { "(fetched on save / press f)".into() } else { edit.models.join(", ") }), Style::new().fg(&t.muted).bg(&t.overlay_bg), cw); cy += 2;
+                if let Some(m) = message.as_ref().or(edit.message.as_ref()) { for line in wrap_text(&format!("! {m}"), cw) { screen.write(cx, cy, &line, Style::new().fg(&t.red).bg(&t.overlay_bg), cw); cy += 1; } }
+                screen.write(cx, y + h - 2, &truncate_width("↑↓ field · ←→ kind · Enter save · Esc cancel", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+            }
+            Overlay::ProviderConfirmDelete { id, index } => {
+                let w = (sw.saturating_sub(6)).min(72).max(44); let h = 10.min(sh.saturating_sub(2));
+                let x = (sw.saturating_sub(w)) / 2; let y = (sh.saturating_sub(h)) / 2;
+                screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
+                screen.draw_box(x, y, w, h, Style::new().fg(&t.red).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(" REMOVE PROVIDER "), Style::new().fg(&t.red).bg(&t.overlay_bg).bold());
+                let cx = x + 3; let cw = w.saturating_sub(6);
+                screen.write(cx, y + 2, &truncate_width(&format!("Remove provider \"{id}\"?"), cw), Style::new().fg(&t.text_strong).bg(&t.overlay_bg).bold(), cw);
+                screen.write(cx, y + 3, &truncate_width("Its saved API key and model list will be removed.", cw), Style::new().fg(&t.muted).bg(&t.overlay_bg), cw);
+                let opts = ["Cancel".to_string(), format!("Remove {id}")];
+                for (i, opt) in opts.iter().enumerate() {

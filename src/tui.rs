@@ -1868,3 +1868,20 @@ impl TuiApp {
                 screen.write(cx, y + 3, &truncate_width("Its saved API key and model list will be removed.", cw), Style::new().fg(&t.muted).bg(&t.overlay_bg), cw);
                 let opts = ["Cancel".to_string(), format!("Remove {id}")];
                 for (i, opt) in opts.iter().enumerate() {
+                    let selected = *index == i; let bg = if selected { t.selection_bg.clone() } else { t.overlay_bg.clone() };
+                    if selected { screen.fill_rect(cx - 1, y + 5 + i, cw + 2, 1, Style::new().bg(&bg)); }
+                    screen.write(cx, y + 5 + i, &format!("{} {}", if selected { "›" } else { " " }, opt), Style::new().fg(if selected { &t.selection_fg } else if i == 1 { &t.red } else { &t.text }).bg(&bg).bold(), cw);
+                }
+                screen.write(cx, y + h - 2, &truncate_width("Enter confirm removal · Esc cancel · ↑↓ choose", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+            }
+            Overlay::Model { index, entries, effort, message, .. } => {
+                let w = (sw.saturating_sub(6)).min(86).max(46); let h = (entries.len().min(12) + 8).max(12).min(sh.saturating_sub(2));
+                let x = (sw.saturating_sub(w)) / 2; let y = (sh.saturating_sub(h)) / 2;
+                screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
+                screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(" MODEL DECK "), Style::new().fg(&t.accent).bg(&t.overlay_bg).bold());
+                let cx = x + 2; let cw = w.saturating_sub(4); let mut cy = y + 2;
+                if entries.is_empty() { screen.write(cx, cy, "No models configured — add a provider with /provider.", Style::new().fg(&t.warning_text).bg(&t.overlay_bg), cw); }
+                for (i, (p, m)) in entries.iter().enumerate() {
+                    if i >= 12 { break; }
+                    let selected = i == *index; let bg = if selected { t.selection_bg.clone() } else { t.overlay_bg.clone() };
+                    if selected { screen.fill_rect(cx - 1, cy, cw + 2, 1, Style::new().bg(&bg)); }

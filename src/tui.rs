@@ -1885,3 +1885,20 @@ impl TuiApp {
                     if i >= 12 { break; }
                     let selected = i == *index; let bg = if selected { t.selection_bg.clone() } else { t.overlay_bg.clone() };
                     if selected { screen.fill_rect(cx - 1, cy, cw + 2, 1, Style::new().bg(&bg)); }
+                    let current = self.selection.as_ref().map(|s| s.provider == *p && s.model == *m).unwrap_or(false);
+                    let info = infer_model_info(p, m, Some(&self.host.config()));
+                    let line = format!(" {} {}/{}  ·  {} ctx · effort {}{}", if current { "●" } else { "○" }, p, m, format_tokens(info.context_window as f64), effort, if selected { "  ←" } else { "" });
+                    screen.write(cx, cy, &truncate_width(&line, cw), Style::new().fg(if selected { &t.selection_fg } else { &t.text }).bg(&bg).bold(), cw);
+                    cy += 1;
+                }
+                if let Some(msg) = message { screen.write(cx, y + h - 4, &truncate_width(msg, cw), Style::new().fg(&t.red).bg(&t.overlay_bg), cw); }
+                screen.write(cx, y + h - 2, &truncate_width("↑↓ model · e cycle effort · Enter switch · Esc close", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+            }
+            Overlay::Sessions { index, query, mode, entries, message } => {
+                let w = (sw.saturating_sub(6)).min(94).max(52); let h = (sh.saturating_sub(4)).min(26).max(14);
+                let x = (sw.saturating_sub(w)) / 2; let y = (sh.saturating_sub(h)) / 2;
+                screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
+                let title = match mode { SessionMode::ConfirmDelete { .. } => " DELETE SESSION ", _ => " SESSIONS " };
+                screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(title), Style::new().fg(&t.accent).bg(&t.overlay_bg).bold());
+                let cx = x + 3; let cw = w.saturating_sub(6);
+                if let SessionMode::ConfirmDelete { id, title: stitle, choice } = mode {

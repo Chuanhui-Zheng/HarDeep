@@ -1804,3 +1804,35 @@ impl TuiApp {
             let mut header = vec![Seg { right: false, text: "●".into(), style: Style::new().fg(&t.accent).bold() }, Seg { right: false, text: " HAR".into(), style: Style::new().fg(&t.accent).bold() }, Seg { right: false, text: format!("  {} streaming", spinner(self.tick_count)), style: Style::new().fg(&t.muted) }];
             push(header.clone(), None);
             if !s.reasoning.is_empty() { let last = s.reasoning.lines().last().unwrap_or(""); push(vec![Seg { right: false, text: "⋯ thinking".into(), style: Style::new().fg(&t.accent2).italic() }, Seg { right: false, text: format!("  {}", truncate_width(last, w.saturating_sub(18))), style: Style::new().fg(&t.muted).italic() }], None); }
+            if s.text.is_empty() { push(vec![Seg { right: false, text: "  ".into(), style: Style::new() }, Seg { right: false, text: "▌".into(), style: Style::new().fg(&t.accent).bold() }], None); }
+            else {
+                let md = format_markdown_lines(&s.text, w.saturating_sub(4), &t);
+                let n = md.len();
+                for (i, (segs, bg)) in md.into_iter().enumerate() { let mut all = vec![Seg { right: false, text: "  ".into(), style: Style::new() }]; all.extend(segs); if i + 1 == n { all.push(Seg { right: false, text: "▌".into(), style: Style::new().fg(&t.accent).bold() }); } push(all, bg); }
+            }
+            header.clear();
+        }
+        while lines.last().map(|l| l.segs.is_empty() && l.bg.is_none()).unwrap_or(false) { lines.pop(); }
+        lines
+    }
+    fn render_overlay(&self, screen: &mut Screen, overlay: &Overlay) {
+        let t = screen.theme.clone(); let sw = screen.width; let sh = screen.height;
+        match overlay {
+            Overlay::ProviderList { index, message } => {
+                let cfg = self.host.config(); let rows: Vec<&ProviderConfig> = cfg.providers.values().collect();
+                let w = (sw.saturating_sub(6)).min(92).max(50); let h = (rows.len().min(12) + 8).max(12).min(sh.saturating_sub(2));
+                let x = (sw.saturating_sub(w)) / 2; let y = (sh.saturating_sub(h)) / 2;
+                screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
+                screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(" PROVIDERS "), Style::new().fg(&t.accent).bg(&t.overlay_bg).bold());
+                let cx = x + 2; let cw = w.saturating_sub(4); let mut cy = y + 2;
+                if rows.is_empty() { screen.write(cx, cy, "No providers configured. Press a to add one.", Style::new().fg(&t.muted).bg(&t.overlay_bg), cw); }
+                for (i, (id, p)) in cfg.providers.iter().enumerate() {
+                    if i >= 12 { break; }
+                    let selected = i == *index; let bg = if selected { t.selection_bg.clone() } else { t.overlay_bg.clone() };
+                    if selected { screen.fill_rect(cx - 1, cy, cw + 2, 1, Style::new().bg(&bg)); }
+                    let active = if *id == cfg.provider { "●" } else { "○" };
+                    let line = format!(" {active} {:<14} {:<22} {:<36} {} model(s)", id, p.kind, p.base_url, p.models.len());
+                    screen.write(cx, cy, &truncate_width(&line, cw), Style::new().fg(if selected { &t.selection_fg } else { &t.text }).bg(&bg).bold(), cw);
+                    cy += 1;
+                }
+                if let Some(msg) = message { screen.write(cx, cy + 1, &truncate_width(msg, cw), Style::new().fg(&t.green).bg(&t.overlay_bg), cw); }

@@ -1710,3 +1710,42 @@ impl TuiApp {
         }
     }
     fn build_transcript_lines(&self, width: usize) -> Vec<TLine> {
+        let t = self.theme(); let w = width.max(28); let mut lines: Vec<TLine> = Vec::new();
+        let mut push = |segs: Vec<Seg>, bg: Option<String>| lines.push(TLine { segs, bg });
+        for block in &self.transcript {
+            match block {
+                Block::User { text, clock, images } => {
+                    let bubble_w = ((w as f64 * 0.72) as usize).clamp(24, w.saturating_sub(2));
+                    let label = format!("YOU{} {}", clock.as_ref().map(|c| format!(" · {c}")).unwrap_or_default(), if *images > 0 { format!(" · {images} image{}", if *images == 1 { "" } else { "s" }) } else { String::new() });
+                    let lw = string_width(&label).min(bubble_w - 2);
+                    let header_pad = w.saturating_sub(lw + 1);
+                    let mut hsegs = Vec::new(); if header_pad > 0 { hsegs.push(Seg::plain(" ".repeat(header_pad))); }
+                    hsegs.push(Seg { right: false, text: truncate_width(&label, lw), style: Style::new().fg(&t.user_label).bold() });
+                    hsegs.push(Seg { right: false, text: "▌".into(), style: Style::new().fg(&t.user_label).bold() });
+                    push(hsegs, None);
+                    for line in wrap_text(text, bubble_w.saturating_sub(4).max(4)) {
+                        let text_w = string_width(&line).min(bubble_w.saturating_sub(4));
+                        let pad = bubble_w.saturating_sub(text_w + 2);
+                        let left = w.saturating_sub(bubble_w);
+                        let mut segs = Vec::new();
+                        if left > 0 { segs.push(Seg::plain(" ".repeat(left))); }
+                        segs.push(Seg { right: false, text: format!("  {line}{}", " ".repeat(pad)), style: Style::new().fg(&t.text).bg(&t.user_bg) });
+                        segs.push(Seg { right: false, text: "▌".into(), style: Style::new().fg(&t.user_label).bg(&t.user_bg).bold() });
+                        push(segs, None);
+                    }
+                }
+                Block::Assistant { text, reasoning, latency_ms, ttft_ms, usage, .. } => {
+                    let mut header = vec![Seg { right: false, text: "●".into(), style: Style::new().fg(&t.assistant_label).bold() }, Seg { right: false, text: " HAR".into(), style: Style::new().fg(&t.assistant_label).bold() }];
+                    let mut meta = Vec::new(); if let Some(l) = latency_ms { meta.push(format_duration(*l as f64)); } if let Some(tt) = ttft_ms { meta.push(format!("ttft {}", format_duration(*tt as f64))); }
+                    if let Some(u) = usage { meta.push(format!("{} in / {} out", format_tokens(u.input_tokens as f64), format_tokens(u.output_tokens as f64))); }
+                    if !meta.is_empty() { header.push(Seg { right: false, text: format!("  · {}", meta.join(" · ")), style: Style::new().fg(&t.faint) }); }
+                    push(header, None);
+                    if !reasoning.is_empty() {
+                        let rtok = estimate_tokens(reasoning);
+                        let summary = format!("reasoned · {rtok} tok{}", latency_ms.map(|l| format!(" · {}", format_duration(l as f64))).unwrap_or_default());
+                        push(vec![Seg { right: false, text: "⋯ thinking".into(), style: Style::new().fg(&t.accent2).italic() }, Seg { right: false, text: format!("  {summary}"), style: Style::new().fg(&t.muted).italic() }], None);
+                    }
+                    for md in format_markdown_lines(text, w.saturating_sub(4), &t) {
+                        let mut segs = vec![Seg { right: false, text: "  ".into(), style: Style::new() }]; segs.extend(md.0); push(segs, md.1);
+                    }
+                    // stats box at the end of every assistant reply

@@ -1749,3 +1749,40 @@ impl TuiApp {
                         let mut segs = vec![Seg { right: false, text: "  ".into(), style: Style::new() }]; segs.extend(md.0); push(segs, md.1);
                     }
                     // stats box at the end of every assistant reply
+                    let (inp, out) = usage.as_ref().map(|u| (u.input_tokens, u.output_tokens)).unwrap_or((0, 0));
+                    let has_usage = usage.is_some();
+                    let tk_s = if has_usage { let secs = latency_ms.map(|l| l as f64 / 1000.0).filter(|s| *s > 0.0).unwrap_or(0.001); format!("{:.1}", out as f64 / secs) } else { "—".into() };
+                    let stat = format!(" input {} tok · output {} tok · {} tk/s ", if has_usage { inp.to_string() } else { "—".into() }, if has_usage { out.to_string() } else { "—".into() }, tk_s);
+                    let box_w = string_width(&stat).min(w.saturating_sub(2)).max(18);
+                    let stat_text = truncate_width(&stat, box_w);
+                    let border_style = Style::new().fg(&t.stat_box_border);
+                    let mut top = String::from(" ┌"); top.push_str(&"─".repeat(box_w)); top.push('┐');
+                    let mut bottom = String::from(" └"); bottom.push_str(&"─".repeat(box_w)); bottom.push('┘');
+                    push(vec![Seg { right: false, text: top, style: border_style.clone() }], None);
+                    push(vec![Seg { right: false, text: " │".into(), style: border_style.clone() }, Seg { right: false, text: pad_width(&stat_text, box_w, "left"), style: Style::new().fg(&t.text_strong).bg(&t.stat_box_bg).bold() }, Seg { right: false, text: "│".into(), style: border_style.clone() }], None);
+                    push(vec![Seg { right: false, text: bottom, style: border_style }], None);
+                }
+                Block::Tool { name, args_summary, output, status, duration_ms, started_at, expanded, .. } => {
+                    let running = status == "running";
+                    let status_color = if running { &t.accent2 } else if status == "done" { &t.green } else if status == "aborted" { &t.amber } else { &t.red };
+                    let glyph = if running { spinner(self.tick_count) } else if status == "done" { "✓" } else if status == "aborted" { "■" } else { "✗" };
+                    let meta = if running { format!("running {}", format_duration((self.now_ms().saturating_sub(*started_at)) as f64)) } else { duration_ms.map(|d| format_duration(d as f64)).unwrap_or_default() };
+                    let left = format!(" {glyph} {name}");
+                    let room = w.saturating_sub(string_width(&left) + string_width(&meta) + 3);
+                    let args = truncate_width(args_summary, room.max(4));
+                    let text = format!("{left}  {args}");
+                    let full = pad_width(&format!("{text} {meta}"), w, "left");
+                    let mut segs = vec![Seg { right: false, text: format!(" {}", glyph), style: Style::new().fg(status_color).bg(&t.tool_header_bg).bold() }, Seg { right: false, text: format!(" {name}"), style: Style::new().fg(&t.text_strong).bg(&t.tool_header_bg).bold() }];
+                    if !args.is_empty() { segs.push(Seg { right: false, text: format!("  {args}"), style: Style::new().fg(&t.muted).bg(&t.tool_header_bg) }); }
+                    if !meta.is_empty() { let gap = w.saturating_sub(segs.iter().map(|s| string_width(&s.text)).sum::<usize>() + string_width(&meta) + 1).max(1); segs.push(Seg { right: false, text: format!("{}{meta} ", " ".repeat(gap)), style: Style::new().fg(&t.faint).bg(&t.tool_header_bg) }); } else { let gap = w.saturating_sub(segs.iter().map(|s| string_width(&s.text)).sum::<usize>()); if gap > 0 { segs.push(Seg { right: false, text: " ".repeat(gap), style: Style::new().bg(&t.tool_header_bg) }); } }
+                    let _ = full;
+                    push(segs, None);
+                    let out_clean = strip_ansi(output);
+                    let out_lines: Vec<&str> = out_clean.lines().collect();
+                    let max_out = if self.expand_all || *expanded { 16 } else { 5 };
+                    if out_lines.is_empty() {
+                        let msg = if running { format!("{} working…", spinner(self.tick_count)) } else { "(no output)".into() };
+                        push(vec![Seg { right: false, text: " ".into(), style: Style::new().bg(&t.tool_bg) }, Seg { right: false, text: "│ ".into(), style: Style::new().fg(status_color).bg(&t.tool_bg) }, Seg { right: false, text: format!("{msg}"), style: Style::new().fg(&t.muted).bg(&t.tool_bg).italic() }], None);
+                    } else {
+                        for line in out_lines.iter().take(max_out) { push(vec![Seg { right: false, text: " ".into(), style: Style::new().bg(&t.tool_bg) }, Seg { right: false, text: "│ ".into(), style: Style::new().fg(status_color).bg(&t.tool_bg) }, Seg { right: false, text: truncate_width(line, w.saturating_sub(4)), style: Style::new().fg(&t.code_text).bg(&t.tool_bg) }], None); }
+                        if out_lines.len() > max_out { push(vec![Seg { right: false, text: " ".into(), style: Style::new().bg(&t.tool_bg) }, Seg { right: false, text: "│ ".into(), style: Style::new().fg(status_color).bg(&t.tool_bg) }, Seg { right: false, text: truncate_width(&format!("… {} more line{} · Ctrl+O expands", out_lines.len() - max_out, if out_lines.len() - max_out == 1 { "" } else { "s" }), w.saturating_sub(4)), style: Style::new().fg(&t.faint).bg(&t.tool_bg).italic() }], None); }

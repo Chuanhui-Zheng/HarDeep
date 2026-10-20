@@ -2091,3 +2091,40 @@ fn transcript_from_messages(messages: &[Message], stats: &Value) -> Vec<Block> {
                 let args_summary = summarize_tool_args(&name, &args_val);
                 let mut match_idx = None;
                 for (idx, (id, pname, _)) in pending.iter().enumerate() { if !used[idx] && !call.id.is_empty() && id == &call.id { match_idx = Some(idx); break; } }
+                if match_idx.is_none() { for (idx, (_, pname, _)) in pending.iter().enumerate() { if !used[idx] && (pname == &name || pname.is_empty()) { match_idx = Some(idx); break; } } }
+                let (output, status) = if let Some(idx) = match_idx { used[idx] = true; let out = pending[idx].2.clone(); let ok = !out.trim_start().starts_with("Error:"); (out, if ok { "done".into() } else { "failed".into() }) } else { ("[no tool result was recorded]".into(), "failed".into()) };
+                seq += 1;
+                blocks.push(Block::Tool { id: format!("resumed_{seq}_{}", call.id), name, args_summary, output, status, duration_ms: None, started_at: 0, expanded: false });
+            }
+            for (idx, (id, name, output)) in pending.into_iter().enumerate() { if used[idx] { continue; } seq += 1; let status = if output.trim_start().starts_with("Error:") { "failed" } else { "done" }; blocks.push(Block::Tool { id: format!("resumed_{seq}_{id}"), name, args_summary: String::new(), output, status: status.into(), duration_ms: None, started_at: 0, expanded: false }); }
+            continue;
+        }
+        if m.role == "tool" {
+            seq += 1; let output = m.text(); let name = m.name.clone().unwrap_or_else(|| "tool".into()); let status = if output.trim_start().starts_with("Error:") { "failed" } else { "done" };
+            blocks.push(Block::Tool { id: format!("resumed_{seq}_{}", m.tool_call_id.clone().unwrap_or_default()), name, args_summary: String::new(), output, status: status.into(), duration_ms: None, started_at: 0, expanded: false });
+        }
+        i += 1;
+    }
+    blocks
+}
+fn copy_to_clipboard(text: &str) -> bool {
+    #[cfg(target_os = "macos")] let (cmd, args): (&str, Vec<&str>) = ("pbcopy", vec![]);
+    #[cfg(target_os = "linux")] let (cmd, args): (&str, Vec<&str>) = ("wl-copy", vec![]);
+    #[cfg(target_os = "windows")] let (cmd, args): (&str, Vec<&str>) = ("clip", vec![]);
+    let Ok(mut child) = std::process::Command::new(cmd).args(&args).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() else { return false; };
+    if let Some(mut stdin) = child.stdin.take() { let _ = stdin.write_all(text.as_bytes()); }
+    child.wait().map(|s| s.success()).unwrap_or(false)
+}
+
+// Giant logo (original 63-column block wordmark)
+const GLYPHS: [[&str; 9]; 8] = [
+    ["█     █", "█     █", "█     █", "███████", "███████", "█     █", "█     █", "█     █", "█     █"],
+    [" █████ ", "██   ██", "█     █", "█     █", "███████", "███████", "█     █", "█     █", "█     █"],
+    ["██████ ", "█     █", "█     █", "█     █", "██████ ", "█  █   ", "█   █  ", "█    █ ", "█     █"],
+    ["   █   ", " █ █ █ ", "  ███  ", "███████", "  ███  ", " █ █ █ ", "   █   ", "       ", "       "],
+    ["██████ ", "█     █", "█     █", "█     █", "█     █", "█     █", "█     █", "█     █", "██████ "],
+    ["███████", "█     █", "█      ", "██████ ", "█     █", "█      ", "█      ", "█     █", "███████"],
+    ["███████", "█     █", "█      ", "██████ ", "█     █", "█      ", "█      ", "█     █", "███████"],
+    ["██████ ", "█     █", "█     █", "██████ ", "█      ", "█      ", "█      ", "█      ", "█      "],
+];
+pub const BIG_LOGO_WIDTH: usize = 8 * 7 + 7;

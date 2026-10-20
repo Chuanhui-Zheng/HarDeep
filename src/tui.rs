@@ -2042,3 +2042,52 @@ fn summarize_tool_args(name: &str, args: &Value) -> String {
         "list_dir" => if s("path").is_empty() { ".".into() } else { s("path").into() },
         "evidence_recall" => format!("{}{}", s("id"), if s("query").is_empty() { String::new() } else { format!(" · /{}/", clip(s("query"), 40)) }),
         "update_plan" => format!("{} steps", args.get("items").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0)),
+        "memory_write" => format!("{} · {}", if s("scope").is_empty() { "auto" } else { s("scope") }, clip(s("content"), 64)),
+        "memory_read" => if s("query").is_empty() { "all entries".into() } else { format!("query \"{}\"", clip(s("query"), 50)) },
+        "agent" => format!("{} · {}", if s("role").is_empty() { "general" } else { s("role") }, clip(s("prompt"), 70)),
+        "task_output" | "task_stop" => s("task_id").to_string(),
+        "web_fetch" => clip(s("url"), 100),
+        "skill_read" => s("name").to_string(),
+        "read_image" => format!("{} · vision", s("path")),
+        "ocr_document" => format!("{}{}", s("path"), if s("pages").is_empty() { String::new() } else { format!(" · pages {}", s("pages")) }),
+        "mcp_read_resource" => clip(s("uri"), 80),
+        "mcp_list_resources" => if s("server").is_empty() { "all servers".into() } else { format!("server {}", s("server")) },
+        "workflow_run" => format!("{} · {}", s("name"), clip(s("task"), 60)),
+        _ => clip(&args.to_string(), 90),
+    }
+}
+fn transcript_from_messages(messages: &[Message], stats: &Value) -> Vec<Block> {
+    let mut blocks = Vec::new(); let mut i = 0usize; let mut seq = 0usize; let mut assistant_seq = 0usize;
+    let stat_list = stats.as_array().cloned().unwrap_or_default();
+    while i < messages.len() {
+        let m = &messages[i];
+        if m.role == "user" {
+            let text = content_to_text(&m.content);
+            let images = content_parts(&m.content).iter().filter(|p| p.kind == "image").count();
+            blocks.push(Block::User { text, clock: None, images }); i += 1; continue;
+        }
+        if m.role == "assistant" {
+            let text = m.text(); let reasoning = m.reasoning_content.clone().unwrap_or_default();
+            let calls = m.tool_calls.clone().unwrap_or_default();
+            let has_tools = !calls.is_empty();
+            if !text.trim().is_empty() || !reasoning.trim().is_empty() {
+                let stat = stat_list.get(assistant_seq).cloned();
+                assistant_seq += 1;
+                let usage = stat.as_ref().and_then(|s| Some(AssistantUsage { input_tokens: s.get("inputTokens").and_then(Value::as_u64).unwrap_or(0), output_tokens: s.get("outputTokens").and_then(Value::as_u64).unwrap_or(0), cache_hit_rate: s.get("cacheHitRate").and_then(Value::as_f64).unwrap_or(0.0) }));
+                let latency_ms = stat.as_ref().and_then(|s| s.get("latencyMs").and_then(Value::as_u64));
+                blocks.push(Block::Assistant { text, reasoning, latency_ms, ttft_ms: None, usage, resumed: true });
+            } else if has_tools { assistant_seq += 1; }
+            i += 1;
+            let mut pending: Vec<(String, String, String)> = Vec::new();
+            while i < messages.len() && messages[i].role == "tool" {
+                pending.push((messages[i].tool_call_id.clone().unwrap_or_default(), messages[i].name.clone().unwrap_or_else(|| "tool".into()), messages[i].text()));
+                i += 1;
+            }
+            let mut used = vec![false; pending.len()];
+            for call in calls {
+                let name = call.function.name.clone();
+                let raw_args = call.function.arguments.clone();
+                let args_val: Value = serde_json::from_str(&raw_args).unwrap_or_else(|_| json!({}));
+                let args_summary = summarize_tool_args(&name, &args_val);
+                let mut match_idx = None;
+                for (idx, (id, pname, _)) in pending.iter().enumerate() { if !used[idx] && !call.id.is_empty() && id == &call.id { match_idx = Some(idx); break; } }

@@ -1967,3 +1967,19 @@ fn format_markdown_lines(text: &str, width: usize, t: &Theme) -> Vec<(Vec<Seg>, 
         }
         let trimmed = line.trim_end();
         if trimmed.is_empty() { out.push((vec![], None)); continue; }
+        if let Some(rest) = trimmed.strip_prefix("# ").or_else(|| trimmed.strip_prefix("## ")).or_else(|| trimmed.strip_prefix("### ")) {
+            let clean = strip_inline(rest);
+            for (i, l) in wrap_text(&clean, width.saturating_sub(2)).iter().enumerate() { out.push((vec![Seg { right: false, text: if i == 0 { format!("▌ {l}") } else { format!("  {l}") }, style: Style::new().fg(&t.text_strong).bold() }], None)); }
+            continue;
+        }
+        if trimmed == "---" || trimmed == "***" { out.push((vec![Seg { right: false, text: "─".repeat(width), style: Style::new().fg(&t.border) }], None)); continue; }
+        if let Some(rest) = trimmed.strip_prefix("> ") {
+            for l in wrap_text(&strip_inline(rest), width.saturating_sub(2)) { out.push((vec![Seg { right: false, text: format!("▎ {l}"), style: Style::new().fg(&t.muted).italic() }], None)); }
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+            let clean = strip_inline(rest);
+            for (i, l) in wrap_text(&clean, width.saturating_sub(2)).iter().enumerate() { out.push((vec![Seg { right: false, text: if i == 0 { format!("• {l}") } else { format!("  {l}") }, style: Style::new().fg(&t.text) }], None)); }
+            continue;
+        }
+        if let Some((num, rest)) = numbered_prefix(trimmed) {

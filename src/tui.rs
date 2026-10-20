@@ -1983,3 +1983,18 @@ fn format_markdown_lines(text: &str, width: usize, t: &Theme) -> Vec<(Vec<Seg>, 
             continue;
         }
         if let Some((num, rest)) = numbered_prefix(trimmed) {
+            let clean = strip_inline(rest);
+            for (i, l) in wrap_text(&clean, width.saturating_sub(num.len() + 1)).iter().enumerate() { out.push((vec![Seg { right: false, text: if i == 0 { format!("{num} {l}") } else { format!("{}{l}", " ".repeat(num.len() + 1)) }, style: Style::new().fg(&t.text) }], None)); }
+            continue;
+        }
+        let clean = strip_inline(trimmed);
+        for l in wrap_text(&clean, width) { out.push((vec![inline_segments(&l, t)], None)); }
+    }
+    out
+}
+fn wrap_code_line(line: &str, width: usize) -> Vec<String> {
+    if line.is_empty() { return vec![String::new()]; }
+    if string_width(line) <= width { return vec![line.to_string()]; }
+    let mut out = Vec::new(); let mut cur = String::new(); let mut cw = 0usize;
+    for ch in line.chars() { let w = char_width(ch); if cw + w > width && cw > 0 { out.push(std::mem::take(&mut cur)); cw = 0; } cur.push(ch); cw += w; }
+    if !cur.is_empty() { out.push(cur); } out

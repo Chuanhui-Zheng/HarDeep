@@ -1998,3 +1998,25 @@ fn wrap_code_line(line: &str, width: usize) -> Vec<String> {
     let mut out = Vec::new(); let mut cur = String::new(); let mut cw = 0usize;
     for ch in line.chars() { let w = char_width(ch); if cw + w > width && cw > 0 { out.push(std::mem::take(&mut cur)); cw = 0; } cur.push(ch); cw += w; }
     if !cur.is_empty() { out.push(cur); } out
+}
+fn numbered_prefix(line: &str) -> Option<(String, &str)> {
+    let mut digits = 0; for c in line.chars() { if c.is_ascii_digit() { digits += 1; } else { break; } }
+    if digits > 0 && line[digits..].starts_with(". ") { return Some((line[..digits + 1].to_string(), &line[digits + 2..])); }
+    None
+}
+fn strip_inline(text: &str) -> String {
+    let mut s = text.to_string();
+    if let Ok(re) = regex::Regex::new(r"\[([^\]]+)\]\(([^)]+)\)") { s = re.replace_all(&s, "$1").into_owned(); }
+    s.replace("**", "").replace('`', "").replace("__", "")
+}
+fn inline_segments(line: &str, t: &Theme) -> Seg {
+    let mut style = Style::new().fg(&t.text);
+    if line.contains('`') { style = style.fg(&t.code_text).bg(&t.code_bg); }
+    Seg { right: false, text: line.to_string(), style }
+}
+fn spinner(tick: u64) -> &'static str { const S: [&str; 4] = ["⠋", "⠙", "⠹", "⠸"]; S[(tick as usize) % S.len()] }
+fn mode_color(t: &Theme, mode: &str) -> String { match mode { "plan" => t.purple.clone(), "suggest" => t.amber.clone(), "full-auto" => t.red.clone(), _ => t.accent.clone() } }
+fn compact_cwd(cwd: &str, home: &str, max_width: usize) -> String {
+    let mut text = cwd.to_string();
+    if !home.is_empty() && text.starts_with(home) { text = format!("~{}", &text[home.len()..]); }
+    if text.chars().count() > max_width { let keep = max_width.saturating_sub(1); text = format!("…{}", text.chars().skip(text.chars().count() - keep).collect::<String>()); }

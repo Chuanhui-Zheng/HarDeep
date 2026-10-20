@@ -2020,3 +2020,25 @@ fn compact_cwd(cwd: &str, home: &str, max_width: usize) -> String {
     let mut text = cwd.to_string();
     if !home.is_empty() && text.starts_with(home) { text = format!("~{}", &text[home.len()..]); }
     if text.chars().count() > max_width { let keep = max_width.saturating_sub(1); text = format!("…{}", text.chars().skip(text.chars().count() - keep).collect::<String>()); }
+    if text.is_empty() { "~".into() } else { text }
+}
+fn help_lines() -> Vec<String> {
+    vec![
+        "Keyboard".into(), "  Enter          send prompt / confirm".into(), "  Shift+Tab      cycle approval mode (plan → suggest → auto-edit → full-auto)".into(), "  Tab            completion in popups (never switches mode)".into(), "  Esc            cancel running turn / close popup / clear input".into(), "  Ctrl+N         new session".into(), "  Ctrl+K         session manager (n new · d delete · f fork · / search)".into(), "  Ctrl+P         model deck".into(), "  Ctrl+G         Context Tide ledger".into(), "  Ctrl+O         expand or collapse tool output".into(), "  Ctrl+T         cycle palette".into(), "  Ctrl+C         cancel turn, then quit".into(), "  PgUp/PgDn      scroll transcript".into(), "  Mouse          click + New session · wheel scrolls".into(), String::new(),
+        "Slash commands".into(), "  /model /provider /sessions /new /fork /rename /archive /delete".into(), "  /context /compact /rewind /theme /image /prompt /mcp /ext".into(), "  /memory /remember /tasks /agents /workflows /goal /status".into(), "  /help /trust /update /copy /export /quit".into(), String::new(),
+        "Context Tide tiers".into(), "  frozen spine → reasoning burn → duplicate collapse → evidence capsule".into(), "  → warm-prefix hold → append-only chronicle → consolidation → extractive fallback".into(),
+    ]
+}
+fn summarize_tool_args(name: &str, args: &Value) -> String {
+    let clip = |v: &str, n: usize| { let flat = v.split_whitespace().collect::<Vec<_>>().join(" "); if flat.chars().count() > n { format!("{}…", flat.chars().take(n - 1).collect::<String>()) } else { flat } };
+    let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
+    match name {
+        "bash" => format!("$ {}", clip(s("command"), 100)),
+        "read_file" => format!("{}{}", s("path"), if args.get("start_line").is_some() { format!(":{}", args["start_line"]) } else { String::new() }),
+        "write_file" => format!("{} · +{} lines", s("path"), s("content").split('\n').count()),
+        "edit_file" => format!("{}{}", s("path"), if args.get("replace_all").and_then(Value::as_bool).unwrap_or(false) { " · replace all" } else { "" }),
+        "glob" => format!("{}{}", s("pattern"), if s("path").is_empty() { String::new() } else { format!(" in {}", s("path")) }),
+        "grep" => format!("/{}/{}{}", clip(s("pattern"), 48), if s("include").is_empty() { String::new() } else { format!(" · {}", s("include")) }, if s("path").is_empty() { String::new() } else { format!(" in {}", s("path")) }),
+        "list_dir" => if s("path").is_empty() { ".".into() } else { s("path").into() },
+        "evidence_recall" => format!("{}{}", s("id"), if s("query").is_empty() { String::new() } else { format!(" · /{}/", clip(s("query"), 40)) }),
+        "update_plan" => format!("{} steps", args.get("items").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0)),

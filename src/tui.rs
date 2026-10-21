@@ -2128,3 +2128,39 @@ const GLYPHS: [[&str; 9]; 8] = [
     ["██████ ", "█     █", "█     █", "██████ ", "█      ", "█      ", "█      ", "█      ", "█      "],
 ];
 pub const BIG_LOGO_WIDTH: usize = 8 * 7 + 7;
+pub const BIG_LOGO_HEIGHT: usize = 9;
+fn big_logo_rows(theme: &Theme) -> Vec<Vec<(String, Style)>> {
+    let mut rows = Vec::new();
+    let colors = [&theme.accent, &theme.accent, &theme.accent2, &theme.gold, &theme.accent, &theme.accent2, &theme.accent2, &theme.accent2];
+    for r in 0..BIG_LOGO_HEIGHT {
+        let mut segs = Vec::new();
+        for (i, glyph) in GLYPHS.iter().enumerate() { if i > 0 { segs.push((" ".to_string(), Style::new())); } segs.push((glyph[r].to_string(), Style::new().fg(colors[i]).bold())); }
+        rows.push(segs);
+    }
+    rows
+}
+
+// ── interactive loop ────────────────────────────────────────────────────
+struct TerminalGuard;
+impl TerminalGuard {
+    fn enter() -> std::io::Result<Self> {
+        terminal::enable_raw_mode()?;
+        let mut out = std::io::stdout();
+        crossterm::execute!(out, crossterm::terminal::EnterAlternateScreen, event::EnableMouseCapture, event::EnableBracketedPaste)?;
+        Ok(Self)
+    }
+}
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let mut out = std::io::stdout();
+        let _ = crossterm::execute!(out, event::DisableBracketedPaste, event::DisableMouseCapture, crossterm::terminal::LeaveAlternateScreen, crossterm::cursor::Show);
+        let _ = terminal::disable_raw_mode();
+    }
+}
+pub async fn run_tui(options: HostOptions, launch: TuiLaunchOptions) -> Result<i32> {
+    let host = Host::create(options).await?;
+    let (cols, rows) = terminal::size().unwrap_or((108, 32));
+    let env: BTreeMap<String, String> = std::env::vars().collect();
+    let init = TuiInit { cols: cols as usize, rows: rows as usize, color_mode: Some(resolve_color_mode(&env)), ..Default::default() };
+    let mut app = TuiApp::create(host.clone(), launch, init).await?;
+    // update check each launch, non-blocking

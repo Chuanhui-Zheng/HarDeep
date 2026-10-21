@@ -2164,3 +2164,20 @@ pub async fn run_tui(options: HostOptions, launch: TuiLaunchOptions) -> Result<i
     let init = TuiInit { cols: cols as usize, rows: rows as usize, color_mode: Some(resolve_color_mode(&env)), ..Default::default() };
     let mut app = TuiApp::create(host.clone(), launch, init).await?;
     // update check each launch, non-blocking
+    let update_slot: Arc<std::sync::Mutex<Option<UpdateInfo>>> = Arc::new(std::sync::Mutex::new(None));
+    let slot_clone = update_slot.clone();
+    tokio::spawn(async move { let info = crate::update::check_for_update().await; if info.update_available { *slot_clone.lock().unwrap() = Some(info); } });
+    let _guard = TerminalGuard::enter().map_err(|e| HarDeepError::new(format!("terminal setup failed: {e}")))?;
+    let mut last_size = (cols as usize, rows as usize);
+    let mut last_frame = String::new();
+    app.force_redraw = true;
+    loop {
+        if let Some(info) = update_slot.lock().unwrap().take() { app.set_update_available(info); }
+        // drain host events
+        app.tick().await;
+        if let Some((x, y)) = app.pending_mouse_click.take() {
+            // capture button hit region dynamically from current size
+            let w = app.cols; let btn = " + New session "; let bw = string_width(btn);
+            let brand_w = string_width("◉ HAR⋆DEEP") + 2; let target_x = brand_w + 2;
+            let mut bx = w.saturating_sub(2 + bw); if bx < target_x + 4 { bx = target_x + 4; }
+            if app.screen == ScreenKind::Main && y == 0 && x >= bx && x < bx + bw { app.cmd_new().await.ok(); }

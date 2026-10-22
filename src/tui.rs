@@ -2223,3 +2223,23 @@ fn map_key(ke: KeyEvent) -> Option<TuiKey> {
         KeyCode::Delete => named("delete"),
         KeyCode::Up => named("up"),
         KeyCode::Down => named("down"),
+        KeyCode::Left => named("left"),
+        KeyCode::Right => named("right"),
+        KeyCode::Home => named("home"),
+        KeyCode::End => named("end"),
+        KeyCode::PageUp => named("pgup"),
+        KeyCode::PageDown => named("pgdn"),
+        KeyCode::Tab => Some(TuiKey { name: "tab".into(), text: None, ctrl, shift: false, alt }),
+        KeyCode::BackTab => Some(TuiKey { name: "tab".into(), text: None, ctrl, shift: true, alt }),
+        KeyCode::Char(c) => {
+            if ctrl { Some(TuiKey { name: c.to_lowercase().to_string(), text: Some(c.to_string()), ctrl: true, shift, alt }) }
+            else { Some(TuiKey { name: "char".into(), text: Some(c.to_string()), ctrl: false, shift, alt }) }
+        }
+        _ => None,
+    }
+}
+
+// helper to avoid unused warnings / public accessors
+impl Host {
+    pub fn events_public(&self) -> Vec<Value> { self.events() }
+}

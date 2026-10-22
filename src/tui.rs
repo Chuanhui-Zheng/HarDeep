@@ -2181,3 +2181,45 @@ pub async fn run_tui(options: HostOptions, launch: TuiLaunchOptions) -> Result<i
             let brand_w = string_width("◉ HAR⋆DEEP") + 2; let target_x = brand_w + 2;
             let mut bx = w.saturating_sub(2 + bw); if bx < target_x + 4 { bx = target_x + 4; }
             if app.screen == ScreenKind::Main && y == 0 && x >= bx && x < bx + bw { app.cmd_new().await.ok(); }
+            else { app.handle_mouse_click(x, y).await; }
+        }
+        if app.exited { break; }
+        if event::poll(Duration::from_millis(30)).unwrap_or(false) {
+            match event::read() {
+                Ok(Event::Key(ke)) => { if ke.kind == KeyEventKind::Press || ke.kind == KeyEventKind::Repeat { if let Some(k) = map_key(ke) { let _ = app.handle_key(k).await; } } }
+                Ok(Event::Mouse(me)) => app.handle_mouse_event(me),
+                Ok(Event::Paste(text)) => { let _ = app.handle_key(TuiKey::paste(&text)).await; }
+                Ok(Event::Resize(c, r)) => { app.cols = c as usize; app.rows = r as usize; app.force_redraw = true; }
+                _ => {}
+            }
+        }
+        let (c, r) = terminal::size().unwrap_or((cols, rows));
+        if (c as usize, r as usize) != last_size { last_size = (c as usize, r as usize); app.cols = last_size.0; app.rows = last_size.1; app.force_redraw = true; }
+        if app.force_redraw || app.running || app.streaming.is_some() || app.update_prompt.is_some() {
+            let screen = app.render_screen(app.cols.max(20), app.rows.max(6));
+            let frame = screen.to_ansi(&app.color_mode);
+            if frame != last_frame {
+                let mut out = std::io::stdout();
+                let _ = write!(out, "\x1b[H{frame}");
+                let _ = out.flush();
+                last_frame = frame;
+            }
+            app.force_redraw = app.running || app.streaming.is_some();
+        }
+    }
+    drop(_guard);
+    host.shutdown().await;
+    Ok(app.exit_code)
+}
+fn map_key(ke: KeyEvent) -> Option<TuiKey> {
+    let ctrl = ke.modifiers.contains(KeyModifiers::CONTROL);
+    let shift = ke.modifiers.contains(KeyModifiers::SHIFT);
+    let alt = ke.modifiers.contains(KeyModifiers::ALT);
+    let named = |n: &str| Some(TuiKey { name: n.into(), text: None, ctrl, shift, alt });
+    match ke.code {
+        KeyCode::Enter => named("enter"),
+        KeyCode::Esc => named("escape"),
+        KeyCode::Backspace => named("backspace"),
+        KeyCode::Delete => named("delete"),
+        KeyCode::Up => named("up"),
+        KeyCode::Down => named("down"),

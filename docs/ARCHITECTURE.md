@@ -21,3 +21,34 @@ installer/launcher for the native binary.
 
 ## Turn lifecycle
 
+1. User submits text plus optional image attachments (`/image` or `--image`).
+2. Session runtime appends the user message and runs `ContextEngine::prepare`
+   against raw transcript + frozen spine + tool specs.
+3. Provider client converts the canonical Chat Completions-style body to the
+   resolved protocol (OpenAI/DeepSeek, Anthropic, Gemini) and streams deltas.
+4. Assistant text/reasoning/tool calls are persisted. Tool calls execute through
+   the registry permission matrix, sandbox and approval flow.
+5. `read_image` returns multimodal data URLs; the runtime stores them and
+   reports tool events to the TUI.
+6. Tool loop repeats until a final answer, step limit, abort or error; `turn_end`
+   events and totals are persisted.
+
+## Providers
+
+Provider kinds: `auto`, `openai-compatible`, `anthropic-compatible`, `deepseek`,
+`gemini`. A clean config has no providers and no model. `auto` calls the model
+list endpoint of candidate protocols (hinted by URL first) and saves the first
+valid kind. Keys resolve from CLI flag → environment (`HARDEEP_<ID>_API_KEY` or
+kind env) → `auth.json`. All protocols normalize usage to
+`{inputTokens, outputTokens, cachedTokens, cacheMissTokens, cacheHitRate,
+cacheReported, reasoningTokens}`. Endpoints on `opencode.ai` automatically send
+`x-opencode-session` from the session id.
+
+## Tool registry
+
+`ToolRegistry` registers core, extended, MCP and dynamic tools. Core pack is the
+default. MCP-pack tools are always included. MCP wrappers register as
+`mcp__<server>__<tool>` with read risk only when the server marks
+`readOnlyHint`. Registry execution enforces the enabled set, JSON object args,
+permission matrix and denial/approval flow.
+

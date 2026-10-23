@@ -52,3 +52,17 @@ default. MCP-pack tools are always included. MCP wrappers register as
 `readOnlyHint`. Registry execution enforces the enabled set, JSON object args,
 permission matrix and denial/approval flow.
 
+## Persistence
+
+`~/.hardeep/` holds config.json, auth.json (0600), sessions (JSONL +
+meta/context/evidence/checkpoints), summary cache, goals.json, memory.jsonl,
+workflows, skills, packages and trust.json. Project `.hardeep/` resources load
+only when trusted (config limited to theme and toolPack). Full storage reference
+is in `site/docs.html#storage`.
+
+## MCP lifecycle
+
+On host creation/reload, MCP servers from config and package manifests start
+and discover tools/resources/prompts. Remote tools are registered after
+`initialize`; server failures are recorded as warnings. Shutdown closes stdio
+transports and stops background tasks.

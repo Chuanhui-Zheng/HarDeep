@@ -57,3 +57,19 @@ Trust gate → Connect (provider kind defaults to `auto`, URL and key fields,
 (DeepSeek models preferred, embedding/media models not selected by default) →
 Ready → launch screen → main.
 
+## Surfaces
+
+Model Deck, Providers (add/edit/fetch/delete with fully visible confirmation),
+Context Tide ledger, Sessions, Memory Vault, Goal, Rewind, Tasks, Agents,
+Workflows, Status, Help, MCP panel and extension/prompt lists.
+
+## Slash commands
+
+All commands listed in `site/docs.html#tui-commands`, plus prompt templates and
+statically indexed package commands.
+
+## Demo
+
+`docs/demo.gif` is rendered from real TUI snapshots (launch, welcome,
+transcript with token box and context bar, Context Tide overlay). Dev-only
+rendering helpers live outside the runtime crate.

@@ -34,3 +34,26 @@ Main screen (full-width, no sidebar):
   (half teal / half grey at 50%). Shift+Tab cycles modes forward
   `plan → suggest → auto-edit → full-auto`; Tab is not a mode key.
 - **Updates:** each launch checks for a newer release asynchronously; when one
+  exists a modal asks `Update now? [y] Update / [n] Later` before the normal
+  flow continues.
+
+Popups (slash commands) open above the composer; overlays such as `/provider`,
+`/model`, sessions, context, memory, goals, rewind, tasks, agents, workflows, MCP
+and extensions remain modal panels with shadows over the transcript.
+
+## Palette
+
+`abyss` (default) is a black background with teal-green and blue accents:
+bg `#080a10`, panel `#0a111a`, accent `#ff8c42`, accent2 `#ffb37a`, text
+`#e6f2fb`, muted `#8aa6bd`, faint `#587389`, user bubble `#0d2238` with
+`#7bc4ff` label. Dawn, Kelp and Mono ship too; custom themes can be supplied by
+JSON theme files. Cycle with `Ctrl+T` / `/theme`.
+
+## Onboarding
+
+Trust gate → Connect (provider kind defaults to `auto`, URL and key fields,
+`←→` cycles auto/openai-compatible/anthropic-compatible/deepseek/gemini,
+`Enter` probes + fetches models, no fallback vendor models) → model checklist
+(DeepSeek models preferred, embedding/media models not selected by default) →
+Ready → launch screen → main.
+

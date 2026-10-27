@@ -87,3 +87,33 @@ pub fn command_help(command: &str) -> Option<String> {
 #[derive(Debug, Clone, Default)]
 pub struct ParsedArgs { pub flags: BTreeMap<String, Value>, pub positionals: Vec<String>, pub command_index: Option<usize> }
 impl ParsedArgs {
+    pub fn has(&self, name: &str) -> bool { self.flags.get(name).and_then(Value::as_bool).unwrap_or(false) }
+    pub fn flag_str(&self, name: &str) -> Option<String> { self.flags.get(name).and_then(Value::as_str).map(String::from) }
+    pub fn flag_u64(&self, name: &str) -> Option<u64> { self.flags.get(name).and_then(Value::as_u64) }
+}
+pub fn parse_argv(argv: &[String]) -> Result<ParsedArgs> {
+    let value_flags = ["model", "provider", "api-key", "base-url", "mode", "effort", "theme", "tool-pack", "cwd", "home", "verifier", "session", "at", "output-format", "goal", "scope", "name", "description", "kind", "label", "budget", "fork", "image", "command", "url", "args", "transport", "server", "timeout"];
+    let optional_value = ["resume"];
+    let bool_flags = ["yolo", "plan", "trust", "untrusted", "version", "help", "json", "jsonl", "last", "dry-run", "all", "continue", "online", "staged", "overwrite", "stdin", "no-color", "keep", "force", "check"];
+    let mut flags: BTreeMap<String, Value> = BTreeMap::new();
+    let mut positionals = Vec::new();
+    let mut command_index: Option<usize> = None;
+    let mut end_of_flags = false;
+    let mut i = 0usize;
+    while i < argv.len() {
+        let mut arg = argv[i].clone();
+        if end_of_flags { if command_index.is_none() { command_index = Some(i); } positionals.push(arg); i += 1; continue; }
+        if arg == "--" { end_of_flags = true; i += 1; continue; }
+        if arg == "-h" { arg = "--help".into(); }
+        else if arg == "-v" { arg = "--version".into(); }
+        else if arg == "-C" { arg = "--cwd".into(); }
+        else if arg == "-c" { arg = "--continue".into(); }
+        else if arg == "-m" { arg = "--model".into(); }
+        if !arg.starts_with('-') || arg == "-" { if command_index.is_none() { command_index = Some(i); } positionals.push(arg); i += 1; continue; }
+        if let Some(rest) = arg.strip_prefix("--") {
+            let (raw_name, inline) = match rest.split_once('=') { Some((n, v)) => (n.to_string(), Some(v.to_string())), None => (rest.to_string(), None) };
+            let name = raw_name.as_str();
+            if value_flags.contains(&name) {
+                let value = if let Some(v) = inline { v } else {
+                    let Some(next) = argv.get(i + 1) else { return Err(HarDeepError::usage(format!("Option --{name} requires a value"))); };
+                    if next.starts_with('-') && next != "-" { return Err(HarDeepError::usage(format!("Option --{name} requires a value"))); }

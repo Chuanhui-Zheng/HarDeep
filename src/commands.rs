@@ -52,3 +52,38 @@ Examples:
   printf '%s' \"$PROMPT\" | hardeep exec -
   hardeep doctor --online
 
+Environment:
+  HARDEEP_HOME             Override ~/.hardeep
+  DEEPSEEK_API_KEY         DeepSeek API key (also read from ~/.hardeep/auth.json)
+  HARDEEP_API_KEY          Fallback key for custom providers
+  HARDEEP_COLOR            truecolor | 256 | 16 | none
+
+Website: https://chuanhui-zheng.github.io/HarDeep/ · MIT licensed · written in Rust
+")
+}
+pub fn command_help(command: &str) -> Option<String> {
+    let s = match command {
+        "exec" => "Usage: hardeep exec [options] \"<prompt>\" | -\n       hardeep exec resume [--last|<session-id>] [options] \"<prompt>\"\n\nHeadless run. Streams structured events with --jsonl, optionally gates the run\non a verifier command, and can drive a persistent goal with --goal.\n\nOptions:\n  --jsonl, --output-format jsonl   Emit one JSON event per line\n  --verifier \"<command>\"           Run after the turn; on failure the agent is asked to fix it\n  --goal \"<objective>\"             Set a persistent goal and auto-continue until complete/limit\n  --last                           With resume: continue the most recent session in this workspace\n  --trust                          Trust this workspace for this invocation\n  --yolo                           Full access (full-auto mode)\n  --plan                           Read-only plan mode\n  --image <path>                   Attach an image (PNG/JPEG/WebP/GIF) to the prompt\n  --model <id> --provider <id> --base-url <url> --effort <off|low|high|max>\n  -C, --cwd <dir>                  Workspace directory\n",
+        "doctor" => "Usage: hardeep doctor [--online] [--json] [--trust]\nChecks Rust runtime, storage, workspace trust, endpoint, API key (masked), model window, sandbox probe, summary cache, workflows, and optionally /models connectivity.\n",
+        "blueprint" => "Usage: hardeep blueprint [--json] [--model id] [--provider id] [--tool-pack core|all]\nDeterministic read-only report of the routed model, input budget, watermarks, hold band, tool packs and schema tokens, approval rules, and sandbox backend.\n",
+        "compact" | "context" => "Usage: hardeep context|compact [--session <id> | --last] [--json]\nShows the context ledger; compact additionally forces an append-only chronicle fold.\n",
+        "rewind" => "Usage: hardeep rewind [--session <id> | --last] [--at <user-turn-index>] [--dry-run] [--json]\nWithout --at, lists user turns. With --at, previews or applies file restoration and transcript truncation. Backups are written before applying.\n",
+        "sessions" | "session" => "Usage: hardeep sessions [list|show <id>|rename <id> <title>|archive <id>|unarchive <id>|delete <id>|fork <id>] [--all] [--json]\n",
+        "workflow" | "workflows" => "Usage: hardeep workflow [list|show <name>|run <name> \"<task>\"] [--json]\nBuilt-in workflows: review, plan. User workflows live in ~/.hardeep/workflows; project workflows in .hardeep/workflows load only after trust.\n",
+        "goal" | "goals" => "Usage: hardeep goal [status|list|set \"<objective>\"|pause|resume|done|block|clear] [--session <id>|--last] [--budget <tokens>] [--json]\nGoals are per session and persist in ~/.hardeep/goals.json. TUI sessions auto-continue active goals until GOAL_COMPLETE/GOAL_BLOCKED, the turn limit, or the token budget.\n",
+        "memory" => "Usage: hardeep memory [list [query]|add \"<text>\" [--scope user|project]|remove <id>] [--json]\nProject memory lives in .hardeep/memory.jsonl and requires trust; user memory lives in ~/.hardeep/memory.jsonl.\n",
+        "config" => "Usage: hardeep config [path|list|get <key>|set <key> <value>] [--json]\nKeys are dotted paths (e.g. context.compactAt, theme, toolPack). API keys are refused here; use the TUI or auth.json.\n",
+        "mcp" => "Usage: hardeep mcp [list|tools|resources|read <uri>|call <server> <tool> [json]|add <name> --command <cmd> [--args \"a b\"] | --url <url>|remove <name>|enable|disable] [--json]\nMCP servers live under mcp.servers in config.json. Tools are exposed as mcp__<server>__<tool>; resources via mcp_list_resources / mcp_read_resource.\n",
+        "extension" | "package" | "packages" => "Usage: hardeep extension [list|install <npm-spec|git:...|./dir|npm:pkg>|remove <name|source>|prompt [list|show <name>|render <name> [args]]] [--json]\nInstalls Pi-compatible packages (pi manifest or conventional extensions/ prompts/ themes/ skills/ dirs) under ~/.hardeep/packages and records them in config.extensions.packages.\n",
+        "prompt" => "Usage: hardeep prompt <name> [args] | hardeep prompt list\nRenders a prompt template from ~/.hardeep/prompts, .hardeep/prompts or installed packages; $ARGUMENTS, $@ and $1..$9 are substituted.\n",
+        "trust" => "Usage: hardeep trust [-C <dir>]\nPersists trust for the workspace so project instructions (HARDEEP.md/AGENTS.md), config preferences, skills and workflows load. Trust never widens the read-only plan ceiling or bypasses approval rules.\n",
+        "update" => "Usage: hardeep update [--check] [--json]\nChecks GitHub releases for a newer HarDeep version and prints or performs the update when available.\n",
+        _ => return None,
+    };
+    Some(s.to_string())
+}
+
+// ── argv parsing ────────────────────────────────────────────────────────
+#[derive(Debug, Clone, Default)]
+pub struct ParsedArgs { pub flags: BTreeMap<String, Value>, pub positionals: Vec<String>, pub command_index: Option<usize> }
+impl ParsedArgs {

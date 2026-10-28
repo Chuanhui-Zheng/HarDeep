@@ -185,3 +185,55 @@ pub fn build_blueprint(host: &Host) -> Value {
             "usableInputTokens": budget.map(|b| b.usable), "outputReserveTokens": budget.map(|b| b.reserve),
             "compactAt": cfg.context.compact_at, "criticalAt": cfg.context.critical_at, "target": cfg.context.target,
             "deferGrowth": cfg.context.defer_growth, "warmHoldUntil": (warm_hold * 10000.0).round() / 10000.0,
+            "cacheAwareHold": cfg.context.cache_aware, "capsuleChars": cfg.context.capsule_chars, "duplicateChars": cfg.context.duplicate_chars,
+            "foldMinMessages": cfg.context.fold_min_messages, "foldMaxChars": cfg.context.fold_max_chars, "summaryMaxTokens": cfg.context.summary_max_tokens,
+            "maxFolds": cfg.context.max_folds, "foldBudgetRatio": cfg.context.fold_budget_ratio, "preserveRecentRatio": cfg.context.preserve_recent_ratio,
+            "summaryCache": {"enabled": cfg.cache.summaries, "maxEntries": cfg.cache.max_entries, "ttlDays": cfg.cache.ttl_days, "entries": host.summary_cache.len()},
+            "tiers": ["frozen-spine", "reasoning-burn", "duplicate-collapse", "evidence-capsule", "cache-aware-hold", "append-only-fold", "fold-consolidation", "extractive-fallback"],
+        },
+        "tools": {"pack": cfg.tool_pack, "core": core_names, "extended": extended, "coreCount": core_names.len(), "allCount": all_names.len(), "coreSchemaTokens": core_spec_tokens, "allSchemaTokens": all_spec_tokens, "schemaTokenSavings": all_spec_tokens.saturating_sub(core_spec_tokens)},
+        "approval": {"mode": host.effective_mode(), "rules": cfg.approval.rules.iter().map(|r| json!({"tool": r.tool, "pattern": r.pattern, "decision": r.decision})).collect::<Vec<_>>()},
+        "sandbox": {"enabled": cfg.sandbox.enabled, "network": cfg.sandbox.network, "backend": det.backend, "available": det.available, "writablePaths": cfg.sandbox.writable_paths, "degraded": cfg.sandbox.enabled && !det.available},
+        "models": models, "subagents": {"maxDepth": cfg.subagents.max_depth}, "goals": {"maxAutoTurns": cfg.goals.max_auto_turns},
+    })
+}
+pub fn format_blueprint(bp: &Value) -> String {
+    let mut lines = Vec::new();
+    lines.push(format!("HarDeep {} · blueprint", bp["version"].as_str().unwrap_or(VERSION)));
+    lines.push(format!("workspace  {} ({})", bp["workspace"].as_str().unwrap_or(""), if bp["trusted"].as_bool().unwrap_or(false) { "trusted" } else { "UNTRUSTED — plan/read-only" }));
+    if bp["provider"]["id"].as_str().is_some() {
+        lines.push(format!("route      {}/{} · effort {} · {}", bp["provider"]["id"].as_str().unwrap_or(""), bp["provider"]["model"].as_str().unwrap_or(""), bp["provider"]["effort"].as_str().unwrap_or(""), bp["provider"]["kind"].as_str().unwrap_or("")));
+        lines.push(format!("endpoint   {}", bp["provider"]["baseUrl"].as_str().unwrap_or("(not set)")));
+        let cw = bp["provider"]["contextWindow"].as_u64().unwrap_or(0);
+        let mo = bp["provider"]["maxOutput"].as_u64().unwrap_or(0);
+        let usable = bp["context"]["usableInputTokens"].as_u64().unwrap_or(0);
+        let reserve = bp["context"]["outputReserveTokens"].as_u64().unwrap_or(0);
+        lines.push(format!("window     {} ctx · {} max out · {} usable input ({} reserved)", thousands(cw), thousands(mo), thousands(usable), thousands(reserve)));
+    } else {
+        lines.push("route      (no provider configured — add one with onboarding or /provider)".into());
+    }
+    lines.push(String::new());
+    lines.push("context tide".into());
+    let ctx = &bp["context"];
+    let pct = |v: &Value| (v.as_f64().unwrap_or(0.0) * 100.0).round() as i64;
+    lines.push(format!("  fold at {}% · hold warm cache to {}%{} · critical {}% · target {}%", pct(&ctx["compactAt"]), pct(&ctx["warmHoldUntil"]), if ctx["cacheAwareHold"].as_bool().unwrap_or(true) { "" } else { " (hold disabled)" }, pct(&ctx["criticalAt"]), pct(&ctx["target"])));
+    lines.push(format!("  capsule > {} chars · dedupe ≥ {} chars · max {} folds · summary ≤ {} tok", ctx["capsuleChars"], ctx["duplicateChars"], ctx["maxFolds"], ctx["summaryMaxTokens"]));
+    lines.push(format!("  summary cache: {}", if ctx["summaryCache"]["enabled"].as_bool().unwrap_or(true) { format!("{} local entries, max {}, ttl {}d", ctx["summaryCache"]["entries"], ctx["summaryCache"]["maxEntries"], ctx["summaryCache"]["ttlDays"]) } else { "disabled".into() }));
+    lines.push(format!("  tiers: {}", ctx["tiers"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" → ")).unwrap_or_default()));
+    lines.push(String::new());
+    lines.push(format!("tools ({} pack: {} core / {} all, ~{} vs ~{} schema tok)", bp["tools"]["pack"].as_str().unwrap_or("core"), bp["tools"]["coreCount"], bp["tools"]["allCount"], bp["tools"]["coreSchemaTokens"], bp["tools"]["allSchemaTokens"]));
+    lines.push(format!("  core: {}", bp["tools"]["core"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()));
+    lines.push(format!("  extra: {}", bp["tools"]["extended"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()));
+    lines.push(String::new());
+    lines.push("execution".into());
+    let sandbox = bp["sandbox"]["enabled"].as_bool().unwrap_or(true);
+    let sandbox_text = if !sandbox { "disabled".to_string() } else if bp["sandbox"]["available"].as_bool().unwrap_or(false) { format!("{} · network {}", bp["sandbox"]["backend"].as_str().unwrap_or("none"), if bp["sandbox"]["network"].as_bool().unwrap_or(false) { "on" } else { "off" }) } else { format!("{} (unavailable — degraded) · network {}", bp["sandbox"]["backend"].as_str().unwrap_or("none"), if bp["sandbox"]["network"].as_bool().unwrap_or(false) { "on" } else { "off" }) };
+    lines.push(format!("  mode {} · sandbox {}", bp["approval"]["mode"].as_str().unwrap_or(""), sandbox_text));
+    let rules: Vec<String> = bp["approval"]["rules"].as_array().map(|a| a.iter().map(|r| format!("{} {}:{}", r["decision"].as_str().unwrap_or(""), r["tool"].as_str().unwrap_or(""), r["pattern"].as_str().unwrap_or(""))).collect()).unwrap_or_default();
+    lines.push(format!("  approval rules: {}", if rules.is_empty() { "(none)".into() } else { rules.join("; ") }));
+    lines.push(format!("  subagent depth {} · goals auto-turns {}", bp["subagents"]["maxDepth"], bp["goals"]["maxAutoTurns"]));
+    let models: Vec<String> = bp["models"].as_array().map(|a| a.iter().map(|m| format!("{} ({})", m["id"].as_str().unwrap_or(""), format_tokens(m["contextWindow"].as_f64().unwrap_or(0.0)))).collect()).unwrap_or_default();
+    lines.push(format!("  enabled models: {}", if models.is_empty() { "(none)".into() } else { models.join(", ") }));
+    format!("{}\n", lines.join("\n"))
+}
+fn thousands(n: u64) -> String {

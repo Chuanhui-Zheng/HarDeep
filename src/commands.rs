@@ -117,3 +117,30 @@ pub fn parse_argv(argv: &[String]) -> Result<ParsedArgs> {
                 let value = if let Some(v) = inline { v } else {
                     let Some(next) = argv.get(i + 1) else { return Err(HarDeepError::usage(format!("Option --{name} requires a value"))); };
                     if next.starts_with('-') && next != "-" { return Err(HarDeepError::usage(format!("Option --{name} requires a value"))); }
+                    i += 1; next.clone()
+                };
+                flags.insert(name.into(), if name == "timeout" || name == "budget" { value.parse::<u64>().map(|n| json!(n)).unwrap_or(json!(value)) } else { json!(value) });
+                i += 1; continue;
+            }
+            if optional_value.contains(&name) {
+                if let Some(v) = inline { flags.insert(name.into(), json!(v)); }
+                else if let Some(next) = argv.get(i + 1) { if !next.starts_with('-') { flags.insert(name.into(), json!(next)); i += 1; } else { flags.insert(name.into(), json!(true)); } }
+                else { flags.insert(name.into(), json!(true)); }
+                i += 1; continue;
+            }
+            if bool_flags.contains(&name) {
+                let v = match inline { Some(x) => !["false", "0", "no", "off"].contains(&x.to_lowercase().as_str()), None => true };
+                flags.insert(name.into(), json!(v)); i += 1; continue;
+            }
+            return Err(HarDeepError::usage(format!("Unknown option: --{name}")));
+        }
+        return Err(HarDeepError::usage(format!("Unknown option: {arg}")));
+    }
+    if flags.get("plan").and_then(Value::as_bool).unwrap_or(false) && flags.get("yolo").and_then(Value::as_bool).unwrap_or(false) { return Err(HarDeepError::usage("Use either --plan or --yolo, not both")); }
+    if flags.get("jsonl").and_then(Value::as_bool).unwrap_or(false) { flags.insert("output-format".into(), json!("jsonl")); }
+    if let Some(f) = flags.get("output-format").and_then(Value::as_str) { if !["text", "jsonl", "json"].contains(&f) { return Err(HarDeepError::usage("--output-format must be text or jsonl")); } }
+    if let Some(m) = flags.get("mode").and_then(Value::as_str) { if !MODES.contains(&m) { return Err(HarDeepError::usage("--mode must be plan|suggest|auto-edit|full-auto")); } }
+    if let Some(tp) = flags.get("tool-pack").and_then(Value::as_str) { if !["core", "all"].contains(&tp) { return Err(HarDeepError::usage("--tool-pack must be core|all")); } }
+    Ok(ParsedArgs { flags, positionals, command_index })
+}
+pub fn host_options_from_flags(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> HostOptions {

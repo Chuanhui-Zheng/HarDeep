@@ -144,3 +144,44 @@ pub fn parse_argv(argv: &[String]) -> Result<ParsedArgs> {
     Ok(ParsedArgs { flags, positionals, command_index })
 }
 pub fn host_options_from_flags(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> HostOptions {
+    let mode = if parsed.has("plan") { Some("plan".into()) } else if parsed.has("yolo") { Some("full-auto".into()) } else { parsed.flag_str("mode") };
+    HostOptions {
+        cwd: Some(normalize_path(Path::new(parsed.flag_str("cwd").as_deref().unwrap_or(".")))),
+        home: parsed.flag_str("home").map(PathBuf::from),
+        trusted: if parsed.has("trust") { Some(true) } else if parsed.has("untrusted") { Some(false) } else { None },
+        api_key: parsed.flag_str("api-key").or_else(|| env.get("HARDEEP_API_KEY").cloned()).filter(|s| !s.is_empty()).or(None),
+        provider: parsed.flag_str("provider"), model: parsed.flag_str("model"), base_url: parsed.flag_str("base-url"),
+        kind: parsed.flag_str("kind"), effort: parsed.flag_str("effort"), mode, theme: parsed.flag_str("theme"), tool_pack: parsed.flag_str("tool-pack"),
+        env: Some(env.clone()),
+    }
+}
+fn env_map() -> BTreeMap<String, String> { std::env::vars().collect() }
+fn print_json(v: &Value) { println!("{}", json_pretty(v)); }
+fn env_home(parsed: &ParsedArgs) -> PathBuf { hardeep_home(parsed.flag_str("home").as_deref()) }
+fn write_err(msg: &str) { eprintln!("{msg}"); }
+
+// ── blueprint ───────────────────────────────────────────────────────────
+pub fn build_blueprint(host: &Host) -> Value {
+    let cfg = host.config();
+    let sel = host.selection();
+    let budget = sel.as_ref().map(|s| input_budget(s.info.context_window, s.info.max_output));
+    let det = detect_sandbox();
+    let reg = host.registry();
+    let core_names = reg.names("core");
+    let all_names = reg.names("all");
+    let core_spec_tokens = estimate_tools_tokens(&reg.specs("core"));
+    let all_spec_tokens = estimate_tools_tokens(&reg.specs("all"));
+    let extended: Vec<String> = all_names.iter().filter(|n| !core_names.contains(n)).cloned().collect();
+    let warm_hold = (cfg.context.compact_at + cfg.context.defer_growth).min(cfg.context.critical_at);
+    let provider = match &sel {
+        Some(s) => json!({"id": s.provider, "kind": s.provider_kind, "baseUrl": s.base_url, "model": s.model, "effort": s.effort, "reasoning": s.info.reasoning, "supportsEffort": s.info.supports_effort, "contextWindow": s.info.context_window, "maxOutput": s.info.max_output, "configured": true}),
+        None => json!({"id": null, "kind": null, "baseUrl": "", "model": null, "effort": null, "reasoning": false, "supportsEffort": false, "contextWindow": null, "maxOutput": null, "configured": false}),
+    };
+    let models: Vec<Value> = enabled_model_entries(&cfg).into_iter().map(|(p, m, info)| json!({"id": format!("{p}/{m}"), "contextWindow": info.context_window, "maxOutput": info.max_output, "reasoning": info.reasoning})).collect();
+    json!({
+        "name": "HarDeep", "version": VERSION, "workspace": host.cwd, "home": host.home, "trusted": host.trusted(),
+        "provider": provider,
+        "context": {
+            "usableInputTokens": budget.map(|b| b.usable), "outputReserveTokens": budget.map(|b| b.reserve),
+            "compactAt": cfg.context.compact_at, "criticalAt": cfg.context.critical_at, "target": cfg.context.target,
+            "deferGrowth": cfg.context.defer_growth, "warmHoldUntil": (warm_hold * 10000.0).round() / 10000.0,

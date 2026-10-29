@@ -258,3 +258,52 @@ pub async fn build_doctor_report(host: &Host, online: bool) -> Value {
     add("harness", "ok", "HarDeep", format!("{VERSION} · home {}", host.home.display()));
     let storage_ok = fs::metadata(&host.home).is_ok() && fs::metadata(home_paths(&host.home).sessions).map(|m| !m.permissions().readonly()).unwrap_or(false);
     if storage_ok { add("storage", "ok", "Local storage", "home and sessions directory are readable and writable".into()); }
+    else { add("storage", "fail", "Local storage", "home or sessions directory is not writable".into()); }
+    add("workspace", "ok", "Workspace", host.cwd.to_string_lossy().to_string());
+    add("trust", if host.trusted() { "ok" } else { "warn" }, "Workspace trust", if host.trusted() { "trusted: project instructions, config preferences, skills and workflows load".into() } else { "UNTRUSTED: read-only plan mode; run `hardeep trust` or choose Trust in the TUI".into() });
+    let raw = load_raw_user_config(&host.home).unwrap_or_else(|_| json!({}));
+    add("config", "ok", "Configuration", format!("{}{}", home_paths(&host.home).config.display(), if raw.as_object().map(|o| !o.is_empty()).unwrap_or(false) { "" } else { " (defaults; not yet saved)" }));
+    let selection = host.selection();
+    let mut key = String::new();
+    let mut kindless_local = false;
+    if let Some(sel) = &selection {
+        key = host.resolve_key(&sel.provider);
+        kindless_local = sel.provider_kind == "openai-compatible" && crate::provider::is_local_base_url(&sel.base_url);
+        if sel.base_url.is_empty() { add("endpoint", "fail", "Endpoint", "no base URL configured".into()); }
+        else { add("endpoint", "ok", "Endpoint", format!("{} · {} · {}", sel.provider, sel.provider_kind, sel.base_url)); }
+        if !key.is_empty() {
+            let src = host.key_source(&sel.provider);
+            let detail = if src == "env" {
+                let cfg = host.config();
+                let generic = format!("HARDEEP_{}_API_KEY", sel.provider.to_uppercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>());
+                let kind = cfg.providers.get(&sel.provider).map(|p| p.kind.as_str()).unwrap_or("auto");
+                let kind_env = cfg.providers.get(&sel.provider).and_then(|p| p.api_key_env.clone()).unwrap_or_else(|| provider_kind_key_env(kind).to_string());
+                let name = if host.env.get(&generic).map(|v| !v.is_empty()).unwrap_or(false) { generic } else { kind_env };
+                format!("{} · env {name}", mask_secret(&key))
+            } else { format!("{} · {src}", mask_secret(&key)) };
+            add("api-key", "ok", "API key", detail);
+        } else if kindless_local { add("api-key", "warn", "API key", "not set (local endpoint may be keyless)".into()); }
+        else {
+            let cfg = host.config();
+            let kind = cfg.providers.get(&sel.provider).map(|p| p.kind.as_str()).unwrap_or("auto");
+            add("api-key", "fail", "API key", format!("missing for {} (set auth via TUI or env {})", sel.provider, cfg.providers.get(&sel.provider).and_then(|p| p.api_key_env.clone()).unwrap_or_else(|| provider_kind_key_env(kind).to_string())));
+        }
+        add("model", "ok", "Model route", format!("{}/{} · effort {}", sel.provider, sel.model, sel.effort));
+        add("window", "ok", "Context window", format!("{} tokens ({}) · max output {}", format_tokens(sel.info.context_window as f64), thousands(sel.info.context_window), thousands(sel.info.max_output)));
+    } else {
+        add("provider", "fail", "Provider", "no provider or model configured — add one through onboarding, /provider or `hardeep config`".into());
+    }
+    let ext = host.extensions();
+    add("extensions", if ext.warnings.is_empty() { "ok" } else { "warn" }, "Extensions", format!("{} extension file(s) · {} command(s) · {} prompt(s) · {} package(s){}", ext.extension_files.len(), ext.commands.len(), ext.prompts.len(), ext.packages.len(), if ext.warnings.is_empty() { String::new() } else { format!(" · {} warning(s)", ext.warnings.len()) }));
+    let mcp_status = host.mcp().status();
+    let mcp_errors: Vec<&Value> = mcp_status.iter().filter(|s| s["state"].as_str() == Some("error")).collect();
+    let mcp_detail = if mcp_status.is_empty() { "no MCP servers configured".to_string() } else {
+        let ready = mcp_status.iter().filter(|s| s["state"].as_str() == Some("ready")).count();
+        let tools: usize = mcp_status.iter().map(|s| s["tools"].as_array().map(|a| a.len()).unwrap_or(0)).sum();
+        let resources: usize = mcp_status.iter().map(|s| s["resources"].as_array().map(|a| a.len()).unwrap_or(0)).sum();
+        format!("{} server(s) · {} ready · {} tool(s), {} resource(s){}", mcp_status.len(), ready, tools, resources, if mcp_errors.is_empty() { String::new() } else { format!(" · errors: {}", mcp_errors.iter().map(|s| format!("{}: {}", s["name"].as_str().unwrap_or(""), s["error"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("; ")) })
+    };
+    add("mcp", if mcp_errors.is_empty() { "ok" } else { "warn" }, "MCP", mcp_detail);
+    let cfg = host.config();
+    let det = detect_sandbox();
+    if !cfg.sandbox.enabled { add("sandbox", "warn", "Shell sandbox", "disabled in configuration; shell commands rely on the approval matrix only".into()); }

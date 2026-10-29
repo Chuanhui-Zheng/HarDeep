@@ -307,3 +307,39 @@ pub async fn build_doctor_report(host: &Host, online: bool) -> Value {
     let cfg = host.config();
     let det = detect_sandbox();
     if !cfg.sandbox.enabled { add("sandbox", "warn", "Shell sandbox", "disabled in configuration; shell commands rely on the approval matrix only".into()); }
+    else if !det.available { add("sandbox", "warn", "Shell sandbox", format!("no OS backend on {}; shell is unsandboxed and requires approval outside full-auto", std::env::consts::OS)); }
+    else {
+        let probe = probe_sandbox(&host.cwd);
+        if probe.available { add("sandbox", "ok", "Shell sandbox", format!("{} ({}) · network {} · launch probe ok", det.backend, det.path.clone().unwrap_or_default(), if cfg.sandbox.network { "on" } else { "off" })); }
+        else { add("sandbox", "warn", "Shell sandbox", format!("{} detected but probe failed", det.backend)); }
+    }
+    let stats = host.summary_cache.snapshot_stats();
+    add("summary-cache", if cfg.cache.summaries { "ok" } else { "warn" }, "Summary cache", if cfg.cache.summaries { format!("{}/{} local entries · {} hits, {} from disk", stats.size, stats.max_entries, stats.hits, stats.disk_hits) } else { "disabled in configuration".into() });
+    let (wf_count, wf_warnings) = { let mut wf = host.workflows.lock().unwrap(); (wf.list().len(), wf.warnings.len()) };
+    add("workflows", if wf_warnings == 0 { "ok" } else { "warn" }, "Workflows", format!("{wf_count} loaded{}", if wf_warnings > 0 { format!(" · {wf_warnings} invalid definition(s) ignored") } else { String::new() }));
+    let reg = host.registry();
+    add("tools", "ok", "Tool packs", format!("{} active · {} core / {} total", cfg.tool_pack, reg.names("core").len(), reg.names("all").len()));
+    add("mode", if host.trusted() { "ok" } else { "warn" }, "Approval mode", host.effective_mode());
+    if online {
+        if selection.is_none() { add("online", "fail", "Online check", "skipped: no provider configured".into()); }
+        else if key.is_empty() && !kindless_local { add("online", "fail", "Online check", "skipped: no API key".into()); }
+        else {
+            match host.client() { Some(client) => match client.list_models().await {
+                Ok(models) => add("online", "ok", "Online check", format!("/models answered with {} model{}", models.len(), if models.len() == 1 { "" } else { "s" })),
+                Err(e) => add("online", "fail", "Online check", e.message),
+            }, None => add("online", "fail", "Online check", "client unavailable".into()) }
+        }
+    }
+    let ok = checks.iter().all(|c| c["status"].as_str() != Some("fail"));
+    json!({"ok": ok, "version": VERSION, "generatedAt": now_iso(), "online": online, "checks": checks})
+}
+pub fn format_doctor_report(report: &Value) -> String {
+    let mut lines = vec![format!("HarDeep doctor · v{}", report["version"].as_str().unwrap_or(VERSION)), String::new()];
+    for c in report["checks"].as_array().cloned().unwrap_or_default() {
+        let icon = match c["status"].as_str().unwrap_or("") { "ok" => "✓", "warn" => "!", "fail" => "✗", _ => "·" };
+        let label = c["label"].as_str().unwrap_or("");
+        lines.push(format!("{icon} {:<16} {}", label, c["detail"].as_str().unwrap_or("")));
+    }
+    let fails = report["checks"].as_array().map(|a| a.iter().filter(|c| c["status"] == "fail").count()).unwrap_or(0);
+    let warns = report["checks"].as_array().map(|a| a.iter().filter(|c| c["status"] == "warn").count()).unwrap_or(0);
+    lines.push(String::new());

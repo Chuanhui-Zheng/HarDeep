@@ -237,3 +237,24 @@ pub fn format_blueprint(bp: &Value) -> String {
     format!("{}\n", lines.join("\n"))
 }
 fn thousands(n: u64) -> String {
+    let s = n.to_string(); let mut out = String::new();
+    for (i, c) in s.chars().enumerate() { if i > 0 && (s.len() - i) % 3 == 0 { out.push(','); } out.push(c); }
+    out
+}
+async fn run_blueprint(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<i32> {
+    let host = Host::create(host_options_from_flags(parsed, env)).await?;
+    let bp = build_blueprint(&host);
+    let out = if parsed.has("json") { format!("{}\n", json_pretty(&bp)) } else { format_blueprint(&bp) };
+    print!("{out}");
+    host.shutdown().await;
+    Ok(0)
+}
+
+// ── doctor ──────────────────────────────────────────────────────────────
+pub async fn build_doctor_report(host: &Host, online: bool) -> Value {
+    let mut checks: Vec<Value> = Vec::new();
+    let mut add = |id: &str, status: &str, label: &str, detail: String| { checks.push(json!({"id": id, "status": status, "label": label, "detail": detail})); };
+    add("runtime", "ok", "Rust runtime", format!("hardeep {VERSION} ({})", std::env::consts::ARCH));
+    add("harness", "ok", "HarDeep", format!("{VERSION} · home {}", host.home.display()));
+    let storage_ok = fs::metadata(&host.home).is_ok() && fs::metadata(home_paths(&host.home).sessions).map(|m| !m.permissions().readonly()).unwrap_or(false);
+    if storage_ok { add("storage", "ok", "Local storage", "home and sessions directory are readable and writable".into()); }

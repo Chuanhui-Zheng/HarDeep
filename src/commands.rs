@@ -343,3 +343,39 @@ pub fn format_doctor_report(report: &Value) -> String {
     let fails = report["checks"].as_array().map(|a| a.iter().filter(|c| c["status"] == "fail").count()).unwrap_or(0);
     let warns = report["checks"].as_array().map(|a| a.iter().filter(|c| c["status"] == "warn").count()).unwrap_or(0);
     lines.push(String::new());
+    lines.push(if fails > 0 { format!("Doctor found {fails} blocking issue{}{}.", if fails == 1 { "" } else { "s" }, if warns > 0 { format!(" and {warns} warning{}", if warns == 1 { "" } else { "s" }) } else { String::new() }) }
+        else if warns > 0 { format!("Ready with {warns} warning{}.", if warns == 1 { "" } else { "s" }) } else { "All checks passed.".into() });
+    format!("{}\n", lines.join("\n"))
+}
+async fn run_doctor(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<i32> {
+    let host = Host::create(host_options_from_flags(parsed, env)).await?;
+    let report = build_doctor_report(&host, parsed.has("online")).await;
+    let out = if parsed.has("json") { format!("{}\n", json_pretty(&report)) } else { format_doctor_report(&report) };
+    print!("{out}");
+    host.shutdown().await;
+    Ok(if report["ok"].as_bool().unwrap_or(false) { 0 } else { 1 })
+}
+
+// ── exec ────────────────────────────────────────────────────────────────
+async fn resolve_prompt(prompt_args: &[String]) -> Result<String> {
+    if prompt_args.len() == 1 && prompt_args[0] == "-" {
+        let mut s = String::new(); std::io::stdin().read_to_string(&mut s).ok();
+        let trimmed = s.trim().to_string(); if trimmed.is_empty() { return Err(HarDeepError::with_code("No prompt received on stdin", "EMPTY_PROMPT", 2)); }
+        return Ok(trimmed);
+    }
+    if !prompt_args.is_empty() { return Ok(prompt_args.join(" ").trim().to_string()); }
+    if std::io::stdin().is_terminal() { return Err(HarDeepError::with_code("Prompt is required (pass text, \"-\" to read stdin, or pipe input)", "EMPTY_PROMPT", 2)); }
+    let mut s = String::new(); std::io::stdin().read_to_string(&mut s).ok();
+    let trimmed = s.trim().to_string(); if trimmed.is_empty() { return Err(HarDeepError::with_code("No prompt received on stdin", "EMPTY_PROMPT", 2)); }
+    Ok(trimmed)
+}
+async fn run_verifier(command: &str, cwd: &Path, env: &BTreeMap<String, String>) -> Value {
+    let started = std::time::Instant::now();
+    let (shell, prefix) = shell_for_platform(if cfg!(target_os = "macos") { "darwin" } else if cfg!(target_os = "windows") { "win32" } else { "linux" });
+    let mut args = prefix; args.push(command.to_string());
+    match run_shell_command(&shell, &args, cwd, &tool_shell_env(env), 300_000, 100_000).await {
+        Ok(r) => json!({"exitCode": if r.timed_out { 124 } else { r.exit_code.unwrap_or(1) }, "timedOut": r.timed_out, "durationMs": started.elapsed().as_millis() as u64, "output": r.output, "signal": r.signal}),
+        Err(e) => json!({"exitCode": 127, "timedOut": false, "durationMs": started.elapsed().as_millis() as u64, "output": format!("Failed to start verifier: {}", e.message), "signal": null}),
+    }
+}
+async fn run_exec(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<i32> {

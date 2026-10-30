@@ -379,3 +379,29 @@ async fn run_verifier(command: &str, cwd: &Path, env: &BTreeMap<String, String>)
     }
 }
 async fn run_exec(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<i32> {
+    let mut positionals = parsed.positionals.clone();
+    let mut resume_mode = parsed.flags.contains_key("resume") || parsed.has("last");
+    let mut target = parsed.flag_str("resume").filter(|s| s != "true").or_else(|| if parsed.has("last") { Some("last".into()) } else { None });
+    if positionals.first().map(|s| s.as_str()) == Some("resume") {
+        resume_mode = true; positionals.remove(0);
+        if parsed.flag_str("resume").is_none() && !parsed.has("last") {
+            if let Some(first) = positionals.first() { if first.starts_with("ses_") { target = Some(positionals.remove(0)); } else { target = Some("last".into()); } }
+            else { target = Some("last".into()); }
+        }
+    }
+    let prompt = resolve_prompt(&positionals).await?;
+    let jsonl = parsed.flag_str("output-format").as_deref() == Some("jsonl") || parsed.has("jsonl");
+    let host = Host::create(host_options_from_flags(parsed, env)).await?;
+    if jsonl { let sink_host = host.clone(); host.set_event_sink(Some(Arc::new(move |ev| { let _ = &sink_host; println!("{}", serde_json::to_string(&ev).unwrap_or_default()); }))); }
+    let runtime = if resume_mode { host.resume_session(target.as_deref(), false).await? } else { host.new_session(None).await? };
+    if let Some(goal) = parsed.flag_str("goal") { host.goals.set(&runtime.lock().await.id, &goal, 0, Some(host.config().goals.max_auto_turns))?; }
+    let mut images = Vec::new();
+    if let Some(img) = parsed.flag_str("image") {
+        let abs = normalize_path(&host.cwd.join(&img));
+        let buf = fs::read(&abs).map_err(|e| HarDeepError::with_code(format!("Cannot read image {img}: {e}"), "UNSUPPORTED_IMAGE", 2))?;
+        let mime = detect_image_mime(&buf, &img).ok_or_else(|| HarDeepError::with_code(format!("Unsupported image: {img}"), "UNSUPPORTED_IMAGE", 2))?;
+        images.push(format!("data:{mime};base64,{}", b64_encode(&buf)));
+    }
+    let mut exit_code = 0;
+    let mut result = { let mut rt = runtime.lock().await; rt.send_message(&prompt, images, None).await? };
+    // goal auto-continuation

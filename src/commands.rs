@@ -405,3 +405,15 @@ async fn run_exec(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result
     let mut exit_code = 0;
     let mut result = { let mut rt = runtime.lock().await; rt.send_message(&prompt, images, None).await? };
     // goal auto-continuation
+    if parsed.flag_str("goal").is_some() {
+        let sid = runtime.lock().await.id.clone();
+        let max_turns = host.config().goals.max_auto_turns;
+        loop {
+            if result.status != "completed" { break; }
+            let Some(goal) = host.goals.auto_continue(&sid, max_turns)? else { break; };
+            let next_prompt = host.goals.auto_continue_prompt(&goal);
+            let mut rt = runtime.lock().await;
+            result = rt.send_message(&next_prompt, vec![], None).await?;
+        }
+    }
+    // verifier loop

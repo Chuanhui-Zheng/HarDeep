@@ -443,3 +443,44 @@ fn pick_session_arg(parsed: &ParsedArgs, positionals: &[String], start: usize) -
     None
 }
 async fn open_runtime(host: &Arc<Host>, parsed: &ParsedArgs, positionals: &[String], start: usize) -> Result<Arc<AsyncMutex<SessionRuntime>>> {
+    if let Some(id) = pick_session_arg(parsed, positionals, start) { host.resume_session(Some(&id), false).await } else { host.resume_session(Some("last"), false).await }
+}
+async fn run_sessions(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<i32> {
+    let action = parsed.positionals.first().map(String::as_str).unwrap_or("list");
+    let host = Host::create(host_options_from_flags(parsed, env)).await?;
+    let mut exit = 0;
+    match action {
+        "list" => {
+            let list = host.store.list(parsed.has("all"), Some(&host.cwd), None)?;
+            if parsed.has("json") { print_json(&Value::Array(list.iter().map(|m| json!({"id": m.id, "title": m.title, "updatedAt": m.updated_at, "createdAt": m.created_at, "model": m.model, "provider": m.provider, "archived": m.archived, "parentId": m.parent_id})).collect())); }
+            else if list.is_empty() { println!("No sessions in this workspace."); }
+            else {
+                println!("{:<22} {:<17} {:<18} TITLE", "SESSION", "UPDATED", "MODEL");
+                for m in &list { println!("{:<22} {:<17} {:<18} {}{}{}", m.id, m.updated_at.replace('T', " ").chars().take(16).collect::<String>(), format!("{}/{}", m.provider, m.model).chars().take(17).collect::<String>(), m.title, if m.archived { " [archived]" } else { "" }, if m.parent_id.is_some() { " [subagent]" } else { "" }); }
+            }
+        }
+        "show" | "rename" | "archive" | "unarchive" | "delete" | "fork" => {
+            let id = parsed.positionals.get(1).cloned().or_else(|| pick_session_arg(parsed, &parsed.positionals, 1)).or_else(|| if parsed.has("last") { host.store.latest(&host.cwd, true).ok().flatten().map(|m| m.id) } else { None }).ok_or_else(|| HarDeepError::usage(format!("Session id required for \"{action}\"")))?;
+            if action == "rename" {
+                let title = parsed.positionals.iter().skip(2).filter(|p| p.as_str() != id).cloned().collect::<Vec<_>>().join(" ").trim().to_string();
+                if title.is_empty() { return Err(HarDeepError::usage("New title required")); }
+                let mut session = host.store.load(&id)?; let next = host.store.rename(&mut session, &title)?; println!("Renamed {id} → {next}");
+            } else if action == "archive" { let mut s = host.store.load(&id)?; host.store.set_archived(&mut s, true)?; println!("Archived {id}"); }
+            else if action == "unarchive" { let mut s = host.store.load(&id)?; host.store.set_archived(&mut s, false)?; println!("Unarchived {id}"); }
+            else if action == "delete" { host.store.delete(&id)?; println!("Deleted {id}"); }
+            else if action == "fork" { let forked = host.store.fork(&id)?; println!("{}", forked.id); }
+            else {
+                let session = host.store.load(&id)?;
+                if parsed.has("json") { print_json(&json!({"id": session.id, "meta": session.meta, "messages": host.store.messages(&session)})); }
+                else {
+                    println!("{}\n{} · {}/{} · mode {} · {} messages\n", session.meta.title, session.id, session.meta.provider, session.meta.model, session.meta.mode, session.events.len());
+                    for (i, ev) in session.events.iter().enumerate() { if let Some(msg) = ev.get("message") { let content = msg.get("content").cloned().unwrap_or(Value::Null); let preview = if content.is_null() { format!("[tool call] {}", msg.get("tool_calls").and_then(Value::as_array).map(|a| a.iter().filter_map(|c| c["function"]["name"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()) } else { title_from_prompt(&content, 160) }; println!("{:>3} {:<9} {}", i, msg["role"].as_str().unwrap_or(""), preview); } }
+                }
+            }
+        }
+        _ => { exit = 2; return Err(HarDeepError::usage(format!("Unknown sessions action: {action} (use list|show|rename|archive|unarchive|delete|fork)"))); }
+    }
+    host.shutdown().await;
+    Ok(exit)
+}
+pub fn format_ledger_public(ledger: &Ledger) -> String { format_ledger(ledger) }

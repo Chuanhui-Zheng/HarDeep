@@ -417,3 +417,29 @@ async fn run_exec(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result
         }
     }
     // verifier loop
+    if let Some(verifier) = parsed.flag_str("verifier") {
+        let rounds = host.config().exec.verifier_rounds;
+        for _ in 0..rounds {
+            if result.status != "completed" { break; }
+            let vr = run_verifier(&verifier, &host.cwd, env).await;
+            if vr["exitCode"].as_i64() == Some(0) { break; }
+            let fix_prompt = format!("The verifier command failed:\n$ {verifier}\n\nOutput:\n{}\n\nFix the failures and verify again.", truncate_end(vr["output"].as_str().unwrap_or(""), 8000, "…"));
+            let mut rt = runtime.lock().await;
+            result = rt.send_message(&fix_prompt, vec![], None).await?;
+        }
+    }
+    if result.status != "completed" {
+        exit_code = if result.status == "aborted" { 130 } else { 1 };
+        if !jsonl { write_err(result.error.as_deref().unwrap_or("exec failed")); }
+    } else if !jsonl { println!("{}", result.text); }
+    host.shutdown().await;
+    Ok(exit_code)
+}
+
+// ── sessions/context/rewind ─────────────────────────────────────────────
+fn pick_session_arg(parsed: &ParsedArgs, positionals: &[String], start: usize) -> Option<String> {
+    if let Some(s) = parsed.flag_str("session") { return Some(s); }
+    for p in positionals.iter().skip(start) { if p.starts_with("ses_") { return Some(p.clone()); } }
+    None
+}
+async fn open_runtime(host: &Arc<Host>, parsed: &ParsedArgs, positionals: &[String], start: usize) -> Result<Arc<AsyncMutex<SessionRuntime>>> {

@@ -500,3 +500,39 @@ fn format_ledger(ledger: &Ledger) -> String {
     format!("{}\n", lines.join("\n"))
 }
 async fn run_context(parsed: &ParsedArgs, env: &BTreeMap<String, String>, force: bool) -> Result<i32> {
+    let host = Host::create(host_options_from_flags(parsed, env)).await?;
+    let runtime = open_runtime(&host, parsed, &parsed.positionals, 0).await?;
+    let ledger = if force { host.compact(&runtime).await? } else {
+        let mut rt = runtime.lock().await;
+        let system = rt.spine_system.clone(); let msgs = rt.messages(); let tools = rt.tools.clone();
+        let assembled = rt.engine.build_provider_messages(&system, &msgs, &tools);
+        let _ = host.store.save_context(&rt.id, &rt.engine.snapshot_state());
+        assembled.ledger
+    };
+    if parsed.has("json") { print_json(&serde_json::to_value(&ledger)?); }
+    else {
+        let rt = runtime.lock().await;
+        println!("Session {} · {}", rt.id, rt.meta.title);
+        print!("{}", format_ledger(&ledger));
+        if force && !ledger.compacted { println!("Nothing could be folded yet (need at least foldMinMessages + 1 raw messages)."); }
+    }
+    host.shutdown().await;
+    Ok(0)
+}
+async fn run_rewind(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<i32> {
+    let host = Host::create(host_options_from_flags(parsed, env)).await?;
+    let runtime = open_runtime(&host, parsed, &parsed.positionals, 0).await?;
+    let mut rt = runtime.lock().await;
+    if !parsed.flags.contains_key("at") {
+        let turns = Host::rewind_list(&rt);
+        if parsed.has("json") { print_json(&Value::Array(turns)); }
+        else if turns.is_empty() { println!("No user turns to rewind."); }
+        else {
+            println!("Rewind targets for {} ({}):", rt.id, rt.meta.title);
+            for t in &turns { println!("  --at {}  {}  removes {} message(s)  {}", t["index"], t["ts"].as_str().unwrap_or(""), t["removeMessages"], t["preview"].as_str().unwrap_or("")); }
+            println!("Add --at <n> to preview, plus --dry-run to preview only; omit --dry-run to apply.");
+        }
+    } else {
+        let at = parsed.flag_str("at").and_then(|s| s.parse::<usize>().ok()).ok_or_else(|| HarDeepError::usage("--at must be a non-negative integer user-turn index"))?;
+        let preview = host.rewind_preview(&rt, at)?;
+        if parsed.has("dry-run") {

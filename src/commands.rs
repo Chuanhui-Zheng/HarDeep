@@ -536,3 +536,19 @@ async fn run_rewind(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Resu
         let at = parsed.flag_str("at").and_then(|s| s.parse::<usize>().ok()).ok_or_else(|| HarDeepError::usage("--at must be a non-negative integer user-turn index"))?;
         let preview = host.rewind_preview(&rt, at)?;
         if parsed.has("dry-run") {
+            if parsed.has("json") { print_json(&json!({"applied": false, "preview": preview})); }
+            else { println!("Rewind preview (dry run) · turn {at} · {}\n  removes {} conversation message(s)\n  files:\n{}", preview["preview"].as_str().unwrap_or(""), preview["removeMessages"], preview["files"].as_array().map(|a| if a.is_empty() { "    (none)".to_string() } else { a.iter().map(|f| format!("    {:<7} {}", f["action"].as_str().unwrap_or(""), f["path"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n") }).unwrap_or_default()); }
+        } else {
+            let applied = host.rewind_apply(&mut rt, at)?;
+            if parsed.has("json") { print_json(&applied); }
+            else {
+                println!("Rewound session {} to before turn {at}.\n  removed {} message(s); {} user turn(s) remain\n  restored files:\n{}", rt.id, applied["removedMessages"], applied["turnsRemaining"], applied["restoredFiles"].as_array().map(|a| if a.is_empty() { "    (none)".to_string() } else { a.iter().map(|f| format!("    {:<8} {}", f["action"].as_str().unwrap_or(""), f["path"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n") }).unwrap_or_default());
+                println!("  transcript backup: {}\n  file backup journal: {}", applied["backupTranscript"].as_str().unwrap_or(""), applied["backupDir"].as_str().unwrap_or(""));
+            }
+        }
+    }
+    drop(rt);
+    host.shutdown().await;
+    Ok(0)
+}
+

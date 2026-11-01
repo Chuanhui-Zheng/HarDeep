@@ -484,3 +484,19 @@ async fn run_sessions(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Re
     Ok(exit)
 }
 pub fn format_ledger_public(ledger: &Ledger) -> String { format_ledger(ledger) }
+fn format_ledger(ledger: &Ledger) -> String {
+    let pct = |v: f64| format!("{:.1}%", v * 100.0);
+    let mut lines = Vec::new();
+    lines.push(format!("Context tide · {} / {} usable input ({}) · window {} · reserve {}", format_tokens(ledger.used_tokens as f64), format_tokens(ledger.usable as f64), pct(ledger.ratio), format_tokens(ledger.window as f64), format_tokens(ledger.reserve as f64)));
+    lines.push(format!("  raw {} → outbound {} · saved {}{}", format_tokens(ledger.raw_used_tokens as f64), format_tokens(ledger.used_tokens as f64), format_tokens(ledger.saved_tokens as f64), if ledger.raw_used_tokens > 0 { format!(" ({})", pct(ledger.saved_tokens as f64 / ledger.raw_used_tokens as f64)) } else { String::new() }));
+    lines.push(format!("  breakdown: system {} · tools {} · chronicles {} · recent {}", format_tokens(ledger.system_tokens as f64), format_tokens(ledger.tool_tokens as f64), format_tokens(ledger.fold_tokens as f64), format_tokens(ledger.tail_tokens as f64)));
+    lines.push(format!("  tiers this request: capsules {} (−{}) · deduped {} (−{}) · reasoning dropped {} msgs (−{}) · folds {} msgs", ledger.counts.capsules, format_tokens(ledger.savings.capsules as f64), ledger.counts.deduped, format_tokens(ledger.savings.deduped as f64), ledger.counts.reasoning_messages_dropped, format_tokens(ledger.savings.reasoning_dropped as f64), ledger.counts.folded_messages));
+    lines.push(format!("  waterfall: fold {} · warm hold to {} · critical {} · target {} · now {}", pct(ledger.thresholds.compact_at), pct(ledger.thresholds.compact_at + ledger.thresholds.defer_growth), pct(ledger.thresholds.critical_at), pct(ledger.thresholds.target), ledger.watermark));
+    if ledger.deferred { lines.push("  hold: warm prefix kept; folding deferred inside the hysteresis band".into()); }
+    if ledger.compacted { lines.push("  compaction ran before this request".into()); }
+    for fold in &ledger.folds { lines.push(format!("  chronicle {} · raw {}-{} · {} tok · {} · {}{}", fold.id, fold.from + 1, fold.to, format_tokens(fold.tokens as f64), fold.kind, fold.mode, if fold.cache_hit { " · cache hit" } else { "" })); }
+    if let Some(s) = &ledger.summary { lines.push(format!("  summary work: {} model call(s) · {} cache hit(s) · {} extractive fallback(s) · {} fold(s) · {} consolidation(s)", s.calls, s.cache_hits, s.extractive, s.compactions, s.consolidations)); }
+    if let Some(hit) = ledger.cache_hit_rate { lines.push(format!("  previous request cache hit: {}", pct(hit))); }
+    format!("{}\n", lines.join("\n"))
+}
+async fn run_context(parsed: &ParsedArgs, env: &BTreeMap<String, String>, force: bool) -> Result<i32> {

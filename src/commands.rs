@@ -641,3 +641,13 @@ async fn run_memory(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Resu
         "add" => {
             let content = parsed.positionals.iter().skip(1).cloned().collect::<Vec<_>>().join(" ").trim().to_string();
             if content.is_empty() { return Err(HarDeepError::usage("Usage: hardeep memory add \"<text>\" [--scope user|project]")); }
+            let scope = parsed.flag_str("scope").unwrap_or_else(|| if host.trusted() { "project".into() } else { "user".into() });
+            if !["user", "project"].contains(&scope.as_str()) { return Err(HarDeepError::usage("--scope must be user or project")); }
+            if scope == "project" && !host.trusted() { return Err(HarDeepError::with_code("Project memory requires a trusted workspace (run `hardeep trust` first or use --scope user)", "UNTRUSTED", 3)); }
+            let entry = host.memory.add(&content, &scope, &[], Some(&host.cwd), &host.home)?;
+            if parsed.has("json") { print_json(&serde_json::to_value(&entry)?); } else { println!("Remembered {} in {scope} memory.", entry.id); }
+        }
+        "remove" | "rm" => {
+            let id = parsed.positionals.get(1).cloned().ok_or_else(|| HarDeepError::usage("Memory id required"))?;
+            let removed = host.memory.remove(&id, if host.trusted() { Some(&host.cwd) } else { None }, &host.home)?;
+            if removed.is_none() { return Err(HarDeepError::with_code(format!("Memory entry not found: {id}"), "NOT_FOUND", 1)); }

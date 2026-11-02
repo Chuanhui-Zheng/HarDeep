@@ -598,3 +598,46 @@ fn format_goal(goal: Option<&Goal>) -> String {
     format!("{}\n", lines.join("\n"))
 }
 async fn run_goal(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<i32> {
+    let action = parsed.positionals.first().map(String::as_str).unwrap_or("status");
+    let host = Host::create(host_options_from_flags(parsed, env)).await?;
+    let runtime = match open_runtime(&host, parsed, &parsed.positionals, 1).await {
+        Ok(r) => r,
+        Err(e) if action == "set" && e.code == "NO_SESSION" => host.new_session(None).await?,
+        Err(e) => return Err(e),
+    };
+    let sid = runtime.lock().await.id.clone();
+    match action {
+        "status" | "show" => { let goal = host.goals.get(&sid)?; if parsed.has("json") { print_json(&serde_json::to_value(&goal)?); } else { print!("{}", format_goal(goal.as_ref())); } }
+        "list" => { let goals = host.goals.list(Some(&sid))?; if parsed.has("json") { print_json(&serde_json::to_value(&goals)?); } else if goals.is_empty() { println!("No goals recorded for this session."); } else { for g in goals { println!("{} {:<10} turns={} {}", g.id, g.status, g.turns, title_from_prompt(&json!(g.objective), 80)); } } }
+        "set" => {
+            let objective = parsed.positionals.iter().skip(1).filter(|p| *p != &sid).cloned().collect::<Vec<_>>().join(" ").trim().to_string();
+            if objective.is_empty() { return Err(HarDeepError::usage("Usage: hardeep goal set \"<objective>\" [--budget <tokens>]")); }
+            let goal = host.goals.set(&sid, &objective, parsed.flag_u64("budget").unwrap_or(0), Some(host.config().goals.max_auto_turns))?;
+            if parsed.has("json") { print_json(&serde_json::to_value(&goal)?); } else { println!("Goal set for {sid}:\n{}", format_goal(Some(&goal))); }
+        }
+        "pause" | "resume" | "done" | "block" => {
+            let status = match action { "done" => "completed", "block" => "blocked", "resume" => "active", _ => "paused" };
+            let note = parsed.positionals.iter().skip(1).filter(|p| *p != &sid).cloned().collect::<Vec<_>>().join(" ").trim().to_string();
+            let goal = host.goals.set_status(&sid, status, if note.is_empty() { None } else { Some(&note) }, if action == "block" { Some(if note.is_empty() { "blocked via CLI" } else { &note }) } else { None }, None, None)?;
+            if parsed.has("json") { print_json(&serde_json::to_value(&goal)?); } else { print!("{}", format_goal(Some(&goal))); }
+        }
+        "clear" => { let changed = host.goals.clear(&sid)?; println!("{}", if changed { format!("Cleared goal for {sid}.") } else { "No goal to clear.".into() }); }
+        _ => return Err(HarDeepError::usage(format!("Unknown goal action: {action} (use status|list|set|pause|resume|done|block|clear)"))),
+    }
+    host.shutdown().await;
+    Ok(0)
+}
+async fn run_memory(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<i32> {
+    let action = parsed.positionals.first().map(String::as_str).unwrap_or("list");
+    let host = Host::create(host_options_from_flags(parsed, env)).await?;
+    match action {
+        "list" => {
+            let query = parsed.positionals.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
+            let entries = host.memory.list(Some(&host.cwd), &host.home, &query, host.trusted())?;
+            if parsed.has("json") { print_json(&serde_json::to_value(&entries)?); }
+            else if entries.is_empty() { println!("Memory is empty."); }
+            else { for e in entries { println!("[{}] ({}) {}", e.id, e.scope, e.content); } }
+        }
+        "add" => {
+            let content = parsed.positionals.iter().skip(1).cloned().collect::<Vec<_>>().join(" ").trim().to_string();
+            if content.is_empty() { return Err(HarDeepError::usage("Usage: hardeep memory add \"<text>\" [--scope user|project]")); }

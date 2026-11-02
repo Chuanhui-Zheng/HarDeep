@@ -552,3 +552,49 @@ async fn run_rewind(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Resu
     Ok(0)
 }
 
+// ── workflow/goal/memory/config ─────────────────────────────────────────
+async fn run_workflow(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<i32> {
+    let action = parsed.positionals.first().map(String::as_str).unwrap_or("list");
+    let host = Host::create(host_options_from_flags(parsed, env)).await?;
+    let mut exit = 0;
+    match action {
+        "list" => {
+            let mut wm = host.workflows.lock().unwrap();
+            let list = wm.list(); let warnings = wm.warnings.clone();
+            if parsed.has("json") { print_json(&json!({"workflows": list, "warnings": warnings})); }
+            else {
+                if list.is_empty() { println!("No workflows found."); }
+                for w in &list { println!("{:<14} {:<8} {} step(s)  {}", w.name, w.source, w.steps.len(), w.description); }
+                for w in &warnings { eprintln!("warning: ignored {w}"); }
+            }
+        }
+        "show" => {
+            let name = parsed.positionals.get(1).cloned().unwrap_or_default();
+            let def = host.workflows.lock().unwrap().get(&name).ok_or_else(|| HarDeepError::with_code(format!("Unknown workflow: {name}"), "UNKNOWN_WORKFLOW", 2))?;
+            if parsed.has("json") { print_json(&serde_json::to_value(&def)?); }
+            else {
+                println!("{} · {} · {}", def.name, def.source, def.description);
+                for s in &def.steps { println!("\n[{}] role={} mode={}\n{}", s.id, s.role, s.mode.as_deref().unwrap_or("inherit"), s.prompt); }
+            }
+        }
+        "run" => {
+            let name = parsed.positionals.get(1).cloned().unwrap_or_default();
+            let task = parsed.positionals.iter().skip(2).cloned().collect::<Vec<_>>().join(" ").trim().to_string();
+            if name.is_empty() || task.is_empty() { return Err(HarDeepError::usage("Usage: hardeep workflow run <name> \"<task>\"")); }
+            let out = host.run_workflow(&name, &task, None, &host.effective_mode(), &host.config().tool_pack, 0).await?;
+            if parsed.has("json") { print_json(&out); }
+            else { println!("{}\n\n{}", WorkflowManager::summarize_run(&out["run"]), out["output"].as_str().unwrap_or("")); }
+        }
+        _ => { exit = 2; return Err(HarDeepError::usage(format!("Unknown workflow action: {action} (use list|show|run)"))); }
+    }
+    host.shutdown().await;
+    Ok(exit)
+}
+fn format_goal(goal: Option<&Goal>) -> String {
+    let Some(g) = goal else { return "No goal for this session.\n".into(); };
+    let mut lines = vec![format!("Goal {} · {}", g.id, g.status), format!("  objective: {}", g.objective), format!("  turns: {}{} · tokens: {}{}", g.turns, g.max_auto_turns.map(|n| format!(" / {n}")).unwrap_or_default(), format_tokens(g.tokens_used as f64), if g.token_budget > 0 { format!(" / {}", format_tokens(g.token_budget as f64)) } else { String::new() }), format!("  created: {} · updated: {}", g.created_at.replace('T', " ").chars().take(16).collect::<String>(), g.updated_at.replace('T', " ").chars().take(16).collect::<String>())];
+    if let Some(b) = &g.blocked_reason { lines.push(format!("  blocked: {b}")); }
+    if let Some(n) = &g.note { lines.push(format!("  note: {n}")); }
+    format!("{}\n", lines.join("\n"))
+}
+async fn run_goal(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<i32> {

@@ -715,3 +715,19 @@ async fn run_mcp(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<
         let name = parsed.positionals.get(1).cloned().ok_or_else(|| HarDeepError::usage("Usage: hardeep mcp add <name> --command <cmd> [--args \"a b\"] | --url <url>"))?;
         let mut cfg = json!({"enabled": true});
         if let Some(cmd) = parsed.flag_str("command") { cfg["command"] = json!(cmd); let args = parsed.flag_str("args").map(|s| parse_args_line(&s)).unwrap_or_default(); cfg["args"] = json!(args); }
+        else if let Some(url) = parsed.flag_str("url") { cfg["url"] = json!(url); }
+        else { return Err(HarDeepError::usage("Provide --command or --url")); }
+        let mut raw = load_raw_user_config(&home)?; if !raw.is_object() { raw = json!({}); }
+        if !raw.get("mcp").map(Value::is_object).unwrap_or(false) { raw["mcp"] = json!({}); }
+        if !raw["mcp"].get("servers").map(Value::is_object).unwrap_or(false) { raw["mcp"]["servers"] = json!({}); }
+        raw["mcp"]["servers"][&name] = cfg.clone();
+        save_config(&normalize_config(&raw), &home)?;
+        if parsed.has("json") { print_json(&json!({"name": name, "config": cfg})); } else { println!("Added MCP server \"{name}\"."); }
+        return Ok(0);
+    }
+    if action == "remove" {
+        let name = parsed.positionals.get(1).cloned().ok_or_else(|| HarDeepError::usage("MCP server name required"))?;
+        let mut raw = load_raw_user_config(&home)?; if !raw.is_object() { raw = json!({}); }
+        if let Some(servers) = raw.get_mut("mcp").and_then(|m| m.get_mut("servers")).and_then(Value::as_object_mut) { servers.remove(&name); }
+        save_config(&normalize_config(&raw), &home)?;
+        if parsed.has("json") { print_json(&json!({"removed": name})); } else { println!("Removed MCP server \"{name}\"."); }

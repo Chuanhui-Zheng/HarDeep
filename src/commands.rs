@@ -651,3 +651,20 @@ async fn run_memory(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Resu
             let id = parsed.positionals.get(1).cloned().ok_or_else(|| HarDeepError::usage("Memory id required"))?;
             let removed = host.memory.remove(&id, if host.trusted() { Some(&host.cwd) } else { None }, &host.home)?;
             if removed.is_none() { return Err(HarDeepError::with_code(format!("Memory entry not found: {id}"), "NOT_FOUND", 1)); }
+            println!("Removed {id}.");
+        }
+        _ => return Err(HarDeepError::usage(format!("Unknown memory action: {action} (use list|add|remove)"))),
+    }
+    host.shutdown().await;
+    Ok(0)
+}
+async fn run_config(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<i32> {
+    let action = parsed.positionals.first().map(String::as_str).unwrap_or("list");
+    let home = env_home(parsed);
+    match action {
+        "path" => { println!("{}", home_paths(&home).config.display()); Ok(0) }
+        "get" => {
+            let key = parsed.positionals.get(1).cloned().ok_or_else(|| HarDeepError::usage("Usage: hardeep config get <key>"))?;
+            let host = Host::create(host_options_from_flags(parsed, env)).await?;
+            let cfg = host.config(); let val = serde_json::to_value(&cfg)?; let found = get_config_value(&val, &key).cloned();
+            if parsed.has("json") { print_json(&json!({"key": key, "value": found.clone().unwrap_or(Value::Null)})); }

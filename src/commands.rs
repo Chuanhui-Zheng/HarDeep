@@ -668,3 +668,38 @@ async fn run_config(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Resu
             let host = Host::create(host_options_from_flags(parsed, env)).await?;
             let cfg = host.config(); let val = serde_json::to_value(&cfg)?; let found = get_config_value(&val, &key).cloned();
             if parsed.has("json") { print_json(&json!({"key": key, "value": found.clone().unwrap_or(Value::Null)})); }
+            else if let Some(v) = &found { match v { Value::String(s) => println!("{s}"), other => println!("{}", json_pretty(other)) } }
+            host.shutdown().await;
+            Ok(if found.is_none() { 1 } else { 0 })
+        }
+        "set" => {
+            let key = parsed.positionals.get(1).cloned().ok_or_else(|| HarDeepError::usage("Usage: hardeep config set <key> <value>"))?;
+            let raw_value = parsed.positionals.iter().skip(2).cloned().collect::<Vec<_>>().join(" ");
+            if raw_value.is_empty() { return Err(HarDeepError::usage("Usage: hardeep config set <key> <value>")); }
+            if regex_like_secret(&key) { return Err(HarDeepError::with_code("Secrets cannot be stored in config.json; use the TUI setup or /provider (auth.json, 0600)", "CLI_USAGE", 2)); }
+            let mut raw = load_raw_user_config(&home)?;
+            if !raw.is_object() { raw = json!({}); }
+            let value = parse_config_value(&raw_value);
+            let next = set_config_value(&mut raw, &key, value.clone())?;
+            save_config(&next, &home)?;
+            println!("{key} = {}", match value { Value::String(s) => s, other => other.to_string() });
+            Ok(0)
+        }
+        "list" => {
+            let host = Host::create(host_options_from_flags(parsed, env)).await?;
+            if parsed.has("json") { print_json(&serde_json::to_value(&host.config())?); }
+            else { println!("# effective configuration ({}; env/flags may override)\n{}", home_paths(&home).config.display(), json_pretty(&serde_json::to_value(&host.config())?)); }
+            host.shutdown().await;
+            Ok(0)
+        }
+        _ => Err(HarDeepError::usage(format!("Unknown config action: {action} (use path|list|get|set)"))),
+    }
+}
+fn regex_like_secret(key: &str) -> bool {
+    let lower = key.to_lowercase();
+    lower.contains("apikey") || lower.contains("api_key") || lower.contains("api-key") || lower.contains("secret") || lower.contains("token") || lower.contains("password")
+}
+async fn run_trust(parsed: &ParsedArgs, untrust: bool) -> Result<i32> {
+    let cwd = normalize_path(Path::new(parsed.flag_str("cwd").as_deref().unwrap_or(".")));
+    let home = env_home(parsed);
+    if untrust { untrust_workspace(&cwd, &home)?; println!("Untrusted {}. New sessions are read-only plan mode.", cwd.display()); }

@@ -703,3 +703,15 @@ async fn run_trust(parsed: &ParsedArgs, untrust: bool) -> Result<i32> {
     let cwd = normalize_path(Path::new(parsed.flag_str("cwd").as_deref().unwrap_or(".")));
     let home = env_home(parsed);
     if untrust { untrust_workspace(&cwd, &home)?; println!("Untrusted {}. New sessions are read-only plan mode.", cwd.display()); }
+    else { trust_workspace(&cwd, &home)?; println!("Trusted {}. Project instructions, preferences, skills and workflows will load in new sessions.", cwd.display()); }
+    Ok(0)
+}
+
+// ── mcp / extension / prompt / update ───────────────────────────────────
+async fn run_mcp(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<i32> {
+    let action = parsed.positionals.first().map(String::as_str).unwrap_or("list");
+    let home = env_home(parsed);
+    if action == "add" {
+        let name = parsed.positionals.get(1).cloned().ok_or_else(|| HarDeepError::usage("Usage: hardeep mcp add <name> --command <cmd> [--args \"a b\"] | --url <url>"))?;
+        let mut cfg = json!({"enabled": true});
+        if let Some(cmd) = parsed.flag_str("command") { cfg["command"] = json!(cmd); let args = parsed.flag_str("args").map(|s| parse_args_line(&s)).unwrap_or_default(); cfg["args"] = json!(args); }

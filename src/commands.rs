@@ -731,3 +731,29 @@ async fn run_mcp(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<
         if let Some(servers) = raw.get_mut("mcp").and_then(|m| m.get_mut("servers")).and_then(Value::as_object_mut) { servers.remove(&name); }
         save_config(&normalize_config(&raw), &home)?;
         if parsed.has("json") { print_json(&json!({"removed": name})); } else { println!("Removed MCP server \"{name}\"."); }
+        return Ok(0);
+    }
+    if action == "enable" || action == "disable" {
+        let name = parsed.positionals.get(1).cloned().ok_or_else(|| HarDeepError::usage("MCP server name required"))?;
+        let mut raw = load_raw_user_config(&home)?; if !raw.is_object() { raw = json!({}); }
+        if let Some(cfg) = raw.get_mut("mcp").and_then(|m| m.get_mut("servers")).and_then(|s| s.get_mut(&name)) { cfg["enabled"] = json!(action == "enable"); }
+        save_config(&normalize_config(&raw), &home)?;
+        println!("{} MCP server \"{name}\".", if action == "enable" { "Enabled" } else { "Disabled" });
+        return Ok(0);
+    }
+    let host = Host::create(host_options_from_flags(parsed, env)).await?;
+    match action {
+        "list" => {
+            let status = host.mcp().status();
+            if parsed.has("json") { print_json(&Value::Array(status)); }
+            else if status.is_empty() { println!("No MCP servers configured."); }
+            else { for s in status { let tools = s["tools"].as_array().map(|a| a.len()).unwrap_or(0); let resources = s["resources"].as_array().map(|a| a.len()).unwrap_or(0); println!("{:<16} {:<10} {:<6} {} tool(s), {} resource(s){}", s["name"].as_str().unwrap_or(""), s["state"].as_str().unwrap_or(""), s["transport"].as_str().unwrap_or(""), tools, resources, s["error"].as_str().map(|e| format!(" · {e}")).unwrap_or_default()); } }
+        }
+        "tools" => {
+            let status = host.mcp().status();
+            if parsed.has("json") { print_json(&Value::Array(status)); }
+            else { for s in status { for t in s["tools"].as_array().cloned().unwrap_or_default() { println!("{}  {}", t["registeredAs"].as_str().unwrap_or(t["name"].as_str().unwrap_or("")), t["description"].as_str().unwrap_or("")); } } }
+        }
+        "resources" => {
+            let resources = host.mcp().list_resources(None).await;
+            if parsed.has("json") { print_json(&json!(resources.iter().map(|r| json!({"server": r.server, "uri": r.uri, "name": r.name, "description": r.description})).collect::<Vec<_>>())); }

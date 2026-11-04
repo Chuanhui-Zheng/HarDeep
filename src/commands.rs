@@ -757,3 +757,32 @@ async fn run_mcp(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<
         "resources" => {
             let resources = host.mcp().list_resources(None).await;
             if parsed.has("json") { print_json(&json!(resources.iter().map(|r| json!({"server": r.server, "uri": r.uri, "name": r.name, "description": r.description})).collect::<Vec<_>>())); }
+            else { for r in resources { println!("{} · {} · {}", r.server, r.uri, r.name); } }
+        }
+        "read" => {
+            let uri = parsed.positionals.get(1).cloned().ok_or_else(|| HarDeepError::usage("Usage: hardeep mcp read <uri>"))?;
+            let contents = host.mcp().read_resource(&uri, parsed.flag_str("server").as_deref()).await?;
+            if parsed.has("json") { print_json(&Value::Array(contents)); } else { for c in contents { if let Some(t) = c.get("text").and_then(Value::as_str) { println!("{t}"); } else { println!("{c}"); } } }
+        }
+        "call" => {
+            let server = parsed.positionals.get(1).cloned().ok_or_else(|| HarDeepError::usage("Usage: hardeep mcp call <server> <tool> [json]"))?;
+            let tool = parsed.positionals.get(2).cloned().ok_or_else(|| HarDeepError::usage("Usage: hardeep mcp call <server> <tool> [json]"))?;
+            let args: Value = parsed.positionals.get(3).map(|s| serde_json::from_str(s).unwrap_or_else(|_| json!({}))).unwrap_or_else(|| json!({}));
+            let out = host.mcp().call_tool(&server, &tool, args).await?;
+            println!("{out}");
+        }
+        _ => { host.shutdown().await; return Err(HarDeepError::usage(format!("Unknown mcp action: {action}"))); }
+    }
+    host.shutdown().await;
+    Ok(0)
+}
+async fn run_extension(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<i32> {
+    let action = parsed.positionals.first().map(String::as_str).unwrap_or("list");
+    let home = env_home(parsed);
+    let cwd = normalize_path(Path::new(parsed.flag_str("cwd").as_deref().unwrap_or(".")));
+    if action == "install" {
+        let source = parsed.positionals.get(1).cloned().ok_or_else(|| HarDeepError::usage("Usage: hardeep extension install <npm-spec|git:...|./dir>"))?;
+        let record = install_package(&home, &source, &cwd)?;
+        let record_val = serde_json::to_value(&record)?;
+        let mut raw = load_raw_user_config(&home)?; if !raw.is_object() { raw = json!({}); }
+        if !raw.get("extensions").map(Value::is_object).unwrap_or(false) { raw["extensions"] = json!({}); }

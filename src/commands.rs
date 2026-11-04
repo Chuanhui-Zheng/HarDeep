@@ -786,3 +786,25 @@ async fn run_extension(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> R
         let record_val = serde_json::to_value(&record)?;
         let mut raw = load_raw_user_config(&home)?; if !raw.is_object() { raw = json!({}); }
         if !raw.get("extensions").map(Value::is_object).unwrap_or(false) { raw["extensions"] = json!({}); }
+        if !raw["extensions"].get("packages").map(Value::is_array).unwrap_or(false) { raw["extensions"]["packages"] = json!([]); }
+        if let Some(arr) = raw["extensions"]["packages"].as_array_mut() { arr.push(record_val.clone()); }
+        save_config(&normalize_config(&raw), &home)?;
+        if parsed.has("json") { print_json(&json!({"record": record_val, "installed": true})); }
+        else { println!("Installed {}@{} ({})", record.name, record.version, record.kind); }
+        return Ok(0);
+    }
+    if action == "remove" {
+        let target = parsed.positionals.get(1).cloned().ok_or_else(|| HarDeepError::usage("Usage: hardeep extension remove <name>"))?;
+        let mut raw = load_raw_user_config(&home)?;
+        let mut removed_val = None;
+        if let Some(arr) = raw.get_mut("extensions").and_then(|e| e.get_mut("packages")).and_then(Value::as_array_mut) {
+            let mut kept = Vec::new();
+            for rec in arr.drain(..) {
+                let name = rec.get("name").and_then(Value::as_str).or_else(|| rec.as_str()).unwrap_or("");
+                if removed_val.is_none() && (name == target || name == format!("{target}@").trim_end_matches('@')) { removed_val = Some(rec); } else { kept.push(rec); }
+            }
+            *arr = kept;
+        }
+        if let Some(rec) = &removed_val { uninstall_package(&home, rec)?; }
+        save_config(&normalize_config(&raw), &home)?;
+        if parsed.has("json") { print_json(&json!({"removed": removed_val, "packages": raw["extensions"]["packages"]})); }

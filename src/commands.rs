@@ -808,3 +808,48 @@ async fn run_extension(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> R
         if let Some(rec) = &removed_val { uninstall_package(&home, rec)?; }
         save_config(&normalize_config(&raw), &home)?;
         if parsed.has("json") { print_json(&json!({"removed": removed_val, "packages": raw["extensions"]["packages"]})); }
+        else { println!("Removed {}.", removed_val.as_ref().and_then(|r| r.get("name")).and_then(Value::as_str).unwrap_or(&target)); }
+        return Ok(0);
+    }
+    if action == "prompt" || action == "prompts" {
+        let host = Host::create(host_options_from_flags(parsed, env)).await?;
+        let ext = host.extensions();
+        let sub = parsed.positionals.get(1).map(String::as_str);
+        match sub {
+            None | Some("list") => {
+                let list: Vec<&PromptTemplate> = ext.prompts.values().collect();
+                if parsed.has("json") { print_json(&serde_json::to_value(&list)?); }
+                else if list.is_empty() { println!("No prompt templates found. Add Markdown files under ~/.hardeep/prompts or package prompts/."); }
+                else { for p in list { println!("{:<20} {}{}", p.name, p.description, if p.argument_hint.is_empty() { String::new() } else { format!("  {}", p.argument_hint) }); } }
+            }
+            Some("show") => {
+                let name = parsed.positionals.get(2).cloned().unwrap_or_default();
+                let p = ext.prompts.get(&name).ok_or_else(|| HarDeepError::with_code(format!("Unknown prompt template: {name}"), "NOT_FOUND", 1))?;
+                println!("{}", p.template);
+            }
+            Some("render") | Some("run") => {
+                let name = parsed.positionals.get(2).cloned().unwrap_or_default();
+                let args = parsed.positionals.iter().skip(3).cloned().collect::<Vec<_>>().join(" ");
+                let text = ext.render_prompt(&name, &args).ok_or_else(|| HarDeepError::with_code(format!("Unknown prompt template: {name}"), "NOT_FOUND", 1))?;
+                println!("{text}");
+            }
+            _ => { host.shutdown().await; return Err(HarDeepError::usage("Usage: hardeep extension prompt [list|show <name>|render <name> [args]]")); }
+        }
+        host.shutdown().await;
+        return Ok(0);
+    }
+    let host = Host::create(host_options_from_flags(parsed, env)).await?;
+    let ext = host.extensions();
+    if action == "list" || action == "status" {
+        let info = json!({
+            "packages": ext.packages,
+            "extensions": ext.extension_files,
+            "commands": ext.commands.iter().map(|(name, c)| json!({"name": name, "description": c.get("description").and_then(Value::as_str).unwrap_or(""), "source": c.get("source").and_then(Value::as_str).unwrap_or("")})).collect::<Vec<_>>(),
+            "prompts": ext.prompts.values().map(|p| json!({"name": p.name, "description": p.description, "source": p.source})).collect::<Vec<_>>(),
+            "themes": ext.theme_names,
+            "tuiViews": ext.view_list(),
+            "hooks": ext.hooks,
+            "mcpServers": ext.mcp_servers.keys().collect::<Vec<_>>(),
+            "skillDirs": ext.skill_dirs.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>(),
+            "warnings": ext.warnings,
+        });

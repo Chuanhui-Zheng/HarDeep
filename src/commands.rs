@@ -853,3 +853,37 @@ async fn run_extension(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> R
             "skillDirs": ext.skill_dirs.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>(),
             "warnings": ext.warnings,
         });
+        if parsed.has("json") { print_json(&info); }
+        else {
+            let names = |v: &Value| v.as_array().map(|a| a.iter().filter_map(|x| x.get("name").or_else(|| Some(x)).and_then(Value::as_str)).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+            println!("packages ({}): {}", info["packages"].as_array().map(|a| a.len()).unwrap_or(0), info["packages"].as_array().map(|a| a.iter().map(|p| format!("{}@{}", p["name"].as_str().unwrap_or(""), p["version"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(", ")).unwrap_or_default());
+            println!("extensions ({}): {}", ext.extension_files.len(), ext.extension_files.iter().map(|f| Path::new(f).file_name().and_then(|s| s.to_str()).unwrap_or(f).to_string()).collect::<Vec<_>>().join(", "));
+            println!("commands ({}): {}", ext.commands.len(), ext.commands.keys().map(|n| format!("/{n}")).collect::<Vec<_>>().join(", "));
+            println!("prompts ({}): {}", ext.prompts.len(), ext.prompts.keys().cloned().collect::<Vec<_>>().join(", "));
+            println!("themes ({}): {}", ext.theme_names.len(), ext.theme_names.join(", "));
+            println!("tui views ({}): {}", 0, "");
+            println!("hooks ({}): {}", ext.hooks.len(), ext.hooks.join(", "));
+            let _ = names;
+            for w in &ext.warnings { eprintln!("warning: {w}"); }
+        }
+    } else { host.shutdown().await; return Err(HarDeepError::usage(format!("Unknown extension action: {action} (use list|install|remove|prompt)"))); }
+    host.shutdown().await;
+    Ok(0)
+}
+async fn run_prompt(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<i32> {
+    let Some(name) = parsed.positionals.first().cloned() else {
+        let mut p = ParsedArgs { positionals: vec!["prompt".into(), "list".into()], ..Default::default() };
+        if parsed.has("json") { p.flags.insert("json".into(), json!(true)); }
+        return run_extension(&p, env).await;
+    };
+    if name == "list" {
+        let mut p = ParsedArgs { positionals: vec!["prompt".into(), "list".into()], ..Default::default() };
+        if parsed.has("json") { p.flags.insert("json".into(), json!(true)); }
+        return run_extension(&p, env).await;
+    }
+    let args = parsed.positionals.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
+    let mut p = ParsedArgs { positionals: vec!["prompt".into(), "render".into(), name, args], ..Default::default() };
+    p.flags = parsed.flags.clone();
+    run_extension(&p, env).await
+}
+async fn run_update(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<i32> {

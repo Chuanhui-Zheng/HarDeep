@@ -905,3 +905,27 @@ pub async fn run_cli(argv: Vec<String>) -> i32 {
     };
     let command = parsed.positionals.first().cloned();
     if parsed.has("version") || command.as_deref() == Some("version") { println!("hardeep {VERSION}"); return 0; }
+    if command.as_deref() == Some("help") {
+        if let Some(target) = parsed.positionals.get(1) {
+            match command_help(target) { Some(h) => { print!("{h}"); return 0; }, None => { write_err(&format!("Unknown command: {target}")); return 2; } }
+        } else { print!("{}", general_help()); return 0; }
+    }
+    if parsed.has("help") {
+        if let Some(cmd) = &command { match command_help(cmd) { Some(h) => { print!("{h}"); return 0; }, None => { write_err(&format!("Unknown command: {cmd}")); return 2; } } }
+        else { print!("{}", general_help()); return 0; }
+    }
+    let Some(command) = command else {
+        if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+            write_err("NOT_A_TTY: hardeep's interactive TUI requires an interactive terminal. Use `hardeep exec` for pipes/CI.");
+            return 2;
+        }
+        let opts = host_options_from_flags(&parsed, &env);
+        // strip command positionals? flags only
+        let extra = TuiLaunchOptions {
+            resume: parsed.flag_str("resume").filter(|s| s != "true"),
+            resume_last: parsed.flags.contains_key("resume") && parsed.flag_str("resume").filter(|s| s != "true").is_none(),
+            fork: parsed.flag_str("fork"),
+        };
+        return match crate::tui::run_tui(opts, extra).await { Ok(code) => code, Err(e) => { write_err(&e.message); e.exit_code } };
+    };
+    // rebuild argv without command for subcommand parsers: remove first positional occurrence

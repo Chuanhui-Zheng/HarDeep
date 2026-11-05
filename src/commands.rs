@@ -887,3 +887,21 @@ async fn run_prompt(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Resu
     run_extension(&p, env).await
 }
 async fn run_update(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<i32> {
+    let info = crate::update::check_for_update().await;
+    if parsed.has("json") { print_json(&info.to_json()); } else { println!("{}", info.message()); }
+    if parsed.has("check") || !info.update_available { return Ok(0); }
+    let _ = env;
+    match crate::update::perform_update().await {
+        Ok(msg) => { println!("{msg}"); Ok(0) }
+        Err(e) => { write_err(&e.message); Ok(1) }
+    }
+}
+
+pub async fn run_cli(argv: Vec<String>) -> i32 {
+    let env = env_map();
+    let parsed = match parse_argv(&argv) {
+        Ok(p) => p,
+        Err(e) => { write_err(&e.message); if e.exit_code == 2 { write_err("Run `hardeep --help` for usage."); } return e.exit_code; }
+    };
+    let command = parsed.positionals.first().cloned();
+    if parsed.has("version") || command.as_deref() == Some("version") { println!("hardeep {VERSION}"); return 0; }

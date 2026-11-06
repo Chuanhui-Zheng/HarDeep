@@ -929,3 +929,33 @@ pub async fn run_cli(argv: Vec<String>) -> i32 {
         return match crate::tui::run_tui(opts, extra).await { Ok(code) => code, Err(e) => { write_err(&e.message); e.exit_code } };
     };
     // rebuild argv without command for subcommand parsers: remove first positional occurrence
+    let mut sub_argv = Vec::new(); let mut removed = false;
+    for a in &argv { if !removed && a == &command { removed = true; continue; } sub_argv.push(a.clone()); }
+    let sub_parsed = match parse_argv(&sub_argv) { Ok(p) => p, Err(e) => { write_err(&e.message); return e.exit_code; } };
+    let result = match command.as_str() {
+        "exec" => run_exec(&sub_parsed, &env).await,
+        "doctor" => run_doctor(&parsed, &env).await,
+        "blueprint" => run_blueprint(&parsed, &env).await,
+        "sessions" | "session" => run_sessions(&sub_parsed, &env).await,
+        "compact" => run_context(&sub_parsed, &env, true).await,
+        "context" => run_context(&sub_parsed, &env, false).await,
+        "rewind" => run_rewind(&sub_parsed, &env).await,
+        "workflow" | "workflows" => run_workflow(&sub_parsed, &env).await,
+        "goal" | "goals" => run_goal(&sub_parsed, &env).await,
+        "memory" => run_memory(&sub_parsed, &env).await,
+        "config" => run_config(&sub_parsed, &env).await,
+        "trust" => run_trust(&sub_parsed, false).await,
+        "untrust" => run_trust(&sub_parsed, true).await,
+        "mcp" => run_mcp(&sub_parsed, &env).await,
+        "extension" | "package" | "packages" => run_extension(&sub_parsed, &env).await,
+        "prompt" => run_prompt(&sub_parsed, &env).await,
+        "update" => run_update(&sub_parsed, &env).await,
+        other => { write_err(&format!("Unknown command: {other}")); write_err("Run `hardeep --help` for usage."); return 2; }
+    };
+    match result { Ok(code) => code, Err(e) => { write_err(&e.message); if e.exit_code == 2 { write_err("Run `hardeep --help` for usage."); } e.exit_code } }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TuiLaunchOptions { pub resume: Option<String>, pub resume_last: bool, pub fork: Option<String> }
+
+// pre-v0.9.0 baseline revision

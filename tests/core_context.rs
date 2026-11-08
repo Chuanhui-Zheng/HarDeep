@@ -15,3 +15,30 @@ fn test_cfg(custom: impl FnOnce(&mut ContextConfig)) -> ContextConfig {
     custom(&mut c); c
 }
 fn bash_output(tag: &str, lines: usize) -> String {
+    (1..=lines).map(|i| if i == 23 { format!("FAIL tests/{tag}.test.js > case {tag} > rejects broken boundary") } else if i == 37 { format!("Expected: {tag}-expected-value  Received: {tag}-actual-value") } else { format!("line {i}: trace detail for {tag} — lorem ipsum dolor sit amet consectetur adipiscing elit") }).collect::<Vec<_>>().join("\n")
+}
+fn user_turn(tag: &str, size: usize) -> Vec<Message> {
+    let prompt = format!("Investigate failure {tag} in module {tag}.js and report the root cause. {}", "Please keep the fix minimal and verify with tests. ".repeat(5));
+    let _ = size;
+    let output = bash_output(tag, 16);
+    let output: String = output.chars().take(650).collect();
+    vec![
+        Message::user(&prompt),
+        Message { role: "assistant".into(), content: json!(""), reasoning_content: Some(format!("Reasoning for {tag}: {}", "trace the call path and inspect the failing assertion carefully before editing. ".repeat(2))), tool_calls: Some(vec![ToolCall { id: format!("call_{tag}"), kind: "function".into(), function: FunctionCall { name: "bash".into(), arguments: json!({"command": format!("node --test tests/{tag}.test.js")}).to_string() } }]), tool_call_id: None, name: None },
+        Message::tool(&format!("call_{tag}"), "bash", &output),
+        Message::new("assistant", json!(format!("Root cause for {tag}: {}", "the boundary check compares the wrong index. Next I will patch it and rerun the focused suite. ".repeat(2)))),
+    ]
+}
+fn conversation(turns: usize) -> Vec<Message> { (0..turns).flat_map(|i| user_turn(&format!("case{i}"), 240)).collect() }
+
+struct CountingSummarizer { calls: Arc<AtomicUsize>, text: String, fail: bool }
+#[async_trait]
+impl Summarizer for CountingSummarizer {
+    async fn summarize(&self, _system: &str, _user: &str, _max_tokens: usize, _scope: &str, _model: &str) -> std::result::Result<String, String> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.fail { Err("upstream unavailable".into()) } else { Ok(self.text.clone()) }
+    }
+}
+
+#[test]
+fn token_estimator_deterministic_and_budget() {

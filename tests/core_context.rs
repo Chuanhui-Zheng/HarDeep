@@ -42,3 +42,20 @@ impl Summarizer for CountingSummarizer {
 
 #[test]
 fn token_estimator_deterministic_and_budget() {
+    assert_eq!(estimate_tokens(""), 0);
+    assert_eq!(estimate_tokens("abcd"), 2);
+    assert_eq!(estimate_tokens("中文"), 2);
+    assert!(estimate_tokens("中文") > estimate_tokens("ab"));
+    let m = Message::user("hello");
+    assert_eq!(estimate_message_tokens(&m), estimate_tokens("hello") + 4);
+    let complex = Message { role: "assistant".into(), content: json!("x"), reasoning_content: Some("think".into()), tool_calls: Some(vec![ToolCall { id: "1".into(), kind: "function".into(), function: FunctionCall { name: "bash".into(), arguments: "{\"command\":\"ls\"}".into() } }]), tool_call_id: None, name: None };
+    assert!(estimate_message_tokens(&complex) > 10);
+    let b = input_budget(1_000_000, 65_536);
+    assert_eq!((b.window, b.reserve, b.usable), (1_000_000, 65_536, 934_464));
+    assert_eq!(output_request_tokens(65_536), 65_536);
+    let b2 = input_budget(131_072, 8_192);
+    assert_eq!((b2.window, b2.reserve, b2.usable), (131_072, 8_192, 122_880));
+}
+
+#[test]
+fn evidence_store_hash_pages_searches_and_rejects_traversal() {

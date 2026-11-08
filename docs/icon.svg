@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="HarDeep h monogram">
+  <!-- Transparent background: no tile, no border, no halo. -->
+  <defs>
+    <linearGradient id="hd-h" gradientUnits="userSpaceOnUse" x1="36" y1="24" x2="96" y2="104">
+      <stop offset="0" stop-color="#7ef0df"/>
+      <stop offset=".58" stop-color="#2bb8c4"/>
+      <stop offset="1" stop-color="#3f8fa8"/>
+    </linearGradient>
+    <linearGradient id="hd-orbit" gradientUnits="userSpaceOnUse" x1="18" y1="18" x2="110" y2="110">
+      <stop offset="0" stop-color="#ffd27a"/>
+      <stop offset=".55" stop-color="#ffb454"/>
+      <stop offset="1" stop-color="#e08a2e"/>
+    </linearGradient>
+    <radialGradient id="hd-spark" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#ffe9b0"/>
+      <stop offset=".55" stop-color="#ffd27a" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#ffb454" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Amber orbit with an open gap so the h reads cleanly on any background. -->
+  <circle cx="64" cy="64" r="48" fill="none" stroke="url(#hd-orbit)" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="205 97" transform="rotate(-62 64 64)"/>
+  <circle cx="101.5" cy="33.5" r="5" fill="#ffb454"/>
+
+  <!-- Aqua h monogram. -->
+  <path d="M41 27 V101 M41 70 C41 52 58 46 74 51 C87 55 91 67 91 80 V101" fill="none" stroke="url(#hd-h)" stroke-width="12.5" stroke-linecap="round" stroke-linejoin="round"/>
+

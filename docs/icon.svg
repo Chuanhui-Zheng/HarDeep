@@ -25,3 +25,7 @@
   <!-- Aqua h monogram. -->
   <path d="M41 27 V101 M41 70 C41 52 58 46 74 51 C87 55 91 67 91 80 V101" fill="none" stroke="url(#hd-h)" stroke-width="12.5" stroke-linecap="round" stroke-linejoin="round"/>
 
+  <!-- Warm core where the arch turns. -->
+  <circle cx="64" cy="66" r="15" fill="url(#hd-spark)"/>
+  <circle cx="64" cy="66" r="3.6" fill="#ffe2a0"/>
+</svg>

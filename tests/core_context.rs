@@ -94,3 +94,21 @@ fn capsules_keep_key_lines_and_cut_tokens() {
 
 #[test]
 fn reasoning_burn_capsule_and_dedupe() {
+    let dir = TempDir::new().unwrap();
+    let store = EvidenceStore::new(Some(dir.path().to_path_buf()));
+    let mut engine = ContextEngine::new(info(), test_cfg(|_| {}), None, None, store.clone(), None);
+    let messages = vec![
+        Message::user("first"),
+        Message { role: "assistant".into(), content: json!("old answer"), reasoning_content: Some("OLD-REASONING-MUST-GO".into()), tool_calls: None, tool_call_id: None, name: None },
+        Message::user("second"),
+        Message { role: "assistant".into(), content: json!(""), reasoning_content: Some("CURRENT-REASONING-KEEP".into()), tool_calls: Some(vec![ToolCall { id: "c1".into(), kind: "function".into(), function: FunctionCall { name: "read_file".into(), arguments: "{\"path\":\"a.js\"}".into() } }]), tool_call_id: None, name: None },
+        Message::tool("c1", "read_file", "file body"),
+        Message { role: "assistant".into(), content: json!("working"), reasoning_content: Some("ALSO-CURRENT-KEEP".into()), tool_calls: None, tool_call_id: None, name: None },
+    ];
+    let assembled = engine.build_provider_messages("sys", &messages, &[]);
+    assert!(assembled.messages[2].reasoning_content.is_none());
+    assert!(assembled.messages[4].reasoning_content.as_deref().unwrap_or("").contains("CURRENT-REASONING-KEEP"));
+    assert!(assembled.messages[6].reasoning_content.as_deref().unwrap_or("").contains("ALSO-CURRENT-KEEP"));
+    assert_eq!(assembled.ledger.counts.reasoning_messages_dropped, 1);
+    assert!(assembled.ledger.savings.reasoning_dropped > 0);
+    // capsule

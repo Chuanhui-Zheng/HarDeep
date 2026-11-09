@@ -201,3 +201,48 @@ async fn cold_warm_and_critical_compaction() {
     let edge_before = warm_edge.build_provider_messages("SYS", &extended, &[]);
     assert!(edge_before.ledger.ratio >= 0.6, "edge {}", edge_before.ledger.ratio);
     let edge_res = warm_edge.prepare("SYS", &extended, &[], Some(&LastUsageInfo { input_tokens: 1000, cache_hit_rate: 0.9 }), false).await.unwrap();
+    assert!(edge_res.ledger.compacted);
+    let mut hot = ContextEngine::new(info(), test_cfg(|c| { c.compact_at = 0.2; c.critical_at = 0.3; c.target = 0.25; c.fold_min_messages = 3; }), None, Some(summarizer), EvidenceStore::new(None), None);
+    let hot_res = hot.prepare("SYS", &messages, &[], Some(&LastUsageInfo { input_tokens: 1000, cache_hit_rate: 0.99 }), false).await.unwrap();
+    assert!(hot_res.ledger.compacted);
+}
+
+#[tokio::test]
+async fn pressure_fold_and_append_only_chronicles() {
+    let dir = TempDir::new().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let summarizer: Arc<dyn Summarizer> = Arc::new(CountingSummarizer { calls: calls.clone(), text: "Objective: fold old failure investigations. Decisions: keep the latest turn.".into(), fail: false });
+    let mut engine = ContextEngine::new(info(), test_cfg(|_| {}), None, Some(summarizer.clone()), EvidenceStore::new(Some(dir.path().to_path_buf())), None);
+    let messages = conversation(8);
+    let result = engine.prepare("SYSTEM SPINE", &messages, &[], Some(&LastUsageInfo { input_tokens: 2000, cache_hit_rate: 0.1 }), false).await.unwrap();
+    assert!(result.ledger.compacted);
+    assert!(engine.state.fold_end > 0);
+    assert_ne!(messages[engine.state.fold_end].role, "tool");
+    assert!(result.ledger.ratio < 0.5, "ratio after fold {}", result.ledger.ratio);
+    assert_eq!(result.messages[0].role, "system");
+    assert!(result.messages[1].text().starts_with("[chronicle fold_"));
+    assert_eq!(result.messages.iter().filter(|m| m.role == "user" && m.text().starts_with("[chronicle")).count(), 1);
+    assert_eq!(result.messages[2].role, messages[engine.state.fold_end].role);
+    // append-only prefix across second compaction
+    let folds_after = engine.state.folds.len();
+    let prefix_before: Vec<String> = result.messages[..1 + folds_after].iter().map(|m| serde_json::to_string(m).unwrap()).collect();
+    let mut more = messages.clone(); more.extend(conversation(8));
+    let second = engine.prepare("SYSTEM SPINE", &more, &[], Some(&LastUsageInfo { input_tokens: 4000, cache_hit_rate: 0.15 }), false).await.unwrap();
+    assert!(second.ledger.compacted);
+    assert!(engine.state.folds.len() > folds_after);
+    let prefix_after: Vec<String> = second.messages[..1 + folds_after].iter().map(|m| serde_json::to_string(m).unwrap()).collect();
+    assert_eq!(prefix_after, prefix_before);
+}
+
+#[tokio::test]
+async fn summary_cache_dedups_across_engines_and_fallbacks() {
+    let cache_dir = TempDir::new().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let summarizer: Arc<dyn Summarizer> = Arc::new(CountingSummarizer { calls: calls.clone(), text: "Objective: fix failing boundary. Decision: fold threshold. Open: run tests.".into(), fail: false });
+    let cache = SummaryCache::new(Some(cache_dir.path().to_path_buf()), 32, 30, true);
+    let mut a = ContextEngine::new(info(), test_cfg(|_| {}), Some(cache), Some(summarizer.clone()), EvidenceStore::new(None), None);
+    let messages = conversation(8);
+    let res_a = a.prepare("SYS", &messages, &[], None, true).await.unwrap();
+    assert!(res_a.ledger.compacted);
+    let calls_after = calls.load(Ordering::SeqCst);
+    assert_eq!(a.state.summary_calls, 1);

@@ -131,3 +131,27 @@ fn reasoning_burn_capsule_and_dedupe() {
     assert!((assembled.ledger.used_tokens as f64) < assembled.ledger.raw_used_tokens as f64 * 0.5);
     assert_eq!(assembled.ledger.counts.capsules, 1);
     // dedupe long and short
+    let repeated = bash_output("repeat", 30);
+    let messages = vec![
+        Message::user("find the failure"),
+        Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![ToolCall { id: "a".into(), kind: "function".into(), function: FunctionCall { name: "grep".into(), arguments: "{\"pattern\":\"x\"}".into() } }]), tool_call_id: None, name: None },
+        Message::tool("a", "grep", &repeated),
+        Message::new("assistant", json!("retry")),
+        Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![ToolCall { id: "b".into(), kind: "function".into(), function: FunctionCall { name: "grep".into(), arguments: "{\"pattern\":\"x\"}".into() } }]), tool_call_id: None, name: None },
+        Message::tool("b", "grep", &repeated),
+        Message::new("assistant", json!("done")),
+    ];
+    let mut engine = ContextEngine::new(info(), test_cfg(|_| {}), None, None, EvidenceStore::new(None), None);
+    let assembled = engine.build_provider_messages("sys", &messages, &[]);
+    let tools: Vec<Message> = assembled.messages.iter().filter(|m| m.role == "tool").cloned().collect();
+    assert!(tools[0].text().starts_with("[evidence capsule"));
+    assert!(tools[1].text().starts_with("[duplicate tool output → see message #3]"));
+    assert_eq!(assembled.ledger.counts.deduped, 1);
+    assert!(assembled.ledger.savings.deduped > 0);
+    let short = "abcdefghij".repeat(16);
+    let msgs = vec![
+        Message::user("u"),
+        Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![ToolCall { id: "1".into(), kind: "function".into(), function: FunctionCall { name: "read_file".into(), arguments: "{\"path\":\"a\"}".into() } }]), tool_call_id: None, name: None },
+        Message::tool("1", "read_file", &short),
+        Message::new("assistant", json!("x")),
+        Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![ToolCall { id: "2".into(), kind: "function".into(), function: FunctionCall { name: "read_file".into(), arguments: "{\"path\":\"a\"}".into() } }]), tool_call_id: None, name: None },

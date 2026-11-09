@@ -112,3 +112,22 @@ fn reasoning_burn_capsule_and_dedupe() {
     assert_eq!(assembled.ledger.counts.reasoning_messages_dropped, 1);
     assert!(assembled.ledger.savings.reasoning_dropped > 0);
     // capsule
+    let huge = bash_output("huge", 240);
+    let messages = vec![
+        Message::user("run the suite"),
+        Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![ToolCall { id: "t1".into(), kind: "function".into(), function: FunctionCall { name: "bash".into(), arguments: "{\"command\":\"node --test\"}".into() } }]), tool_call_id: None, name: None },
+        Message::tool("t1", "bash", &huge),
+        Message::new("assistant", json!("checking")),
+    ];
+    let mut engine = ContextEngine::new(info(), test_cfg(|_| {}), None, None, store.clone(), None);
+    let assembled = engine.build_provider_messages("sys", &messages, &[]);
+    let tool_msg = assembled.messages.iter().find(|m| m.role == "tool").unwrap();
+    let text = tool_msg.text();
+    assert!(text.starts_with("[evidence capsule ev_"));
+    assert!(text.contains("status=error") && text.contains("FAIL tests/huge.test.js"));
+    let id = regex::Regex::new(r"ev_[a-f0-9]{16}").unwrap().find(&text).unwrap().as_str().to_string();
+    assert_eq!(std::fs::read_to_string(dir.path().join(format!("{id}.txt"))).unwrap(), huge);
+    assert_eq!(store.get(&id).unwrap(), huge);
+    assert!((assembled.ledger.used_tokens as f64) < assembled.ledger.raw_used_tokens as f64 * 0.5);
+    assert_eq!(assembled.ledger.counts.capsules, 1);
+    // dedupe long and short

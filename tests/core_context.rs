@@ -59,3 +59,38 @@ fn token_estimator_deterministic_and_budget() {
 
 #[test]
 fn evidence_store_hash_pages_searches_and_rejects_traversal() {
+    let dir = TempDir::new().unwrap();
+    let store = EvidenceStore::new(Some(dir.path().to_path_buf()));
+    let content = (1..=300).map(|i| format!("line {i}: {}", if i == 188 { "needle-error-xyz" } else { "payload data" })).collect::<Vec<_>>().join("\n");
+    let info = store.put(&content, Some("bash"));
+    assert!(info.id.starts_with("ev_") && info.id.len() == 19);
+    assert_eq!(info.lines, 300);
+    assert_eq!(store.get(&info.id).unwrap(), content);
+    let page = store.recall(&info.id, "", 10, 3, 12000).unwrap();
+    assert!(page.text.contains("10 │ line 10")); assert!(page.text.contains("12 │ line 12")); assert_eq!(page.mode, "page");
+    let search = store.recall(&info.id, "needle-error", 1, 120, 12000).unwrap();
+    assert!(search.text.contains("188 │ line 188: needle-error-xyz")); assert!(search.text.contains("187 │")); assert_eq!(search.mode, "search");
+    assert!(store.recall(&info.id, "does-not-exist", 1, 120, 12000).unwrap().text.contains("No lines matched"));
+    assert!(store.get("../../etc/passwd").is_none());
+    assert!(store.recall("ev_zzzz", "", 1, 10, 1000).is_none());
+    let again = store.put(&content, Some("bash"));
+    assert_eq!(again.id, info.id);
+}
+
+#[test]
+fn capsules_keep_key_lines_and_cut_tokens() {
+    let content = bash_output("alpha", 70);
+    let key = extract_key_lines(&content, 14, 1200);
+    assert!(key.contains("FAIL tests/alpha.test.js"));
+    assert!(key.contains("Expected: alpha-expected-value"));
+    let store = EvidenceStore::new(None);
+    let info = store.put(&content, None);
+    let capsule = render_capsule(&info.id, &content, "bash", info.chars, info.lines);
+    assert!(capsule.starts_with("[evidence capsule ev_"));
+    assert!(capsule.contains("status=error") && capsule.contains("key lines"));
+    assert!((estimate_tokens(&capsule) as f64) < estimate_tokens(&content) as f64 * 0.35);
+    assert_eq!(store.recall(&info.id, "line 55", 1, 120, 12000).unwrap().id, info.id);
+}
+
+#[test]
+fn reasoning_burn_capsule_and_dedupe() {

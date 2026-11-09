@@ -155,3 +155,49 @@ fn reasoning_burn_capsule_and_dedupe() {
         Message::tool("1", "read_file", &short),
         Message::new("assistant", json!("x")),
         Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![ToolCall { id: "2".into(), kind: "function".into(), function: FunctionCall { name: "read_file".into(), arguments: "{\"path\":\"a\"}".into() } }]), tool_call_id: None, name: None },
+        Message::tool("2", "read_file", &short),
+        Message::new("assistant", json!("y")),
+    ];
+    let mut engine2 = ContextEngine::new(info(), test_cfg(|_| {}), None, None, EvidenceStore::new(None), None);
+    let out = engine2.build_provider_messages("s", &msgs, &[]);
+    let tool_msgs: Vec<Message> = out.messages.iter().filter(|m| m.role == "tool").cloned().collect();
+    assert_eq!(tool_msgs[0].text(), short);
+    assert!(tool_msgs[1].text().starts_with("[duplicate tool output"));
+}
+
+#[test]
+fn fold_cut_respects_tool_pairs_and_tail_budget() {
+    let messages = vec![
+        Message::user(""), Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![]), tool_call_id: None, name: None },
+        Message::tool("t", "x", ""), Message::new("assistant", json!("")), Message::tool("t2", "x", ""), Message::new("assistant", json!("")), Message::user(""), Message::new("assistant", json!("")),
+    ];
+    let tokens = vec![100, 100, 500, 100, 500, 100, 100, 100];
+    assert_eq!(choose_fold_cut(&messages, 0, &tokens, 300, 3), Some(5));
+    assert_eq!(choose_fold_cut(&messages, 0, &tokens, 700, 3), Some(5));
+    assert_eq!(choose_fold_cut(&messages, 0, &tokens, 10, 3), Some(7));
+    assert_eq!(choose_fold_cut(&messages, 0, &[1, 2], 10, 3), None);
+    assert_eq!(choose_fold_cut(&messages, 6, &tokens, 10, 3), None);
+}
+
+#[tokio::test]
+async fn cold_warm_and_critical_compaction() {
+    let messages = conversation(4);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let summarizer: Arc<dyn Summarizer> = Arc::new(CountingSummarizer { calls: calls.clone(), text: "## Objective\nSummarized compactly with key files and decisions.".into(), fail: false });
+    let mut cold = ContextEngine::new(info(), test_cfg(|_| {}), None, Some(summarizer.clone()), EvidenceStore::new(None), None);
+    let before = cold.build_provider_messages("SYS", &messages, &[]);
+    assert!(before.ledger.ratio >= 0.5 && before.ledger.ratio < 0.6, "ratio {}", before.ledger.ratio);
+    let cold_res = cold.prepare("SYS", &messages, &[], Some(&LastUsageInfo { input_tokens: 1000, cache_hit_rate: 0.0 }), false).await.unwrap();
+    assert!(cold_res.ledger.compacted && !cold_res.ledger.deferred);
+    assert!(cold_res.ledger.ratio < before.ledger.ratio);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let mut warm = ContextEngine::new(info(), test_cfg(|_| {}), None, Some(summarizer.clone()), EvidenceStore::new(None), None);
+    let warm_res = warm.prepare("SYS", &messages, &[], Some(&LastUsageInfo { input_tokens: 1000, cache_hit_rate: 0.82 }), false).await.unwrap();
+    assert!(!warm_res.ledger.compacted && warm_res.ledger.deferred);
+    assert_eq!(warm_res.ledger.defer_reason.as_deref(), Some("warm-prefix-hold"));
+    assert_eq!(warm.state.compaction_count, 0);
+    let extended = conversation(5);
+    let mut warm_edge = ContextEngine::new(info(), test_cfg(|_| {}), None, Some(summarizer.clone()), EvidenceStore::new(None), None);
+    let edge_before = warm_edge.build_provider_messages("SYS", &extended, &[]);
+    assert!(edge_before.ledger.ratio >= 0.6, "edge {}", edge_before.ledger.ratio);
+    let edge_res = warm_edge.prepare("SYS", &extended, &[], Some(&LastUsageInfo { input_tokens: 1000, cache_hit_rate: 0.9 }), false).await.unwrap();

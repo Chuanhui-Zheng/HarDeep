@@ -55,3 +55,20 @@ fn retry_helpers_bounded_and_retry_after() {
     assert_eq!(compute_backoff(2, 500, 10_000, 0.1, 0.5, None), 2000);
     assert_eq!(compute_backoff(0, 500, 10_000, 0.1, 0.5, Some(3000)), 3000);
     assert_eq!(is_retryable_status(429), true);
+    assert_eq!(is_retryable_status(404), false);
+}
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+#[test]
+fn body_builder_usage_and_cache() {

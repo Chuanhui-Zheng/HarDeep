@@ -25,3 +25,33 @@ fn sse_parser_incremental_crlf_split_and_tail() {
     assert_eq!(out.len(), 1); assert_eq!(out[0].data, "tail-without-blank-line");
     let comments = parse_sse_all(": keep-alive\n\nid: 7\ndata: x\n\n");
     assert_eq!(comments, vec![SseEvent { event: "message".into(), data: "x".into(), id: Some("7".into()) }]);
+    // exact chunk split CR/LF
+    let mut p = SseParser::new(); let mut out = Vec::new();
+    p.feed_str_chunk("event: message\r", &mut out).unwrap();
+    p.feed_str_chunk("\ndata: {\"a\":", &mut out).unwrap();
+    p.feed_str_chunk("1}\r\n\r", &mut out).unwrap();
+    p.feed_str_chunk("\n", &mut out).unwrap();
+    assert_eq!(out, vec![SseEvent { event: "message".into(), data: "{\"a\":1}".into(), id: None }]);
+}
+
+#[test]
+fn retry_helpers_bounded_and_retry_after() {
+    assert_eq!(parse_retry_after("2", 0), Some(2000));
+    assert_eq!(parse_retry_after("", 0), None);
+    let now = now_ms();
+    let future = format!("Wed, 21 Dec 2026 00:00:05 GMT");
+    let _ = future;
+    let future = {
+        // construct HTTP-date 5 seconds ahead using fixed known future relative to now
+        let secs = (now / 1000) as i64 + 5;
+        let days = secs / 86400; let rem = secs % 86400; let (y, mo, d) = civil_from_days(days);
+        let names = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+        let wd = names[((days + 4) % 7) as usize];
+        let months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+        format!("{wd}, {:02} {} {:04} {:02}:{:02}:{:02} GMT", d, months[(mo - 1) as usize], y, rem / 3600, (rem % 3600) / 60, rem % 60)
+    };
+    let ms = parse_retry_after(&future, now).unwrap();
+    assert!(ms > 2500 && ms <= 6000, "ms={ms} future={future}");
+    assert_eq!(compute_backoff(2, 500, 10_000, 0.1, 0.5, None), 2000);
+    assert_eq!(compute_backoff(0, 500, 10_000, 0.1, 0.5, Some(3000)), 3000);
+    assert_eq!(is_retryable_status(429), true);

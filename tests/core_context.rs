@@ -303,3 +303,18 @@ fn core_helpers_glob_and_errors() {
     assert!(glob_to_regex("src/**/a.?s", true).is_match("src/x/y/a.js"));
     assert!(glob_to_regex("*.{js,ts}", true).is_match("x.ts"));
     assert!(glob_to_regex("file[0-9].txt", true).is_match("file7.txt"));
+    assert!(!glob_to_regex("file[0-9].txt", true).is_match("filex.txt"));
+    assert_eq!(normalize_search_glob("*.js"), "**/*.js");
+    assert_eq!(normalize_search_glob("src/*.js"), "src/*.js");
+    assert_eq!(format_tokens(1_200_000.0), "1.20M");
+    assert_eq!(format_tokens(12_340.0), "12.3k");
+    assert_eq!(title_from_prompt(&json!("Fix the context engine bug in folds please"), 48), "Fix the context engine bug in folds please");
+    let err = HarDeepError::with_code("bad", "CONFIG", 2);
+    assert_eq!(err.exit_code, 2);
+    let cfg = normalize_config(&json!({}));
+    assert!(cfg.providers.is_empty() && cfg.provider.is_empty() && cfg.model.is_empty());
+    assert!(resolve_selection(&cfg, None, None, None, None).is_none());
+    let cleaned = normalize_config(&json!({"provider":"gone","model":"x","providers":{"kept":{"kind":"gemini","baseUrl":"https://generativelanguage.googleapis.com","models":["gemini-2.5-pro"]}}}));
+    assert_eq!(cleaned.provider, "kept");
+    assert_eq!(cleaned.model, "gemini-2.5-pro");
+}

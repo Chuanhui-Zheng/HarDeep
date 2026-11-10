@@ -246,3 +246,24 @@ async fn summary_cache_dedups_across_engines_and_fallbacks() {
     assert!(res_a.ledger.compacted);
     let calls_after = calls.load(Ordering::SeqCst);
     assert_eq!(a.state.summary_calls, 1);
+    let cache2 = SummaryCache::new(Some(cache_dir.path().to_path_buf()), 32, 30, true);
+    let mut b = ContextEngine::new(info(), test_cfg(|_| {}), Some(cache2.clone()), Some(summarizer.clone()), EvidenceStore::new(None), None);
+    let res_b = b.prepare("SYS", &messages, &[], None, true).await.unwrap();
+    assert!(res_b.ledger.compacted);
+    assert_eq!(calls.load(Ordering::SeqCst), calls_after);
+    assert_eq!(b.state.summary_calls, 0);
+    assert_eq!(b.state.summary_cache_hits, 1);
+    assert!(b.state.folds.last().unwrap().cache_hit);
+    assert_eq!(cache2.snapshot_stats().disk_hits, 1);
+    assert!(std::fs::read_dir(cache_dir.path()).unwrap().flatten().any(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json")));
+    // extractive fallback and abort
+    let failing: Arc<dyn Summarizer> = Arc::new(CountingSummarizer { calls: Arc::new(AtomicUsize::new(0)), text: String::new(), fail: true });
+    let mut eng = ContextEngine::new(info(), test_cfg(|_| {}), None, Some(failing), EvidenceStore::new(None), None);
+    let res = eng.prepare("SYS", &messages, &[], None, false).await.unwrap();
+    assert!(res.ledger.compacted);
+    assert_eq!(eng.state.extractive_folds, 1);
+    assert_eq!(eng.state.folds[0].mode, "extractive");
+    assert!(eng.state.folds[0].summary.starts_with("[local extractive fold"));
+    let extractive = extractive_fold(&conversation(2), 2000);
+    assert!(extractive.contains("Actions:") && extractive.contains("Files:"));
+    // tiny force no-op

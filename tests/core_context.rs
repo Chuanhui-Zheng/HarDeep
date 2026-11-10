@@ -267,3 +267,39 @@ async fn summary_cache_dedups_across_engines_and_fallbacks() {
     let extractive = extractive_fold(&conversation(2), 2000);
     assert!(extractive.contains("Actions:") && extractive.contains("Files:"));
     // tiny force no-op
+    let mut tiny = ContextEngine::new(info(), test_cfg(|_| {}), None, None, EvidenceStore::new(None), None);
+    let noop = tiny.prepare("S", &messages[..3], &[], None, true).await.unwrap();
+    assert!(!noop.ledger.compacted && tiny.state.folds.is_empty());
+    // external truncation recovers stale state
+    let mut eng = ContextEngine::new(info(), test_cfg(|_| {}), None, Some(summarizer), EvidenceStore::new(None), None);
+    eng.prepare("S", &conversation(8), &[], None, true).await.unwrap();
+    assert!(!eng.state.folds.is_empty());
+    let shortened = conversation(1);
+    let assembled = eng.build_provider_messages("S", &shortened, &[]);
+    assert_eq!(eng.state.fold_end, 0);
+    assert!(eng.state.folds.is_empty());
+    assert_eq!(assembled.messages.len(), 1 + shortened.len());
+}
+
+#[test]
+fn serialize_and_normalize_bounded() {
+    let msgs = conversation(6);
+    let (a, _) = serialize_for_fold(&msgs, 1200);
+    let (b, _) = serialize_for_fold(&msgs, 1200);
+    assert_eq!(a, b);
+    assert!(a.chars().count() <= 1500);
+    assert!(a.contains("USER:") && a.contains("TOOL RESULT"));
+    assert_eq!(normalize_summary("```markdown\nhello summary\n```", 4800), "hello summary");
+    assert!(normalize_summary(&"x".repeat(100), 20).chars().count() <= 20);
+}
+
+#[test]
+fn core_helpers_glob_and_errors() {
+    assert!(glob_to_regex("**/*.js", true).is_match("a.js"));
+    assert!(glob_to_regex("**/*.js", true).is_match("src/deep/a.js"));
+    assert!(!glob_to_regex("**/*.js", true).is_match("a.ts"));
+    assert!(glob_to_regex("src/*.js", true).is_match("src/a.js"));
+    assert!(!glob_to_regex("src/*.js", true).is_match("src/deep/a.js"));
+    assert!(glob_to_regex("src/**/a.?s", true).is_match("src/x/y/a.js"));
+    assert!(glob_to_regex("*.{js,ts}", true).is_match("x.ts"));
+    assert!(glob_to_regex("file[0-9].txt", true).is_match("file7.txt"));

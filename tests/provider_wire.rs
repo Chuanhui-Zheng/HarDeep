@@ -155,3 +155,27 @@ fn protocols_kinds_conversions_and_headers() {
     let parsed = anthropic_text_from_message(&json!({"content":[{"type":"thinking","thinking":"hmm"},{"type":"text","text":"answer"},{"type":"tool_use","id":"tu1","name":"bash","input":{"command":"ls"}}],"stop_reason":"tool_use","usage":{"input_tokens":10,"output_tokens":4}}));
     assert_eq!(parsed.0.reasoning_content.as_deref(), Some("hmm")); assert_eq!(parsed.0.text(), "answer"); assert_eq!(parsed.0.tool_calls.unwrap()[0].function.name, "bash"); assert_eq!(parsed.1.as_deref(), Some("tool_calls"));
     let gem_req = json!({
+        "model":"gemini-x","max_tokens":300,"temperature":0.1,
+        "messages":[
+            {"role":"system","content":"rules"},
+            {"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]},
+            {"role":"assistant","content":"checking","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.js\"}"}}]},
+            {"role":"tool","tool_call_id":"c1","content":"file body"},
+            {"role":"assistant","content":"done"}
+        ],
+        "tools":[{"type":"function","function":{"name":"read_file","description":"read","parameters":{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string","default":"x"}}}}}]
+    });
+    let greq = to_gemini_request(&gem_req);
+    assert_eq!(greq["systemInstruction"]["parts"][0]["text"], "rules");
+    assert_eq!(greq["contents"][0]["role"], "user"); assert_eq!(greq["contents"][0]["parts"][1], json!({"inlineData":{"mimeType":"image/png","data":"AAAA"}}));
+    assert_eq!(greq["contents"][1]["role"], "model"); assert_eq!(greq["contents"][1]["parts"][1], json!({"functionCall":{"name":"read_file","args":{"path":"a.js"}}}));
+    assert_eq!(greq["contents"][2]["parts"][0]["functionResponse"]["name"], "read_file");
+    assert_eq!(greq["contents"][2]["parts"][0]["functionResponse"]["response"]["result"], "file body");
+    assert_eq!(greq["tools"][0]["functionDeclarations"][0]["parameters"].get("additionalProperties"), None);
+    assert_eq!(greq["tools"][0]["functionDeclarations"][0]["parameters"]["properties"]["path"].get("default"), None);
+    assert_eq!(greq["generationConfig"], json!({"maxOutputTokens":300,"temperature":0.1}));
+    let gparsed = gemini_text_from_response(&json!({"candidates":[{"content":{"parts":[{"text":"thinking","thought":true},{"text":"answer"},{"functionCall":{"name":"bash","args":{"command":"pwd"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":5,"thoughtsTokenCount":2,"cachedContentTokenCount":10}}));
+    assert_eq!(gparsed.0.reasoning_content.as_deref(), Some("thinking")); assert_eq!(gparsed.0.text(), "answer"); assert_eq!(gparsed.0.tool_calls.unwrap()[0].function.name, "bash"); assert_eq!(gparsed.1.as_deref(), Some("tool_calls"));
+    assert_eq!(gemini_finish_reason("MAX_TOKENS", false).as_deref(), Some("length")); assert_eq!(gemini_finish_reason("SAFETY", false).as_deref(), Some("content_filter"));
+    assert_eq!(gemini_model_ids(&json!({"models":[{"name":"models/a","supportedGenerationMethods":["generateContent"]},{"name":"models/b","supportedGenerationMethods":["embedContent"]}]})), vec!["a"]);
+

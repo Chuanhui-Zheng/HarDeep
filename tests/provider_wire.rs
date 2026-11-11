@@ -131,3 +131,27 @@ fn protocols_kinds_conversions_and_headers() {
     assert_eq!(parts[2].mime_type.as_deref(), Some("image/jpeg")); assert_eq!(parts[3].text.as_deref(), Some("tail"));
     assert_eq!(content_to_text(&json!([{"type":"text","text":"see"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AA"}}])), "see\n[image]");
 
+    let request = json!({
+        "model":"claude-x","max_tokens":512,"stream":true,
+        "messages":[
+            {"role":"system","content":"system rules"},
+            {"role":"user","content":[{"type":"text","text":"inspect"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]},
+            {"role":"assistant","content":"","tool_calls":[{"id":"t1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.js\"}"}}]},
+            {"role":"tool","tool_call_id":"t1","content":"file body"},
+            {"role":"user","content":"next"}
+        ],
+        "tools":[{"type":"function","function":{"name":"read_file","description":"read","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}}],
+        "reasoning_effort":"high","temperature":0.2
+    });
+    let req = to_anthropic_request(&request);
+    assert_eq!(req["system"], "system rules"); assert_eq!(req["stream"], true); assert_eq!(req["max_tokens"], 512);
+    assert_eq!(req["messages"][0]["content"][1]["source"]["type"], "base64");
+    assert_eq!(req["messages"][0]["content"][1]["source"]["media_type"], "image/png");
+    assert_eq!(req["messages"][1]["content"][0]["type"], "tool_use");
+    assert_eq!(req["messages"][1]["content"][0]["input"], json!({"path":"a.js"}));
+    assert_eq!(req["messages"][2]["role"], "user"); assert_eq!(req["messages"][2]["content"][0]["type"], "tool_result");
+    assert_eq!(req["messages"][2]["content"][0]["tool_use_id"], "t1"); assert_eq!(req["messages"][2]["content"][1]["text"], "next");
+    assert_eq!(req["tools"][0]["input_schema"]["type"], "object"); assert!(req.get("reasoning_effort").is_none()); assert_eq!(req["temperature"], 0.2);
+    let parsed = anthropic_text_from_message(&json!({"content":[{"type":"thinking","thinking":"hmm"},{"type":"text","text":"answer"},{"type":"tool_use","id":"tu1","name":"bash","input":{"command":"ls"}}],"stop_reason":"tool_use","usage":{"input_tokens":10,"output_tokens":4}}));
+    assert_eq!(parsed.0.reasoning_content.as_deref(), Some("hmm")); assert_eq!(parsed.0.text(), "answer"); assert_eq!(parsed.0.tool_calls.unwrap()[0].function.name, "bash"); assert_eq!(parsed.1.as_deref(), Some("tool_calls"));
+    let gem_req = json!({

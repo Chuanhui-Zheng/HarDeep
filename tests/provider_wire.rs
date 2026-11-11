@@ -179,3 +179,31 @@ fn protocols_kinds_conversions_and_headers() {
     assert_eq!(gemini_finish_reason("MAX_TOKENS", false).as_deref(), Some("length")); assert_eq!(gemini_finish_reason("SAFETY", false).as_deref(), Some("content_filter"));
     assert_eq!(gemini_model_ids(&json!({"models":[{"name":"models/a","supportedGenerationMethods":["generateContent"]},{"name":"models/b","supportedGenerationMethods":["embedContent"]}]})), vec!["a"]);
 
+    let opencode = ChatClient::new("anthropic-compatible", "https://opencode.ai/inference/go", "ok", "oc").with_session("ses_abc123");
+    assert_eq!(opencode.affinity_header.as_deref(), Some("x-opencode-session"));
+    assert_eq!(opencode.build_headers(true).get("x-opencode-session").map(String::as_str), Some("ses_abc123"));
+    let anthropic = ChatClient::new("anthropic-compatible", "https://api.anthropic.com/v1/messages", "ak", "a");
+    assert_eq!(anthropic.endpoint("/chat/completions"), "https://api.anthropic.com/v1/messages");
+    let ah = anthropic.build_headers(true);
+    assert_eq!(ah.get("x-api-key").map(String::as_str), Some("ak")); assert_eq!(ah.get("anthropic-version").map(String::as_str), Some("2023-06-01")); assert!(ah.get("Accept").unwrap().contains("text/event-stream"));
+    let gemini = ChatClient::new("gemini", "https://generativelanguage.googleapis.com", "gk", "g");
+    assert_eq!(gemini.endpoint("/models"), "https://generativelanguage.googleapis.com/v1beta/models");
+    assert!(gemini.build_headers(false).get("Authorization").is_none()); assert_eq!(gemini.build_headers(false).get("x-goog-api-key").map(String::as_str), Some("gk"));
+    let openai = ChatClient::new("openai-compatible", "http://127.0.0.1:11434/v1", "", "o");
+    assert!(openai.allow_keyless);
+}
+
+#[tokio::test]
+async fn missing_key_errors_before_network() {
+    let remote = ChatClient::new("openai-compatible", "https://example.invalid/v1", "", "r");
+    let err = remote.list_models().await.unwrap_err();
+    assert_eq!(err.code, "MISSING_API_KEY");
+    let err2 = discover_provider("auto", "https://example.invalid/v1", "", &ProviderRuntimeConfig::default()).await.unwrap_err();
+    assert_eq!(err2.code, "MISSING_API_KEY");
+}
+
+// ── local HTTP wire server ──────────────────────────────────────────────
+#[derive(Clone, Debug)]
+struct Recorded { method: String, url: String, headers: BTreeMap<String, String>, body: Option<Value> }
+struct WireServer { base: String, seen: Arc<Mutex<Vec<Recorded>>> }
+async fn start_wire_server() -> WireServer {

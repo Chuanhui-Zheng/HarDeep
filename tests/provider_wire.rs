@@ -105,3 +105,29 @@ fn summary_cache_disk_bounded_reuse() {
     cache.set(&key, json!("summary text"));
     assert_eq!(cache.get(&key).unwrap(), json!("summary text"));
     for i in 2..=5 { cache.set(&make_summary_cache_key("m", &i.to_string(), SUMMARY_PROMPT_VERSION, "fold"), json!(format!("v{i}"))); }
+    assert_eq!(cache.len(), 4);
+    let reopened = SummaryCache::new(Some(dir.path().to_path_buf()), 4, 30, true);
+    assert_eq!(reopened.get(&make_summary_cache_key("m", "5", SUMMARY_PROMPT_VERSION, "fold")).unwrap(), json!("v5"));
+    assert!(reopened.snapshot_stats().disk_hits >= 1);
+}
+
+#[test]
+fn protocols_kinds_conversions_and_headers() {
+    assert_eq!(infer_kind_from_url("https://api.deepseek.com"), "deepseek");
+    assert_eq!(infer_kind_from_url("https://api.deepseek.com/v1"), "deepseek");
+    assert_eq!(infer_kind_from_url("https://api.anthropic.com/v1/messages"), "anthropic-compatible");
+    assert_eq!(infer_kind_from_url("https://generativelanguage.googleapis.com/v1beta/models"), "gemini");
+    assert_eq!(infer_kind_from_url("http://127.0.0.1:11434/v1"), "openai-compatible");
+    assert_eq!(candidate_kinds_for_url("https://api.deepseek.com")[0], "deepseek");
+    assert_eq!(candidate_kinds_for_url("https://proxy.example/v1"), vec!["openai-compatible", "anthropic-compatible", "gemini"]);
+    assert_eq!(normalize_base_for_kind("anthropic-compatible", "https://api.anthropic.com/v1/messages"), "https://api.anthropic.com");
+    assert_eq!(protocol_endpoint("anthropic-compatible", "https://api.anthropic.com/v1", "chat", ""), "https://api.anthropic.com/v1/messages");
+    assert_eq!(protocol_endpoint("gemini", "https://generativelanguage.googleapis.com/v1beta", "stream", "gemini-2.5-pro"), "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse");
+    assert_eq!(protocol_endpoint("gemini", "https://generativelanguage.googleapis.com", "chat", "gemini-2.5-pro"), "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent");
+    assert_eq!(protocol_endpoint("deepseek", "https://api.deepseek.com/v1", "chat", ""), "https://api.deepseek.com/chat/completions");
+    assert_eq!(protocol_endpoint("openai-compatible", "http://localhost:11434/v1", "models", ""), "http://localhost:11434/v1/models");
+    let parts = content_parts(&json!([{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}},{"type":"input_image","image_url":"data:image/jpeg;base64,BBBB"},"tail"]));
+    assert_eq!(parts[1].kind, "image"); assert_eq!(parts[1].mime_type.as_deref(), Some("image/png")); assert_eq!(parts[1].data.as_deref(), Some("AAAA"));
+    assert_eq!(parts[2].mime_type.as_deref(), Some("image/jpeg")); assert_eq!(parts[3].text.as_deref(), Some("tail"));
+    assert_eq!(content_to_text(&json!([{"type":"text","text":"see"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AA"}}])), "see\n[image]");
+

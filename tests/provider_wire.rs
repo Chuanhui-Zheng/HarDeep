@@ -207,3 +207,44 @@ async fn missing_key_errors_before_network() {
 struct Recorded { method: String, url: String, headers: BTreeMap<String, String>, body: Option<Value> }
 struct WireServer { base: String, seen: Arc<Mutex<Vec<Recorded>>> }
 async fn start_wire_server() -> WireServer {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen: Arc<Mutex<Vec<Recorded>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_clone = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else { break; };
+            let seen = seen_clone.clone();
+            tokio::spawn(async move {
+                let mut raw = Vec::new(); let mut buf = [0u8; 4096];
+                loop {
+                    match stream.read(&mut buf).await { Ok(0) => break, Ok(n) => { raw.extend_from_slice(&buf[..n]); if let Some(hdr_end) = find_bytes(&raw, b"\r\n\r\n") {
+                        let headers_text = String::from_utf8_lossy(&raw[..hdr_end]).to_string();
+                        let mut content_length = 0usize;
+                        for line in headers_text.lines().skip(1) { if let Some((k, v)) = line.split_once(':') { if k.eq_ignore_ascii_case("content-length") { content_length = v.trim().parse().unwrap_or(0); } } }
+                        if raw.len() >= hdr_end + 4 + content_length { break; }
+                    } }, Err(_) => break }
+                }
+                let Some(hdr_end) = find_bytes(&raw, b"\r\n\r\n") else { return; };
+                let head = String::from_utf8_lossy(&raw[..hdr_end]).to_string();
+                let mut lines = head.lines(); let req_line = lines.next().unwrap_or(""); let mut parts = req_line.split_whitespace(); let method = parts.next().unwrap_or("").to_string(); let url = parts.next().unwrap_or("").to_string();
+                let mut headers = BTreeMap::new(); for line in lines { if let Some((k, v)) = line.split_once(':') { headers.insert(k.to_lowercase(), v.trim().to_string()); } }
+                let body_raw = raw.get(hdr_end + 4..).unwrap_or(&[]); let body: Option<Value> = serde_json::from_slice(body_raw).ok();
+                seen.lock().unwrap().push(Recorded { method: method.clone(), url: url.clone(), headers: headers.clone(), body: body.clone() });
+                let json_resp = |v: Value, extra: &str| format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{}", v.to_string().len(), v);
+                let sse_resp = |events: Vec<String>| { let body = events.iter().map(|e| format!("{e}\n\n")).collect::<String>(); format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), body) };
+                let resp = if url == "/openai/v1/models" { json_resp(json!({"data":[{"id":"gpt-wire"}]}), "") }
+                else if url == "/openai/v1/chat/completions" {
+                    if body.as_ref().and_then(|b| b.get("stream")).and_then(Value::as_bool) == Some(false) { json_resp(json!({"choices":[{"message":{"role":"assistant","content":"openai sync"},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":2}}), "") }
+                    else { sse_resp(vec![
+                        format!("data: {}", json!({"choices":[{"delta":{"reasoning_content":"think-o"}}]})),
+                        format!("data: {}", json!({"choices":[{"delta":{"content":"hello "}}]})),
+                        format!("data: {}", json!({"choices":[{"delta":{"content":"openai"}}]})),
+                        format!("data: {}", json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":5}}})),
+                        "data: [DONE]".into(),
+                    ]) }
+                }
+                else if url == "/anthropic/v1/models" { json_resp(json!({"data":[{"id":"claude-wire"}]}), "") }
+                else if url == "/detect/v1/models" { json_resp(json!({"data":[{"id":"detected-anthropic"}]}), "") }
+                else if url == "/anthropic/v1/messages" {
+                    if body.as_ref().and_then(|b| b.get("stream")).and_then(Value::as_bool) == Some(false) { json_resp(json!({"content":[{"type":"thinking","thinking":"plan"},{"type":"text","text":"anthropic sync"}],"stop_reason":"end_turn","usage":{"input_tokens":6,"cache_read_input_tokens":4,"output_tokens":2}}), "") }

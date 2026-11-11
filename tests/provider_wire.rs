@@ -72,3 +72,36 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 
 #[test]
 fn body_builder_usage_and_cache() {
+    let body = build_chat_body("m", &[Message::user("hi")], Some(&[json!({"type":"function","function":{"name":"x"}})]), Some(100), None, "high", true, true, true);
+    assert_eq!(body["model"], "m"); assert_eq!(body["stream"], true); assert_eq!(body["stream_options"], json!({"include_usage": true}));
+    assert_eq!(body["reasoning_effort"], "high"); assert_eq!(body["tool_choice"], "auto"); assert_eq!(body["max_tokens"], 100);
+    let plain = build_chat_body("m", &[], None, None, None, "high", false, true, false);
+    assert_eq!(plain, json!({"model":"m","messages":[],"stream":false}));
+    assert_eq!(normalize_base_url("https://api.deepseek.com/v1/chat/completions/"), "https://api.deepseek.com/v1");
+    assert_eq!(normalize_base_url("https://host/v1/models"), "https://host/v1");
+    let deep = normalize_usage(&json!({"prompt_tokens":1000,"completion_tokens":50,"prompt_cache_hit_tokens":800,"prompt_cache_miss_tokens":200,"completion_tokens_details":{"reasoning_tokens":12}})).unwrap();
+    assert_eq!(deep.cache_hit_rate, 0.8); assert!(deep.cache_reported); assert_eq!(deep.reasoning_tokens, 12);
+    let oa = normalize_usage(&json!({"prompt_tokens":1000,"completion_tokens":10,"prompt_tokens_details":{"cached_tokens":500}})).unwrap();
+    assert_eq!(oa.cached_tokens, 500); assert_eq!(oa.cache_miss_tokens, 500);
+    let anth = normalize_usage(&canonical_anthropic_usage(&json!({"input_tokens":100,"cache_read_input_tokens":300,"cache_creation_input_tokens":100,"output_tokens":20}))).unwrap();
+    assert_eq!(anth.input_tokens, 500); assert_eq!(anth.cached_tokens, 300); assert_eq!(anth.cache_hit_rate, 0.6);
+    let gem = normalize_usage(&canonical_gemini_usage(&json!({"promptTokenCount":400,"candidatesTokenCount":25,"cachedContentTokenCount":200,"thoughtsTokenCount":5}))).unwrap();
+    assert_eq!(gem.input_tokens, 400); assert_eq!(gem.output_tokens, 30); assert_eq!(gem.cached_tokens, 200); assert_eq!(gem.reasoning_tokens, 5);
+    assert!(normalize_usage(&Value::Null).is_none());
+    let u = Usage { cached_tokens: 100, cache_miss_tokens: 100, output_tokens: 10, ..Default::default() };
+    assert_eq!(effective_cost(&u), 100.0 * 0.1 + 100.0 + 40.0);
+    assert!(format_usage_line(&deep).contains("in 1000 (cache 80%)"));
+}
+
+#[test]
+fn summary_cache_disk_bounded_reuse() {
+    let dir = TempDir::new().unwrap();
+    let key = make_summary_cache_key("m", "same input", SUMMARY_PROMPT_VERSION, "fold");
+    assert_eq!(key, make_summary_cache_key("m", "same input", SUMMARY_PROMPT_VERSION, "fold"));
+    assert_ne!(key, make_summary_cache_key("m2", "same input", SUMMARY_PROMPT_VERSION, "fold"));
+    assert_ne!(key, make_summary_cache_key("m", "same input", SUMMARY_PROMPT_VERSION, "consolidate"));
+    let cache = SummaryCache::new(Some(dir.path().to_path_buf()), 4, 30, true);
+    assert!(cache.get(&key).is_none());
+    cache.set(&key, json!("summary text"));
+    assert_eq!(cache.get(&key).unwrap(), json!("summary text"));
+    for i in 2..=5 { cache.set(&make_summary_cache_key("m", &i.to_string(), SUMMARY_PROMPT_VERSION, "fold"), json!(format!("v{i}"))); }

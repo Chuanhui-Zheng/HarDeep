@@ -248,3 +248,32 @@ async fn start_wire_server() -> WireServer {
                 else if url == "/detect/v1/models" { json_resp(json!({"data":[{"id":"detected-anthropic"}]}), "") }
                 else if url == "/anthropic/v1/messages" {
                     if body.as_ref().and_then(|b| b.get("stream")).and_then(Value::as_bool) == Some(false) { json_resp(json!({"content":[{"type":"thinking","thinking":"plan"},{"type":"text","text":"anthropic sync"}],"stop_reason":"end_turn","usage":{"input_tokens":6,"cache_read_input_tokens":4,"output_tokens":2}}), "") }
+                    else { sse_resp(vec![
+                        format!("event: message_start\ndata: {}", json!({"type":"message_start","message":{"usage":{"input_tokens":12,"cache_read_input_tokens":8,"cache_creation_input_tokens":2,"output_tokens":0}}})),
+                        format!("event: content_block_start\ndata: {}", json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}})),
+                        format!("event: content_block_delta\ndata: {}", json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"plan-a"}})),
+                        format!("event: content_block_start\ndata: {}", json!({"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}})),
+                        format!("event: content_block_delta\ndata: {}", json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"hello anthropic"}})),
+                        format!("event: content_block_start\ndata: {}", json!({"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_1","name":"read_file","input":{}}})),
+                        format!("event: content_block_delta\ndata: {}", json!({"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"path\":"}})),
+                        format!("event: content_block_delta\ndata: {}", json!({"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"\"a.js\"}"}})),
+                        format!("event: message_delta\ndata: {}", json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}})),
+                        format!("event: message_stop\ndata: {}", json!({"type":"message_stop"})),
+                    ]) }
+                }
+                else if url.starts_with("/gemini/v1beta/models") && !url.contains(':') { json_resp(json!({"models":[{"name":"models/gemini-wire","supportedGenerationMethods":["generateContent"]}]}), "") }
+                else if url.starts_with("/gemini/v1beta/models/gemini-wire:streamGenerateContent") { sse_resp(vec![
+                    format!("data: {}", json!({"candidates":[{"content":{"parts":[{"text":"plan-g","thought":true},{"text":"hello "}]}}]})),
+                    format!("data: {}", json!({"candidates":[{"content":{"parts":[{"text":"gemini"},{"functionCall":{"name":"glob","args":{"pattern":"**/*.js"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":9,"candidatesTokenCount":4,"thoughtsTokenCount":0,"cachedContentTokenCount":3}})),
+                ]) }
+                else if url.starts_with("/gemini/v1beta/models/gemini-wire:generateContent") { json_resp(json!({"candidates":[{"content":{"parts":[{"text":"gemini sync"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":9,"candidatesTokenCount":2}}), "") }
+                else { let b = json!({"error":{"message":format!("no route {url}")}}).to_string(); format!("HTTP/1.1 404 Not Found\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", b.len(), b) };
+                let _ = stream.write_all(resp.as_bytes()).await; let _ = stream.flush().await;
+            });
+        }
+    });
+    WireServer { base: format!("http://127.0.0.1:{}", addr.port()), seen }
+}
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> { haystack.windows(needle.len()).position(|w| w == needle) }
+
+#[tokio::test]

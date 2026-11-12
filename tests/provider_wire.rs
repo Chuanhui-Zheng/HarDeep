@@ -277,3 +277,48 @@ async fn start_wire_server() -> WireServer {
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> { haystack.windows(needle.len()).position(|w| w == needle) }
 
 #[tokio::test]
+async fn wire_openai_anthropic_gemini_and_detect() {
+    let server = start_wire_server().await;
+    let base = &server.base;
+    let rt = ProviderRuntimeConfig { max_retries: 0, ..Default::default() };
+    let discovered = discover_provider("auto", &format!("{base}/openai/v1"), "k-openai", &rt).await.unwrap();
+    assert_eq!(discovered.kind, "openai-compatible"); assert_eq!(discovered.models, vec!["gpt-wire"]);
+    let client = ChatClient::new("openai-compatible", &format!("{base}/openai/v1"), "k-openai", "o");
+    let body = build_chat_body("gpt-wire", &[Message::user("hi")], None, None, None, "", false, false, true);
+    let mut events = Vec::new();
+    let streamed = client.stream_completion(&body, |e| events.push(e), |_| {}).await.unwrap();
+    assert_eq!(streamed.message.text(), "hello openai"); assert_eq!(streamed.message.reasoning_content.as_deref(), Some("think-o"));
+    assert_eq!(streamed.finish_reason.as_deref(), Some("stop")); let u = streamed.usage.as_ref().unwrap(); assert_eq!(u.cached_tokens, 5); assert_eq!(u.cache_hit_rate, 0.5);
+    assert_eq!(events.iter().map(|e| match e { StreamEvent::Reasoning(_) => "reasoning", StreamEvent::Text(_) => "text", StreamEvent::ToolCallStart { .. } => "tool" }).collect::<Vec<_>>(), vec!["reasoning", "text", "text"]);
+    let sync_body = build_chat_body("gpt-wire", &[Message::user("hi")], None, None, None, "", false, false, false);
+    let sync = client.complete(&sync_body).await.unwrap();
+    assert_eq!(sync.message.text(), "openai sync");
+    let seen = server.seen.lock().unwrap().clone();
+    let chat_req = seen.iter().find(|r| r.url == "/openai/v1/chat/completions" && r.body.as_ref().and_then(|b| b.get("stream")).and_then(Value::as_bool) == Some(true)).unwrap();
+    assert_eq!(chat_req.headers.get("authorization").map(String::as_str), Some("Bearer k-openai"));
+    assert_eq!(chat_req.body.as_ref().unwrap()["model"], "gpt-wire");
+
+    // anthropic
+    let discovered = discover_provider("auto", &format!("{base}/anthropic"), "k-anthropic", &rt).await.unwrap();
+    assert_eq!(discovered.kind, "anthropic-compatible"); assert_eq!(discovered.models, vec!["claude-wire"]);
+    let client = ChatClient::new("anthropic-compatible", &format!("{base}/anthropic/v1/messages"), "k-anthropic", "a");
+    assert_eq!(client.base_url, format!("{base}/anthropic"));
+    let body = build_chat_body("claude-wire", &[Message::system("rules"), Message { role: "user".into(), content: json!([{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]), reasoning_content: None, tool_calls: None, tool_call_id: None, name: None }], Some(&[json!({"type":"function","function":{"name":"read_file","description":"read","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}})]), Some(100), None, "", false, false, true);
+    let mut tev = Vec::new();
+    let streamed = client.stream_completion(&body, |e| tev.push(e), |_| {}).await.unwrap();
+    assert_eq!(streamed.message.text(), "hello anthropic"); assert_eq!(streamed.message.reasoning_content.as_deref(), Some("plan-a"));
+    let calls = streamed.message.tool_calls.as_ref().unwrap(); assert_eq!(calls.len(), 1); assert_eq!(calls[0].function.name, "read_file"); assert_eq!(serde_json::from_str::<Value>(&calls[0].function.arguments).unwrap(), json!({"path":"a.js"}));
+    assert_eq!(streamed.finish_reason.as_deref(), Some("tool_calls")); let u = streamed.usage.as_ref().unwrap(); assert_eq!(u.input_tokens, 22); assert_eq!(u.cached_tokens, 8); assert!(u.cache_reported);
+    assert_eq!(tev.iter().map(|e| match e { StreamEvent::Reasoning(_) => "reasoning", StreamEvent::Text(_) => "text", StreamEvent::ToolCallStart { .. } => "tool_call_start" }).collect::<Vec<_>>(), vec!["reasoning", "text", "tool_call_start"]);
+    let sync = client.complete(&build_chat_body("claude-wire", &[Message::user("hi")], None, Some(50), None, "", false, false, false)).await.unwrap();
+    assert_eq!(sync.message.text(), "anthropic sync"); assert_eq!(sync.message.reasoning_content.as_deref(), Some("plan")); assert_eq!(sync.usage.unwrap().input_tokens, 10);
+
+    // gemini
+    let discovered = discover_provider("auto", &format!("{base}/gemini"), "k-gemini", &rt).await.unwrap();
+    assert_eq!(discovered.kind, "gemini"); assert_eq!(discovered.models, vec!["gemini-wire"]);
+    let client = ChatClient::new("gemini", &format!("{base}/gemini/v1beta"), "k-gemini", "g");
+    assert_eq!(client.base_url, format!("{base}/gemini"));
+    let body = build_chat_body("gemini-wire", &[Message::system("rules"), Message { role: "user".into(), content: json!([{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]), reasoning_content: None, tool_calls: None, tool_call_id: None, name: None }], Some(&[json!({"type":"function","function":{"name":"glob","description":"find","parameters":{"type":"object","additionalProperties":false,"properties":{"pattern":{"type":"string"}}}}})]), Some(88), None, "", false, false, true);
+    let mut gev = Vec::new();
+    let streamed = client.stream_completion(&body, |e| gev.push(e), |_| {}).await.unwrap();
+    assert_eq!(streamed.message.text(), "hello gemini"); assert_eq!(streamed.message.reasoning_content.as_deref(), Some("plan-g"));

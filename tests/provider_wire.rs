@@ -322,3 +322,16 @@ async fn wire_openai_anthropic_gemini_and_detect() {
     let mut gev = Vec::new();
     let streamed = client.stream_completion(&body, |e| gev.push(e), |_| {}).await.unwrap();
     assert_eq!(streamed.message.text(), "hello gemini"); assert_eq!(streamed.message.reasoning_content.as_deref(), Some("plan-g"));
+    assert_eq!(streamed.message.tool_calls.as_ref().unwrap()[0].function.name, "glob"); assert_eq!(streamed.finish_reason.as_deref(), Some("tool_calls"));
+    let u = streamed.usage.as_ref().unwrap(); assert_eq!(u.input_tokens, 9); assert_eq!(u.cached_tokens, 3);
+    assert_eq!(gev.iter().map(|e| match e { StreamEvent::Reasoning(_) => "reasoning", StreamEvent::Text(_) => "text", StreamEvent::ToolCallStart { .. } => "tool_call_start" }).collect::<Vec<_>>(), vec!["reasoning", "text", "text", "tool_call_start"]);
+    let sync = client.complete(&build_chat_body("gemini-wire", &[Message::user("hi")], None, Some(32), None, "", false, false, false)).await.unwrap();
+    assert_eq!(sync.message.text(), "gemini sync"); assert_eq!(sync.usage.unwrap().input_tokens, 9);
+
+    // auto traverses past failing openai candidate
+    let discovered = discover_provider("auto", &format!("{base}/detect"), "k-auto", &rt).await.unwrap();
+    assert_eq!(discovered.kind, "anthropic-compatible"); assert_eq!(discovered.models, vec!["detected-anthropic"]);
+    assert_eq!(discovered.attempts.len(), 1); assert_eq!(discovered.attempts[0].kind, "openai-compatible"); assert_eq!(discovered.attempts[0].status, Some(404));
+    let detect_urls: Vec<String> = server.seen.lock().unwrap().iter().filter(|r| r.url.starts_with("/detect")).map(|r| r.url.clone()).collect();
+    assert_eq!(detect_urls, vec!["/detect/models", "/detect/v1/models"]);
+}

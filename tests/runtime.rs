@@ -55,3 +55,34 @@ fn session_store_lifecycle() {
     assert!(store.load("not-valid").is_err());
 }
 
+#[test]
+fn checkpoints_restore_and_remove() {
+    let home = TempDir::new().unwrap(); let cwd = TempDir::new().unwrap();
+    let store = CheckpointStore::new(home.path());
+    let file = cwd.path().join("a.txt"); fs::write(&file, "before").unwrap();
+    store.capture("ses_abc123", Some("t1"), &file, cwd.path()).unwrap();
+    fs::write(&file, "after").unwrap();
+    let newfile = cwd.path().join("new.txt");
+    store.capture("ses_abc123", Some("t1"), &newfile, cwd.path()).unwrap();
+    fs::write(&newfile, "created").unwrap();
+    let records = store.list("ses_abc123").unwrap();
+    assert_eq!(records.len(), 2);
+    let (restored, backup_dir) = store.restore("ses_abc123", &records, cwd.path()).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "before");
+    assert!(!newfile.exists());
+    assert_eq!(restored.len(), 2);
+    assert!(std::path::Path::new(&backup_dir).exists());
+}
+
+#[tokio::test]
+async fn approval_broker_grants_and_cache() {
+    let mut broker = ApprovalBroker::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls2 = calls.clone();
+    let decisions: Arc<Mutex<Vec<ApprovalDecision>>> = Arc::new(Mutex::new(vec![ApprovalDecision::AllowOnce, ApprovalDecision::AllowOnce, ApprovalDecision::AllowExact, ApprovalDecision::AllowSession]));
+    let decisions2 = decisions.clone();
+    broker.set_handler(Arc::new(move |_req: ApprovalRequest| {
+        let calls = calls2.clone(); let decisions = decisions2.clone();
+        Box::pin(async move {
+            calls.fetch_add(1, Ordering::SeqCst);
+            let mut q = decisions.lock().unwrap();

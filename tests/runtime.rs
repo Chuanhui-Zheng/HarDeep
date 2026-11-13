@@ -187,3 +187,32 @@ fn memory_goals_skills_and_workflows() {
     let over = trusted.get("triage").unwrap(); assert_eq!(over.description, "Project triage override"); assert_eq!(over.source, "project"); assert!(over.content.contains("Project triage steps"));
     assert!(trusted.get("../evil").is_none());
 
+    // workflows
+    assert!(validate_workflow(&json!({"name":"bad name","steps":[]}), "x").is_err());
+    assert!(validate_workflow(&json!({"name":"ok","steps":[]}), "x").is_err());
+    assert!(validate_workflow(&json!({"name":"ok","steps":[{"id":"a","prompt":"x"},{"id":"a","prompt":"y"}]}), "x").is_err());
+    assert!(validate_workflow(&json!({"name":"ok","steps":[{"id":"a","prompt":"x","role":"admin"}]}), "x").is_err());
+    let def = validate_workflow(&json!({"name":"custom","description":"d","steps":[{"id":"first","prompt":"Do {{task}}","mode":"suggest"},{"id":"second","role":"general","mode":"full-auto","prompt":"Prev: {{prev}} / {{steps.first}}"}]}), "x").unwrap();
+    assert_eq!(def.steps.len(), 2);
+    write_json(&home.path().join("workflows/custom.json"), &json!({"name":"custom","description":"Custom flow","steps":[{"id":"first","prompt":"Do {{task}}","mode":"suggest"},{"id":"second","mode":"full-auto","prompt":"Prev: {{prev}} / {{steps.first}}"}]}));
+    write_json(&home.path().join("workflows/broken.json"), &json!({"name":"broken","steps":[]}));
+    write_json(&cwd.path().join(".hardeep/workflows/projectflow.json"), &json!({"name":"projectflow","description":"Project only","steps":[{"id":"only","prompt":"Project {{task}}"}]}));
+    let mut wm = WorkflowManager::new(home.path(), cwd.path(), true);
+    let list = wm.list();
+    assert!(list.iter().any(|w| w.name == "review" && w.source == "builtin"));
+    assert!(list.iter().any(|w| w.name == "custom" && w.source == "user"));
+    assert!(list.iter().any(|w| w.name == "projectflow" && w.source == "project"));
+    assert!(wm.warnings.iter().any(|w| w.contains("broken.json")));
+    let mut untrusted_wf = WorkflowManager::new(home.path(), cwd.path(), false);
+    assert!(untrusted_wf.get("projectflow").is_none());
+    assert!(wm.get("missing").is_none());
+    let mut steps = std::collections::BTreeMap::new(); steps.insert("a".to_string(), "A".to_string());
+    assert_eq!(wm.render("{{task}} {{steps.a}} {{prev}} {{unknown}}", "T", "P", &steps), "T A P ");
+    assert_eq!(WorkflowManager::effective_mode(&WorkflowStep { id: "x".into(), role: "explorer".into(), mode: Some("full-auto".into()), prompt: "p".into() }, "full-auto"), "plan");
+    assert_eq!(WorkflowManager::effective_mode(&WorkflowStep { id: "x".into(), role: "general".into(), mode: Some("full-auto".into()), prompt: "p".into() }, "auto-edit"), "auto-edit");
+    assert_eq!(WorkflowManager::effective_mode(&WorkflowStep { id: "x".into(), role: "general".into(), mode: Some("suggest".into()), prompt: "p".into() }, "auto-edit"), "suggest");
+    assert_eq!(WorkflowManager::effective_mode(&WorkflowStep { id: "x".into(), role: "general".into(), mode: None, prompt: "p".into() }, "plan"), "plan");
+}
+
+#[test]
+fn extension_sources_packages_prompts_themes() {

@@ -160,3 +160,30 @@ fn memory_goals_skills_and_workflows() {
     let list = goals.list(Some("ses_a")).unwrap(); assert_eq!(list.len(), 2); assert_eq!(list[0].status, "completed");
     goals.set("ses_b", "Other work", 0, None).unwrap(); goals.set_status("ses_b", "paused", None, None, None, None).unwrap(); goals.set("ses_b", "New work", 0, None).unwrap();
     assert_eq!(goals.list(Some("ses_b")).unwrap()[0].status, "superseded");
+    assert_eq!(goals.extract_marker("All done.\nGOAL_COMPLETE").unwrap().0, "completed");
+    assert_eq!(goals.extract_marker("GOAL_BLOCKED: no API key").unwrap().1.as_deref(), Some("no API key"));
+    assert!(goals.extract_marker("Still working. GOAL_COMPLETE is inline").is_none());
+    let prompt = goals.auto_continue_prompt(&g2);
+    assert!(prompt.contains("goal continuation 1") && prompt.contains("GOAL_COMPLETE"));
+    assert!(goals.set_status("ses_missing", "completed", None, None, None, None).is_err());
+    assert!(goals.set("ses_a", "   ", 0, None).is_err());
+    let fresh = GoalStore::new(home.path()); assert_eq!(fresh.get("ses_b").unwrap().unwrap().objective, "New work");
+
+    // skills
+    fs::create_dir_all(home.path().join("skills/triage")).unwrap();
+    fs::write(home.path().join("skills/triage/SKILL.md"), "---\nname: triage\ndescription: Triage failing tests\n---\n# Triage\n1. Reproduce\n").unwrap();
+    fs::write(home.path().join("skills/quick.md"), "Quick note\nSecond line\n").unwrap();
+    fs::create_dir_all(cwd.path().join(".hardeep/skills")).unwrap();
+    fs::write(cwd.path().join(".hardeep/skills/project-rule.md"), "# Project rule\nNever touch generated files.\n").unwrap();
+    fs::write(cwd.path().join(".hardeep/skills/triage.md"), "---\ndescription: Project triage override\n---\nProject triage steps.\n").unwrap();
+    let untrusted = SkillStore::new(home.path(), cwd.path(), false, vec![]);
+    let mut names: Vec<String> = untrusted.list().iter().map(|s| s.name.clone()).collect(); names.sort();
+    assert_eq!(names, vec!["quick", "triage"]);
+    let triage = untrusted.get("triage").unwrap(); assert_eq!(triage.description, "Triage failing tests"); assert!(!triage.content.contains("frontmatter"));
+    assert!(untrusted.get("project-rule").is_none());
+    let trusted = SkillStore::new(home.path(), cwd.path(), true, vec![]);
+    let mut names: Vec<String> = trusted.list().iter().map(|s| s.name.clone()).collect(); names.sort();
+    assert_eq!(names, vec!["project-rule", "quick", "triage"]);
+    let over = trusted.get("triage").unwrap(); assert_eq!(over.description, "Project triage override"); assert_eq!(over.source, "project"); assert!(over.content.contains("Project triage steps"));
+    assert!(trusted.get("../evil").is_none());
+

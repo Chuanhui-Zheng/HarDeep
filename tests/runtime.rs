@@ -136,3 +136,27 @@ fn memory_goals_skills_and_workflows() {
     assert!(memory.remove("mem_nope", Some(cwd.path()), home.path()).unwrap().is_none());
     assert_eq!(memory.list(Some(cwd.path()), home.path(), "", true).unwrap().len(), 2);
 
+    let goals = GoalStore::new(home.path());
+    assert!(goals.get("ses_a").unwrap().is_none());
+    let g1 = goals.set("ses_a", "Ship the context engine", 5000, None).unwrap();
+    assert_eq!(g1.status, "active"); assert_eq!(g1.turns, 0);
+    assert!(goals.auto_continue("ses_a", 3).unwrap().is_some());
+    goals.record_turn("ses_a", 1200).unwrap(); goals.record_turn("ses_a", 1300).unwrap();
+    let cur = goals.get("ses_a").unwrap().unwrap(); assert_eq!(cur.turns, 2); assert_eq!(cur.tokens_used, 2500);
+    assert_eq!(goals.auto_continue("ses_a", 3).unwrap().unwrap().turns, 2);
+    goals.record_turn("ses_a", 2000).unwrap();
+    assert!(goals.auto_continue("ses_a", 3).unwrap().is_none());
+    goals.set_status("ses_a", "active", None, None, Some(20_000), Some(Some(4))).unwrap();
+    assert_eq!(goals.auto_continue("ses_a", 12).unwrap().unwrap().turns, 3);
+    goals.record_turn("ses_a", 1).unwrap();
+    assert!(goals.auto_continue("ses_a", 12).unwrap().is_none());
+    goals.set_status("ses_a", "paused", None, None, None, None).unwrap();
+    assert!(goals.auto_continue("ses_a", 12).unwrap().is_none());
+    goals.set_status("ses_a", "active", None, None, None, None).unwrap();
+    goals.set_status("ses_a", "completed", Some("done"), None, None, None).unwrap();
+    assert_eq!(goals.get("ses_a").unwrap().unwrap().note.as_deref(), Some("done"));
+    let g2 = goals.set("ses_a", "Next objective", 0, None).unwrap();
+    assert_eq!(goals.get("ses_a").unwrap().unwrap().id, g2.id);
+    let list = goals.list(Some("ses_a")).unwrap(); assert_eq!(list.len(), 2); assert_eq!(list[0].status, "completed");
+    goals.set("ses_b", "Other work", 0, None).unwrap(); goals.set_status("ses_b", "paused", None, None, None, None).unwrap(); goals.set("ses_b", "New work", 0, None).unwrap();
+    assert_eq!(goals.list(Some("ses_b")).unwrap()[0].status, "superseded");

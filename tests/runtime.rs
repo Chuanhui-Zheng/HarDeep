@@ -86,3 +86,27 @@ async fn approval_broker_grants_and_cache() {
         Box::pin(async move {
             calls.fetch_add(1, Ordering::SeqCst);
             let mut q = decisions.lock().unwrap();
+            if q.is_empty() { ApprovalDecision::Deny } else { q.remove(0) }
+        })
+    }));
+    let request = ApprovalRequest { tool: "bash".into(), args: json!({"command":"ls"}), risk: "exec".into(), reason: "approval".into(), target: "ls".into(), session_id: "ses_1".into() };
+    let (d, cached) = broker.approve(request.clone()).await;
+    assert_eq!(d, ApprovalDecision::AllowOnce); assert!(!cached);
+    let (d, cached) = broker.approve(request.clone()).await;
+    assert_eq!(d, ApprovalDecision::AllowOnce); assert!(!cached);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    let exact_req = ApprovalRequest { tool: "edit_file".into(), args: json!({"path":"a.txt","old_string":"a","new_string":"b"}), risk: "write".into(), reason: "r".into(), target: "a.txt".into(), session_id: "ses_2".into() };
+    let (d, _) = broker.approve(exact_req.clone()).await;
+    assert_eq!(d, ApprovalDecision::AllowExact);
+    let (d, cached) = broker.approve(exact_req.clone()).await;
+    assert_eq!(d, ApprovalDecision::AllowExact); assert!(cached);
+    assert!(broker.is_granted("ses_2", "edit_file", &exact_req.args).is_some());
+    assert!(broker.is_granted("ses_2", "edit_file", &json!({"path":"a.txt","old_string":"c","new_string":"d"})).is_none());
+    let bash_req = ApprovalRequest { tool: "bash".into(), args: json!({"command":"ls"}), risk: "exec".into(), reason: "r".into(), target: "ls".into(), session_id: "ses_2".into() };
+    let (d, _) = broker.approve(bash_req.clone()).await;
+    assert_eq!(d, ApprovalDecision::AllowSession);
+    assert_eq!(broker.is_granted("ses_2", "bash", &json!({"command":"anything"})).as_deref(), Some("session"));
+    assert_eq!(broker.is_granted("ses_2", "edit_file", &exact_req.args).as_deref(), Some("exact"));
+    broker.clear_session("ses_2");
+    assert!(broker.is_granted("ses_2", "edit_file", &exact_req.args).is_none());
+    assert!(broker.is_granted("ses_2", "bash", &json!({"command":"x"})).is_none());

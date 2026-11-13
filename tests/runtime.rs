@@ -110,3 +110,29 @@ async fn approval_broker_grants_and_cache() {
     broker.clear_session("ses_2");
     assert!(broker.is_granted("ses_2", "edit_file", &exact_req.args).is_none());
     assert!(broker.is_granted("ses_2", "bash", &json!({"command":"x"})).is_none());
+    assert_eq!(ApprovalBroker::normalize_decision_str("allow_once"), ApprovalDecision::AllowOnce);
+    assert!(!ApprovalBroker::normalize_decision_str("deny").allowed());
+}
+
+#[test]
+fn memory_goals_skills_and_workflows() {
+    let home = TempDir::new().unwrap(); let cwd = TempDir::new().unwrap();
+    let memory = MemoryStore::new(home.path());
+    let e1 = memory.add("Use tabs in this project", "project", &["style".into()], Some(cwd.path()), home.path()).unwrap();
+    assert!(e1.id.starts_with("mem_"));
+    let e2 = memory.add("User prefers concise answers", "user", &[], Some(cwd.path()), home.path()).unwrap();
+    let e3 = memory.add("Run npm test before finishing", "project", &[], Some(cwd.path()), home.path()).unwrap();
+    assert!(cwd.path().join(".hardeep/memory.jsonl").exists());
+    assert!(home.path().join("memory.jsonl").exists());
+    let all = memory.list(Some(cwd.path()), home.path(), "", true).unwrap(); assert_eq!(all.len(), 3);
+    let filtered = memory.list(Some(cwd.path()), home.path(), "npm test", true).unwrap(); assert_eq!(filtered[0].id, e3.id);
+    assert_eq!(memory.list(Some(cwd.path()), home.path(), "tabs style", true).unwrap().len(), 1);
+    let untrusted = memory.list(Some(cwd.path()), home.path(), "", false).unwrap(); assert_eq!(untrusted[0].id, e2.id);
+    assert!(memory.add("x", "project", &[], None, home.path()).is_err());
+    let snap = memory.format_for_system(Some(cwd.path()), home.path(), 200, true).unwrap();
+    assert!(snap.len() <= 205 && snap.contains("Use tabs"));
+    let removed = memory.remove(&e1.id, Some(cwd.path()), home.path()).unwrap().unwrap();
+    assert_eq!(removed.content, "Use tabs in this project");
+    assert!(memory.remove("mem_nope", Some(cwd.path()), home.path()).unwrap().is_none());
+    assert_eq!(memory.list(Some(cwd.path()), home.path(), "", true).unwrap().len(), 2);
+

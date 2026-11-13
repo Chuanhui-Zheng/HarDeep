@@ -216,3 +216,31 @@ fn memory_goals_skills_and_workflows() {
 
 #[test]
 fn extension_sources_packages_prompts_themes() {
+    let npm = normalize_package_source("npm:@scope/pack@1.2.3").unwrap(); assert_eq!((npm.kind.as_str(), npm.spec.as_str()), ("npm", "@scope/pack@1.2.3"));
+    let git = normalize_package_source("git:github.com/user/repo@v1").unwrap(); assert_eq!(git.kind, "git"); assert!(git.spec.starts_with("git+https://github.com/user/repo") && git.spec.ends_with("#v1"), "{}", git.spec);
+    let https = normalize_package_source("https://github.com/user/repo").unwrap(); assert!(https.spec.starts_with("git+https://github.com/user/repo.git"), "{}", https.spec);
+    assert_eq!(normalize_package_source("./local-path").unwrap().kind, "local");
+    assert_eq!(normalize_package_source("plain-package").unwrap().kind, "npm");
+    let home = TempDir::new().unwrap(); let cwd = TempDir::new().unwrap();
+    let pkg = home.path().join("local-pack"); fs::create_dir_all(pkg.join("prompts")).unwrap();
+    write_json(&pkg.join("package.json"), &json!({"name":"local-pack","version":"0.1.0","keywords":["pi-package"],"pi":{"prompts":["./prompts/*.md"]}}));
+    fs::write(pkg.join("prompts/review.md"), "---\ndescription: Local review\nargument-hint: <file>\n---\nReview $1 carefully. Extra: $ARGUMENTS").unwrap();
+    let record = install_package(home.path(), pkg.to_str().unwrap(), cwd.path()).unwrap();
+    assert_eq!(record.kind, "local"); assert_eq!(record.name, "local-pack");
+    let mut cfg = base_config();
+    cfg["extensions"] = json!({"enabled":true,"dirs":[],"packages":[serde_json::to_value(&record).unwrap()]});
+    let norm = normalize_config(&cfg);
+    let mut em = ExtensionManager::new(home.path(), cwd.path(), true); em.load(&norm);
+    assert!(em.prompts.contains_key("review"));
+    assert_eq!(em.render_prompt("review", "src/a.js urgent").unwrap(), "Review src/a.js carefully. Extra: src/a.js urgent");
+    assert_eq!(render_prompt_template("A $1 B $2 C $ARGUMENTS", "one two three"), "A one B two C one two three");
+    assert_eq!(render_prompt_template("literal", ""), "literal");
+    // themes/skills via package + user dirs
+    fs::create_dir_all(home.path().join("themes")).unwrap(); fs::write(home.path().join("themes/paper.json"), json!({"name":"paper","bg":"#faf7f0","accent":"#0f8b8d"}).to_string()).unwrap();
+    fs::create_dir_all(home.path().join("skills/hello")).unwrap(); fs::write(home.path().join("skills/hello/SKILL.md"), "---\ndescription: Says hi\n---\nSay hi.").unwrap();
+    em.load(&norm);
+    assert!(em.theme_names.contains(&"paper".to_string()));
+    let extra = em.extra_themes.get("paper").unwrap(); assert_eq!(extra.get("bg").map(String::as_str), Some("#faf7f0")); assert_eq!(extra.get("accent").map(String::as_str), Some("#0f8b8d"));
+    uninstall_package(home.path(), &serde_json::to_value(&record).unwrap()).unwrap();
+}
+

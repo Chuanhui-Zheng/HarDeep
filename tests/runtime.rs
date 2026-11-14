@@ -288,3 +288,32 @@ async fn mcp_stdio_fixture_tools_resources_and_errors() {
     mgr.stop().await;
 }
 
+#[tokio::test]
+async fn mcp_streamable_http_transport() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap(); let addr = listener.local_addr().unwrap();
+    let requests: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let req_clone = requests.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else { break; };
+            let requests = req_clone.clone();
+            tokio::spawn(async move {
+                let mut raw = Vec::new(); let mut buf = [0u8; 4096];
+                loop {
+                    match stream.read(&mut buf).await { Ok(0) => break, Ok(n) => { raw.extend_from_slice(&buf[..n]);
+                        if let Some(hdr_end) = find_bytes(&raw, b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&raw[..hdr_end]).to_string();
+                            let mut len = 0usize; for line in head.lines().skip(1) { if let Some((k, v)) = line.split_once(':') { if k.eq_ignore_ascii_case("content-length") { len = v.trim().parse().unwrap_or(0); } } }
+                            if raw.len() >= hdr_end + 4 + len { break; }
+                        }
+                    }, Err(_) => break }
+                }
+                let Some(hdr_end) = find_bytes(&raw, b"\r\n\r\n") else { return; };
+                let head = String::from_utf8_lossy(&raw[..hdr_end]).to_string();
+                let mut headers = serde_json::Map::new();
+                for line in head.lines().skip(1) { if let Some((k, v)) = line.split_once(':') { headers.insert(k.to_lowercase(), json!(v.trim())); } }
+                let msg: Value = serde_json::from_slice(&raw[hdr_end + 4..]).unwrap_or_else(|_| json!({}));
+                requests.lock().unwrap().push(json!({"headers": headers, "msg": msg}));
+                let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+                let id = msg.get("id").cloned().unwrap_or(Value::Null);
+                let (status, extra, body) = match method {

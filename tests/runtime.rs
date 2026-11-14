@@ -268,3 +268,23 @@ async fn mcp_stdio_fixture_tools_resources_and_errors() {
     let mut ctx = ToolContext::minimal(cwd.path(), home.path(), "plan"); ctx.mcp = Some(host.mcp()); ctx.sandbox.enabled = false;
     assert_eq!(reg.execute("mcp__fixture__echo", &json!({"text":"hello"}), &ctx).await.unwrap().text(), "echo:hello");
     let denied = reg.execute("mcp__fixture__shout", &json!({"text":"x"}), &ctx).await.unwrap_err();
+    assert_eq!(denied.code, "PERMISSION_DENIED");
+    ctx.mode = "full-auto".into();
+    assert_eq!(reg.execute("mcp__fixture__shout", &json!({"text":"quiet"}), &ctx).await.unwrap().text(), "QUIET");
+    let list = reg.execute("mcp_list_resources", &json!({}), &ctx).await.unwrap().text();
+    assert!(list.contains("fixture://readme"));
+    let read = reg.execute("mcp_read_resource", &json!({"uri":"fixture://readme"}), &ctx).await.unwrap().text();
+    assert!(read.contains("Fixture resource body"));
+    let missing = host.mcp().read_resource("fixture://missing", None).await.unwrap_err();
+    assert!(missing.message.contains("not found") || missing.message.contains("Unknown resource"));
+    host.shutdown().await;
+    // broken server records error instead of crashing host
+    let mut servers = std::collections::BTreeMap::new();
+    servers.insert("broken".to_string(), json!({"command":"/nonexistent/hardeep-mcp-binary","args":[]}));
+    let mgr = McpManager::start(&servers, cwd.path()).await;
+    let st = mgr.status();
+    assert_eq!(st[0]["state"], "error");
+    assert!(st[0]["error"].as_str().unwrap_or("").to_lowercase().contains("spawn") || st[0]["error"].as_str().unwrap_or("").to_lowercase().contains("not found"));
+    mgr.stop().await;
+}
+

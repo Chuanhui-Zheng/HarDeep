@@ -244,3 +244,27 @@ fn extension_sources_packages_prompts_themes() {
     uninstall_package(home.path(), &serde_json::to_value(&record).unwrap()).unwrap();
 }
 
+fn fixture_bin() -> String { env!("CARGO_BIN_EXE_hardeep").to_string() }
+
+#[tokio::test]
+async fn mcp_stdio_fixture_tools_resources_and_errors() {
+    let home = TempDir::new().unwrap(); let cwd = TempDir::new().unwrap();
+    let mut cfg = base_config();
+    cfg["mcp"] = json!({"servers": {"fixture": {"command": fixture_bin(), "args": ["__mcp-fixture"]}}});
+    write_json(&home.path().join("config.json"), &cfg);
+    write_json(&home.path().join("auth.json"), &json!({"providers":{"test":{"apiKey":"sk-test"}}}));
+    let host = Host::create(HostOptions { cwd: Some(cwd.path().to_path_buf()), home: Some(home.path().to_path_buf()), trusted: Some(true), ..Default::default() }).await.unwrap();
+    let status = host.mcp().status();
+    assert_eq!(status.len(), 1);
+    assert_eq!(status[0]["name"], "fixture"); assert_eq!(status[0]["state"], "ready", "{}", status[0]);
+    assert_eq!(status[0]["serverInfo"]["name"], "fixture-mcp");
+    assert_eq!(status[0]["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(status[0]["tools"][0]["registeredAs"], "mcp__fixture__echo");
+    assert_eq!(status[0]["resources"][0]["uri"], "fixture://readme");
+    assert_eq!(status[0]["resourceTemplates"][0]["uriTemplate"], "fixture://items/{id}");
+    assert_eq!(status[0]["prompts"][0]["name"], "hello");
+    let reg = host.registry();
+    assert!(reg.names("core").contains(&"mcp__fixture__echo".to_string()));
+    let mut ctx = ToolContext::minimal(cwd.path(), home.path(), "plan"); ctx.mcp = Some(host.mcp()); ctx.sandbox.enabled = false;
+    assert_eq!(reg.execute("mcp__fixture__echo", &json!({"text":"hello"}), &ctx).await.unwrap().text(), "echo:hello");
+    let denied = reg.execute("mcp__fixture__shout", &json!({"text":"x"}), &ctx).await.unwrap_err();

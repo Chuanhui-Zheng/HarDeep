@@ -317,3 +317,33 @@ async fn mcp_streamable_http_transport() {
                 let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
                 let id = msg.get("id").cloned().unwrap_or(Value::Null);
                 let (status, extra, body) = match method {
+                    "initialize" => (200, "mcp-session-id: sess-http-1\r\n", json!({"jsonrpc":"2.0","id":id,"result":{"protocolVersion":"2024-11-05","serverInfo":{"name":"http-fixture"},"capabilities":{"tools":{}}}}).to_string()),
+                    "notifications/initialized" => (202, "", String::new()),
+                    "tools/list" => (200, "", json!({"jsonrpc":"2.0","id":id,"result":{"tools":[{"name":"ping","description":"Ping","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true}}]}}).to_string()),
+                    "tools/call" => (200, "", json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":"pong"}]}}).to_string()),
+                    "resources/list" => (200, "", json!({"jsonrpc":"2.0","id":id,"result":{"resources":[]}}).to_string()),
+                    "resources/templates/list" => (200, "", json!({"jsonrpc":"2.0","id":id,"result":{"resourceTemplates":[]}}).to_string()),
+                    "prompts/list" => (200, "", json!({"jsonrpc":"2.0","id":id,"result":{"prompts":[]}}).to_string()),
+                    _ => (200, "", json!({"jsonrpc":"2.0","id":id,"result":{}}).to_string()),
+                };
+                let resp = format!("HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                let _ = stream.write_all(resp.as_bytes()).await; let _ = stream.flush().await;
+            });
+        }
+    });
+    let url = format!("http://127.0.0.1:{}/mcp", addr.port());
+    let mut servers = std::collections::BTreeMap::new();
+    servers.insert("remote".to_string(), json!({"url": url, "headers": {"x-test": "yes"}}));
+    let mgr = McpManager::start(&servers, std::env::temp_dir().as_path()).await;
+    let status = mgr.status();
+    assert_eq!(status[0]["state"], "ready", "{}", status[0]);
+    assert_eq!(status[0]["transport"], "http");
+    assert_eq!(status[0]["tools"][0]["name"], "ping");
+    assert_eq!(mgr.call_tool("remote", "ping", json!({})).await.unwrap(), "pong");
+    let reqs = requests.lock().unwrap().clone();
+    assert_eq!(reqs[0]["msg"]["method"], "initialize");
+    assert_eq!(reqs[0]["headers"]["x-test"], "yes");
+    assert!(reqs.iter().any(|r| r["headers"]["mcp-session-id"] == "sess-http-1"));
+    mgr.stop().await;
+}
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> { haystack.windows(needle.len()).position(|w| w == needle) }

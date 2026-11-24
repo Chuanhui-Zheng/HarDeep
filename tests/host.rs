@@ -21,3 +21,46 @@ fn provider_config() -> Value {
 
 #[tokio::test]
 async fn fresh_config_never_injects_a_provider_or_model() {
+    let cfg = normalize_config(&json!({}));
+    assert!(cfg.providers.is_empty()); assert_eq!(cfg.provider, ""); assert_eq!(cfg.model, "");
+    assert!(resolve_selection(&cfg, None, None, None, None).is_none());
+    assert!(enabled_model_entries(&cfg).is_empty());
+    let (host, _home, _cwd) = setup_host(None, &[], false, HostOptions::default()).await;
+    assert!(host.selection().is_none()); assert!(host.client().is_none());
+    assert!(host.config().providers.is_empty());
+    assert_eq!(host.new_session(None).await.err().unwrap().code, "NO_PROVIDER");
+    let bp = hardeep::commands::build_blueprint(&host);
+    assert_eq!(bp["provider"]["configured"], false); assert_eq!(bp["provider"]["id"], Value::Null); assert_eq!(bp["models"].as_array().unwrap().len(), 0);
+    let text = hardeep::commands::format_blueprint(&bp);
+    assert!(text.to_lowercase().contains("no provider configured"));
+    let report = hardeep::commands::build_doctor_report(&host, false).await;
+    assert_eq!(report["ok"], false);
+    assert!(report["checks"].as_array().unwrap().iter().any(|c| c["id"] == "provider" && c["status"] == "fail"));
+    assert!(!report["checks"].as_array().unwrap().iter().any(|c| c["detail"].as_str().unwrap_or("").contains("DeepSeek")));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn setup_providers_models_keys_and_removal() {
+    let (host, home, _cwd) = setup_host(None, &[], false, HostOptions::default()).await;
+    assert_eq!(PROVIDER_KINDS, ["auto", "openai-compatible", "anthropic-compatible", "deepseek", "gemini"]);
+    let sel = host.save_setup("deepseek", "deepseek", "https://api.deepseek.com/", "sk-saved-secret-1234", &["deepseek-flash".into(), "deepseek-v4-pro".into()], Some("deepseek-v4-pro"), Some("high"), None, None).await.unwrap();
+    assert_eq!((sel.provider.as_str(), sel.provider_kind.as_str(), sel.model.as_str(), sel.effort.as_str()), ("deepseek", "deepseek", "deepseek-v4-pro", "high"));
+    assert_eq!(host.resolve_key("deepseek"), "sk-saved-secret-1234");
+    assert_eq!(host.store.list(false, Some(&host.cwd), None).unwrap().len(), 0);
+    let auth: Value = serde_json::from_str(&fs::read_to_string(home.path().join("auth.json")).unwrap()).unwrap();
+    assert_eq!(auth["providers"]["deepseek"]["apiKey"], "sk-saved-secret-1234");
+    let cfg: Value = serde_json::from_str(&fs::read_to_string(home.path().join("config.json")).unwrap()).unwrap();
+    assert_eq!(cfg["providers"]["deepseek"]["baseUrl"], "https://api.deepseek.com");
+    assert_eq!(cfg["providers"]["deepseek"]["models"], json!(["deepseek-flash", "deepseek-v4-pro"]));
+    assert_eq!(cfg["providers"].as_object().unwrap().keys().collect::<Vec<_>>(), vec!["deepseek"]);
+    host.update_provider("claude", Some("anthropic-compatible"), None, Some("https://api.anthropic.com"), Some("ak-test-1234"), false, None, Some(vec!["claude-sonnet-4-5".into()]), None).await.unwrap();
+    let mut keys: Vec<String> = host.config().providers.keys().cloned().collect(); keys.sort();
+    assert_eq!(keys, vec!["claude", "deepseek"]);
+    assert_eq!(host.config().providers["claude"].label, "Anthropic-compatible");
+    let rt = host.new_session(None).await.unwrap();
+    { let mut r = rt.lock().await; r.set_model(Some("claude"), Some("claude-sonnet-4-5"), Some("high")).await.unwrap(); assert_eq!(r.meta.provider, "claude"); assert_eq!(r.selection.as_ref().unwrap().provider_kind, "anthropic-compatible"); }
+    host.set_model_config("claude", "claude-sonnet-4-5", "high").unwrap();
+    assert_eq!(host.config().model, "claude-sonnet-4-5");
+    host.remove_provider("claude").await.unwrap();
+    assert_eq!(host.config().provider, "deepseek"); assert_eq!(host.config().model, "deepseek-flash"); assert_eq!(host.resolve_key("claude"), "");

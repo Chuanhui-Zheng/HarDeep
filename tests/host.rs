@@ -64,3 +64,20 @@ async fn setup_providers_models_keys_and_removal() {
     assert_eq!(host.config().model, "claude-sonnet-4-5");
     host.remove_provider("claude").await.unwrap();
     assert_eq!(host.config().provider, "deepseek"); assert_eq!(host.config().model, "deepseek-flash"); assert_eq!(host.resolve_key("claude"), "");
+    host.remove_provider("deepseek").await.unwrap();
+    assert!(host.config().providers.is_empty()); assert!(host.selection().is_none());
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn key_precedence_and_overrides() {
+    let (host, home, _cwd) = setup_host(Some(provider_config()), &[], true, HostOptions { api_key: Some("flag-key".into()), provider: Some("p".into()), ..Default::default() }).await;
+    fs::write(home.path().join("auth.json"), json!({"providers":{"p":{"apiKey":"auth-key"}}}).to_string()).unwrap();
+    assert_eq!(host.resolve_key("p"), "flag-key");
+    host.shutdown().await;
+    let (host, home, _cwd) = setup_host(Some(provider_config()), &[], true, HostOptions::default()).await;
+    fs::write(home.path().join("auth.json"), json!({"providers":{"p":{"apiKey":"auth-key"}}}).to_string()).unwrap();
+    assert_eq!(host.resolve_key("p"), "auth-key");
+    host.shutdown().await;
+    let mut env = BTreeMap::new(); env.insert("HARDEEP_P_API_KEY".to_string(), "env-key".to_string());
+    let (host, _home, _cwd) = setup_host(Some(provider_config()), &[], true, HostOptions { env: Some(env), ..Default::default() }).await;

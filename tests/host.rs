@@ -81,3 +81,32 @@ async fn key_precedence_and_overrides() {
     host.shutdown().await;
     let mut env = BTreeMap::new(); env.insert("HARDEEP_P_API_KEY".to_string(), "env-key".to_string());
     let (host, _home, _cwd) = setup_host(Some(provider_config()), &[], true, HostOptions { env: Some(env), ..Default::default() }).await;
+    assert_eq!(host.resolve_key("p"), "env-key");
+    host.shutdown().await;
+    // overrides derive provider without inventing a default vendor
+    let empty = normalize_config(&json!({}));
+    assert!(empty.providers.is_empty());
+    let (host, _home, _cwd) = setup_host(None, &[], true, HostOptions { provider: Some("lab".into()), model: Some("model-x".into()), base_url: Some("http://localhost:8080/v1".into()), kind: Some("openai-compatible".into()), ..Default::default() }).await;
+    assert_eq!(host.config().provider, "lab"); assert_eq!(host.config().model, "model-x");
+    assert_eq!(host.config().providers["lab"].base_url, "http://localhost:8080/v1");
+    assert_eq!(host.config().providers["lab"].kind, "openai-compatible");
+    host.shutdown().await;
+    let existing = normalize_config(&json!({"providers":{"deepseek":{}}})).providers;
+    assert_eq!(derive_provider_id("https://api.deepseek.com", "deepseek", &BTreeMap::new()), "deepseek");
+    assert_eq!(derive_provider_id("https://api.deepseek.com", "deepseek", &existing), "deepseek2");
+}
+
+#[tokio::test]
+async fn host_wiring_trust_memory_goals_compact_workflows() {
+    let (host, _home, cwd) = setup_host(Some(provider_config()), &[("HARDEEP.md", "project rule")], false, HostOptions::default()).await;
+    assert!(!host.trusted());
+    assert!(host.mcp().status().is_empty());
+    assert!(host.selection().is_some());
+    host.trust_current_workspace().await.unwrap();
+    assert!(host.trusted());
+    assert!(host.instructions_text.lock().unwrap().contains("project rule"));
+    host.memory.add("prefer small diffs", "project", &[], Some(&cwd.path()), &host.home).unwrap();
+    let entries = host.memory.list(Some(&host.cwd), &host.home, "", true).unwrap();
+    assert_eq!(entries.len(), 1);
+    let rt = host.new_session(None).await.unwrap();
+    let sid = rt.lock().await.id.clone();

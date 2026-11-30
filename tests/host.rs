@@ -110,3 +110,37 @@ async fn host_wiring_trust_memory_goals_compact_workflows() {
     assert_eq!(entries.len(), 1);
     let rt = host.new_session(None).await.unwrap();
     let sid = rt.lock().await.id.clone();
+    let goal = host.goals.set(&sid, "ship it", 0, Some(3)).unwrap();
+    assert_eq!(goal.status, "active");
+    let _ledger = host.compact(&rt).await.unwrap();
+    let workflows = host.workflows.lock().unwrap().list();
+    assert!(workflows.iter().any(|w| w.name == "review"));
+    host.untrust_current_workspace().await.unwrap();
+    assert!(!host.trusted());
+    assert_eq!(rt.lock().await.mode, "plan");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn session_runtime_stale_route_falls_back_and_rebinds() {
+    let home = TempDir::new().unwrap(); let cwd = TempDir::new().unwrap();
+    fs::write(home.path().join("config.json"), serde_json::to_string(&provider_config()).unwrap()).unwrap();
+    fs::write(home.path().join("auth.json"), json!({"providers":{"test":{"apiKey":"sk-test"},"p":{"apiKey":"sk-test"}}}).to_string()).unwrap();
+    let pre = Host::create(HostOptions { cwd: Some(cwd.path().to_path_buf()), home: Some(home.path().to_path_buf()), trusted: Some(true), ..Default::default() }).await.unwrap();
+    let stale = pre.store.create(&cwd.path(), "opencode-console-go", "old-model", "", "max", "plan", "core", json!({"system":"OLD SPINE"}), None, None, None, 0).unwrap();
+    pre.shutdown().await;
+    // switch config to p/m while session still points at removed provider
+    let mut cfg = provider_config(); cfg["provider"] = json!("p"); cfg["model"] = json!("m");
+    fs::write(home.path().join("config.json"), serde_json::to_string(&cfg).unwrap()).unwrap();
+    let host = Host::create(HostOptions { cwd: Some(cwd.path().to_path_buf()), home: Some(home.path().to_path_buf()), trusted: Some(true), ..Default::default() }).await.unwrap();
+    let rt = host.resume_session(Some(&stale.id), false).await.unwrap();
+    let r = rt.lock().await;
+    assert_eq!(r.selection.as_ref().unwrap().provider, "p");
+    assert_eq!(r.selection.as_ref().unwrap().model, "m");
+    assert_eq!(r.meta.provider, "p"); assert_eq!(r.meta.model, "m");
+    assert!(r.client.is_some());
+    drop(r);
+    let loaded = host.store.load(&stale.id).unwrap();
+    assert_eq!(loaded.meta.provider, "p"); assert_eq!(loaded.meta.model, "m");
+    host.shutdown().await;
+}

@@ -33,3 +33,17 @@ fn permissions_matrix_modes_and_rules() {
     ]);
     assert_eq!(decide_policy("suggest", "exec", "bash", &json!({"command":"git status"}), &rules).decision, "allow");
     assert_eq!(decide_policy("suggest", "exec", "bash", &json!({"command":"git push origin"}), &rules).decision, "deny");
+    assert_eq!(decide_policy("suggest", "exec", "bash", &json!({"command":"rm -rf x"}), &rules).decision, "ask");
+    assert_eq!(cycle_mode("plan", false), "suggest");
+    assert_eq!(cycle_mode("full-auto", false), "plan");
+    assert_eq!(cycle_mode("auto-edit", true), "suggest");
+    assert_eq!(tool_target("bash", &json!({"command":"echo hi"})), "echo hi");
+}
+
+#[test]
+fn sandbox_profile_and_command_wrapping() {
+    let cwd = Path::new("/tmp/work");
+    let profile = build_seatbelt_profile(cwd, false, &[]);
+    assert!(profile.contains("deny network*") || profile.contains("allow default"));
+    let spec = build_sandboxed_command("echo hi", cwd, &SandboxConfig { enabled: true, network: false, writable_paths: vec![] });
+    if spec.backend == "seatbelt" { assert!(spec.file.ends_with("sandbox-exec")); assert!(spec.args.iter().any(|a| a.contains("deny network*"))); }

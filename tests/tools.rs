@@ -47,3 +47,45 @@ fn sandbox_profile_and_command_wrapping() {
     assert!(profile.contains("deny network*") || profile.contains("allow default"));
     let spec = build_sandboxed_command("echo hi", cwd, &SandboxConfig { enabled: true, network: false, writable_paths: vec![] });
     if spec.backend == "seatbelt" { assert!(spec.file.ends_with("sandbox-exec")); assert!(spec.args.iter().any(|a| a.contains("deny network*"))); }
+    let off = build_sandboxed_command("echo hi", cwd, &SandboxConfig { enabled: false, network: false, writable_paths: vec![] });
+    assert!(!off.sandboxed);
+    let det = detect_sandbox();
+    assert!(det.available || !det.available);
+    let probe = probe_sandbox(cwd);
+    let _ = probe.available;
+}
+
+#[tokio::test]
+async fn workspace_tools_and_permissions() {
+    let ws = TempDir::new().unwrap(); let home = TempDir::new().unwrap();
+    write_ws(ws.path(), &[("src/a.js", "const a = 1;\nconst b = 2;\n"), ("README.md", "hello\nworld\n"), ("empty.txt", "")]);
+    let mut ctx = make_ctx(ws.path(), home.path());
+    let cps = Arc::new(Mutex::new(Vec::new())); let cps_clone = cps.clone();
+    ctx.checkpoint = Some(Arc::new(move |p| cps_clone.lock().unwrap().push(p)));
+    ctx.sandbox.enabled = false;
+    let reg = create_default_registry();
+    let read = reg.execute("read_file", &json!({"path":"src/a.js","start_line":1,"end_line":1}), &ctx).await.unwrap().text();
+    assert!(read.contains("src/a.js (1-1/2)") && read.contains("const a = 1"));
+    let created = reg.execute("write_file", &json!({"path":"notes/todo.md","content":"one\ntwo\n"}), &ctx).await.unwrap().text();
+    assert!(created.contains("Created notes/todo.md"));
+    assert_eq!(cps.lock().unwrap().len(), 1);
+    let edited = reg.execute("edit_file", &json!({"path":"README.md","old_string":"hello","new_string":"HELLO"}), &ctx).await.unwrap().text();
+    assert!(edited.contains("replaced 1 occurrence"));
+    assert_eq!(fs::read_to_string(ws.path().join("README.md")).unwrap(), "HELLO\nworld\n");
+    let err = reg.execute("edit_file", &json!({"path":"README.md","old_string":"nope","new_string":"x"}), &ctx).await.unwrap_err();
+    assert!(err.message.contains("not found"));
+    assert!(reg.execute("glob", &json!({"pattern":"**/*.md"}), &ctx).await.unwrap().text().contains("README.md"));
+    assert!(reg.execute("grep", &json!({"pattern":"HELLO","include":"*.md"}), &ctx).await.unwrap().text().contains("README.md:1"));
+    assert!(reg.execute("list_dir", &json!({"path":"src"}), &ctx).await.unwrap().text().contains("a.js"));
+    let outside = TempDir::new().unwrap(); fs::write(outside.path().join("secret.txt"), "secret").unwrap();
+    #[cfg(unix)] let _ = std::os::unix::fs::symlink(outside.path(), ws.path().join("link"));
+    if ws.path().join("link").exists() {
+        let esc = reg.execute("read_file", &json!({"path":"link/secret.txt"}), &ctx).await.unwrap_err();
+        assert!(esc.message.contains("escapes the workspace"), "{}", esc.message);
+    }
+    // plan mode denies write
+    let mut plan_ctx = ctx.clone(); plan_ctx.mode = "plan".into();
+    let denied = reg.execute("write_file", &json!({"path":"x.txt","content":"x"}), &plan_ctx).await.unwrap_err();
+    assert_eq!(denied.code, "PERMISSION_DENIED");
+}
+

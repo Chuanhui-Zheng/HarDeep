@@ -89,3 +89,45 @@ async fn workspace_tools_and_permissions() {
     assert_eq!(denied.code, "PERMISSION_DENIED");
 }
 
+#[tokio::test]
+async fn bash_background_tasks_and_task_tools() {
+    let ws = TempDir::new().unwrap(); let home = TempDir::new().unwrap();
+    let mut ctx = make_ctx(ws.path(), home.path());
+    ctx.mode = "full-auto".into();
+    let reg = create_default_registry();
+    let out = reg.execute("bash", &json!({"command":"printf \"hi\\n\""}), &ctx).await.unwrap().text();
+    assert!(out.contains("hi") && out.contains("exit 0"), "{out}");
+    let started = reg.execute("bash", &json!({"command":"for i in 1 2 3; do echo line-$i; done","background":true,"label":"loop"}), &ctx).await.unwrap().text();
+    assert!(started.contains("Started background task"), "{started}");
+    let id = regex::Regex::new(r"task_\d+").unwrap().find(&started).unwrap().as_str().to_string();
+    let task_out = reg.execute("task_output", &json!({"task_id":id,"wait_ms":5000}), &ctx).await.unwrap().text();
+    assert!(task_out.contains("line-3"), "{task_out}");
+    let stopped = reg.execute("task_stop", &json!({"task_id":id}), &ctx).await.unwrap().text();
+    assert!(stopped.contains("already") || stopped.contains("SIGTERM"));
+    assert!(reg.execute("bash", &json!({"command":""}), &ctx).await.is_err());
+}
+
+#[test]
+fn html_to_text_and_ssrf_guards() {
+    let text = html_to_text("<h1>Title</h1><script>bad()</script><p>Hello &amp; bye</p>");
+    assert!(text.contains("Title") && text.contains("Hello & bye") && !text.contains("bad()"));
+    assert!(is_blocked_hostname("localhost"));
+    assert!(is_blocked_hostname("foo.local"));
+    assert!(is_blocked_hostname("metadata.google.internal"));
+    assert!(!is_blocked_hostname("example.com"));
+    assert!(is_private_ip("127.0.0.1".parse().unwrap()));
+    assert!(is_private_ip("10.0.0.5".parse().unwrap()));
+    assert!(!is_private_ip("93.184.216.34".parse().unwrap()));
+}
+
+#[tokio::test]
+async fn plan_memory_evidence_and_registry_tools() {
+    let ws = TempDir::new().unwrap(); let home = TempDir::new().unwrap();
+    let ctx = make_ctx(ws.path(), home.path());
+    let reg = create_default_registry();
+    let core = reg.names("core"); let all = reg.names("all");
+    for name in ["read_file","write_file","edit_file","glob","grep","bash","task_output","task_stop","evidence_recall","update_plan","memory_write","read_image","ocr_document","agent","mcp_list_resources","mcp_read_resource"] {
+        assert!(core.contains(&name.to_string()), "{name} should be in core");
+    }
+    for removed in ["git_diff","git_status","apply_edits","delete_file","move_file"] {
+        assert!(!all.contains(&removed.to_string()), "{removed} should be removed");

@@ -131,3 +131,29 @@ async fn plan_memory_evidence_and_registry_tools() {
     }
     for removed in ["git_diff","git_status","apply_edits","delete_file","move_file"] {
         assert!(!all.contains(&removed.to_string()), "{removed} should be removed");
+    }
+    let plan_out = reg.execute("update_plan", &json!({"items":[{"step":"read code","status":"completed"},{"step":"patch it","status":"in_progress"}]}), &ctx).await.unwrap().text();
+    assert!(plan_out.contains("Plan saved") && ctx.plan.lock().unwrap().len() == 2);
+    let cached = ctx.evidence.put("line1\nFAIL here\nline3", Some("bash"));
+    let recalled = reg.execute("evidence_recall", &json!({"id":cached.id,"query":"FAIL"}), &ctx).await.unwrap().text();
+    assert!(recalled.contains("FAIL here"));
+    let remembered = reg.execute("memory_write", &json!({"content":"Use tabs in this repo","scope":"project"}), &ctx).await.unwrap().text();
+    assert!(remembered.contains("Remembered mem_"));
+    let listed = reg.execute("memory_read", &json!({}), &ctx).await.unwrap().text();
+    assert!(listed.contains("Use tabs in this repo"));
+    // multimodal image
+    let png = base64::engine::general_purpose::STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=").unwrap();
+    fs::write(ws.path().join("pixel.png"), &png).unwrap();
+    assert_eq!(detect_image_mime(&png, "pixel.png"), Some("image/png"));
+    let loaded = reg.execute("read_image", &json!({"path":"pixel.png","question":"what is this?"}), &ctx).await.unwrap();
+    match loaded { ToolOutput::Multimodal { text, images, .. } => { assert!(text.contains("pixel.png · image/png")); assert_eq!(images.len(), 1); assert!(images[0].starts_with("data:image/png;base64,")); }, _ => panic!("expected multimodal") }
+    assert!(reg.execute("read_image", &json!({"path":"pixel.png","question":"x"}), &ctx).await.is_ok());
+    fs::write(ws.path().join("note.txt"), "HarDeep OCR plain text\nline two\n").unwrap();
+    // read_image rejects plain text
+    assert!(reg.execute("read_image", &json!({"path":"note.txt"}), &ctx).await.is_err());
+    let ocr = reg.execute("ocr_document", &json!({"path":"note.txt"}), &ctx).await.unwrap().text();
+    assert!(ocr.contains("HarDeep OCR plain text"));
+    // unknown tool
+    assert!(reg.execute("nope", &json!({}), &ctx).await.is_err());
+}
+

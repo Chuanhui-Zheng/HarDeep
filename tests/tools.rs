@@ -157,3 +157,18 @@ async fn plan_memory_evidence_and_registry_tools() {
     assert!(reg.execute("nope", &json!({}), &ctx).await.is_err());
 }
 
+#[tokio::test]
+async fn ocr_macos_vision_recognizes_sample_when_available() {
+    if !cfg!(target_os = "macos") { return; }
+    let swift = std::process::Command::new("swift").arg("--version").output();
+    if swift.map(|o| !o.status.success()).unwrap_or(true) { return; }
+    let ws = TempDir::new().unwrap(); let home = TempDir::new().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ocr-sample.png");
+    fs::copy(&fixture, ws.path().join("ocr-sample.png")).unwrap();
+    let ctx = make_ctx(ws.path(), home.path());
+    let reg = create_default_registry();
+    let out = reg.execute("ocr_document", &json!({"path":"ocr-sample.png"}), &ctx).await.unwrap().text();
+    assert!(out.contains("macOS Vision"), "{out}");
+    assert!(out.contains("HARDEEP OCR TEST 42"), "{out}");
+    assert!(out.contains("CONTEXT TIDE"), "{out}");
+}

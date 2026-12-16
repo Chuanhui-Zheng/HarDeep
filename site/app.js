@@ -76,3 +76,27 @@
     });
   }
 
+  // Install tabs
+  const INSTALL = {
+    npm: {
+      code: 'npm install -g github:Chuanhui-Zheng/HarDeep',
+      note: 'The npm package is a thin installer and launcher: it shows a styled HarDeep installation panel, fetches or builds the native Rust binary for your platform, and links the <code>hardeep</code> and <code>hd</code> commands. HarDeep itself runs as a single Rust binary with no Node.js runtime dependency.',
+    },
+    shell: {
+      code: 'curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh',
+      note: 'A readable POSIX shell installer that downloads the v0.9.0 release binary for your platform, or falls back to <code>cargo install --git</code>. Inspect <code>site/install.sh</code> before piping it.',
+    },
+    cargo: {
+      code: 'cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.0 --locked',
+      note: 'Build and install the pure-Rust <code>hardeep</code> binary directly with Cargo. Requires a Rust toolchain; the crate has no JS runtime and no vendored application code.',
+    },
+  };
+  const installTabs = $$('.install-tab');
+  const installCode = $('#installCode');
+  const installNote = $('#installNote');
+  function selectInstall(key, focus = false) {
+    const item = INSTALL[key];
+    if (!item || !installCode) return;
+    installTabs.forEach((tab) => tab.setAttribute('aria-selected', String(tab.dataset.install === key)));
+    installCode.textContent = item.code;
+    if (installNote) installNote.innerHTML = item.note;

@@ -100,3 +100,20 @@
     installTabs.forEach((tab) => tab.setAttribute('aria-selected', String(tab.dataset.install === key)));
     installCode.textContent = item.code;
     if (installNote) installNote.innerHTML = item.note;
+    if (focus) { const active = installTabs.find((tab) => tab.dataset.install === key); if (active) active.focus(); }
+  }
+  installTabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => selectInstall(tab.dataset.install));
+    tab.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      event.preventDefault();
+      const next = installTabs[(index + (event.key === 'ArrowRight' ? 1 : -1) + installTabs.length) % installTabs.length];
+      selectInstall(next.dataset.install, true);
+    });
+  });
+
+  // Slide deck: one section per viewport, fixed header, rail dots + keyboard paging.
+  const slides = $$('.deck > .slide');
+  if (slides.length) {
+    document.documentElement.classList.add('deck-mode');
+    const rail = $('#deckRail');

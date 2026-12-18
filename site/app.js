@@ -117,3 +117,24 @@
   if (slides.length) {
     document.documentElement.classList.add('deck-mode');
     const rail = $('#deckRail');
+    const dots = [];
+    const goTo = (index) => {
+      const target = slides[Math.max(0, Math.min(slides.length - 1, index))];
+      if (!target) return;
+      const top = target.getBoundingClientRect().top + window.scrollY;
+      window.scrollTo({ top, behavior: reduceMotion ? 'auto' : 'smooth' });
+      if (history.replaceState) history.replaceState(null, '', `#${target.id}`);
+    };
+    if (rail) {
+      slides.forEach((slide, index) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'deck-dot';
+        button.setAttribute('aria-label', `Go to ${slide.dataset.slide || slide.id}`);
+        button.title = slide.dataset.slide || slide.id;
+        button.addEventListener('click', () => goTo(index));
+        rail.appendChild(button);
+        dots.push(button);
+      });
+    }
+    const setActive = (index) => {

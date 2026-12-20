@@ -138,3 +138,42 @@
       });
     }
     const setActive = (index) => {
+      dots.forEach((dot, i) => {
+        dot.classList.toggle('active', i === index);
+        if (i === index) dot.setAttribute('aria-current', 'true'); else dot.removeAttribute('aria-current');
+      });
+    };
+    setActive(0);
+    if ('IntersectionObserver' in window) {
+      const slideObserver = new IntersectionObserver((entries) => {
+        let best = null;
+        entries.forEach((entry) => { if (entry.isIntersecting && (!best || entry.intersectionRatio > best.intersectionRatio)) best = entry; });
+        if (best) setActive(slides.indexOf(best.target));
+      }, { rootMargin: '-45% 0px -45% 0px', threshold: [0, 0.25, 0.5, 0.75, 1] });
+      slides.forEach((slide) => slideObserver.observe(slide));
+    }
+    const currentIndex = () => {
+      const marker = window.scrollY + window.innerHeight * 0.35;
+      let index = 0;
+      slides.forEach((slide, i) => {
+        const top = slide.getBoundingClientRect().top + window.scrollY;
+        if (top <= marker) index = i;
+      });
+      return index;
+    };
+    document.addEventListener('keydown', (event) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      const tag = (event.target && event.target.tagName) || '';
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+      if (event.key === 'ArrowDown' || event.key === 'PageDown' || (event.key === ' ' && !event.shiftKey)) {
+        if (event.key === ' ' && tag === 'BUTTON') return;
+        event.preventDefault();
+        goTo(currentIndex() + 1);
+      } else if (event.key === 'ArrowUp' || event.key === 'PageUp' || (event.key === ' ' && event.shiftKey)) {
+        event.preventDefault();
+        goTo(currentIndex() - 1);
+      } else if (event.key === 'Home') { event.preventDefault(); goTo(0); }
+      else if (event.key === 'End') { event.preventDefault(); goTo(slides.length - 1); }
+    });
+  }
+})();

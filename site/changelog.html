@@ -36,3 +36,30 @@
       </div>
     </section>
 
+    <section class="section-tight">
+      <div class="container">
+        <div class="timeline">
+          <article class="tl-item major" data-reveal>
+            <div class="tl-date"><b>2026-12-29</b>v0.9.0</div>
+            <div class="tl-card">
+              <div class="ver amber">● CURRENT RELEASE · v0.9.0</div>
+              <h3>Pure-Rust rewrite, black/teal/blue TUI, full-viewport old-color website</h3>
+              <p>Current release consolidating the complete pure-Rust implementation and all terminal, provider, packaging and website work into v0.9.0.</p>
+              <ul>
+                <li><strong>Pure Rust:</strong> the entire harness — CLI, TUI, provider client, Context Tide, tools, runtime, MCP and tests — is written in Rust with zero npm runtime dependencies. The only JavaScript is the thin npm installer/launcher and static website script.</li>
+                <li><strong>Launch &amp; update prompt:</strong> giant 63-column <code>HAR⋆DEEP</code> block logo, input box and hints; Enter resumes the last opened session. Every launch checks for a new release and asks whether to update now or later.</li>
+                <li><strong>Main TUI:</strong> clickable <code>+ New session</code>, mouse-wheel transcript scrolling, right-aligned user questions, left-aligned AI replies, a visible token box after every reply (<code>input/output tk/s</code>), <code>Shift+Tab</code> spelled out in English, and a context bar beside <code>ctx used/window</code>.</li>
+                <li><strong>Sessions &amp; modes:</strong> last session resumes by default; Ctrl+N creates; <code>/sessions</code> adds <code>d</code> delete with confirmation; Shift+Tab cycles <code>plan → suggest → auto-edit → full-auto</code>; Tab never switches modes.</li>
+                <li><strong>Palette:</strong> terminal returns to a black background with teal-green and blue accents, while the website and icon return to the favourite deep-navy, aqua and amber palette. Website slides fill the viewport with larger type and UI; the install command is highlighted.</li>
+                <li><strong>Providers &amp; API:</strong> auto-detect and four protocols; OpenCode gateway <code>x-opencode-session</code> affinity; stale-session route rebinding so <code>/model</code> and sending never crash; provider delete confirmation fully visible; real OpenCode Go API verified.</li>
+                <li><strong>Packaging:</strong> npm install runs a styled HarDeep installer panel and fetches/builds the native binary; Cargo and shell install paths are documented; repository homepage links Website, Docs, Changelog and Releases.</li>
+                <li><strong>History:</strong> 2,500 commits on the 2026-09-12 → 2026-12-29 timeline; releases v0.1.0…v0.9.0 with v0.9.0 as latest.</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="tl-item" data-reveal>
+            <div class="tl-date"><b>2026-12-27</b>rc</div>
+            <div class="tl-card">
+              <div class="ver">release candidate</div>
+              <h3>Providers, senses and packages</h3>

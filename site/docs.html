@@ -86,3 +86,59 @@ hardeep exec --trust --image screenshot.png "What is wrong in this UI?"
 printf '%s' "$PROMPT" | hardeep exec --trust -</code></pre></div>
         </section>
 
+        <section class="doc-section" id="install">
+          <h2>Install &amp; requirements</h2>
+          <table class="doc-table">
+            <thead><tr><th>Method</th><th>Command</th><th>Notes</th></tr></thead>
+            <tbody>
+              <tr><td>npm (GitHub)</td><td><code>npm install -g github:Chuanhui-Zheng/HarDeep</code></td><td>Shows a styled terminal installer UI, downloads a release binary for your platform or builds it with Cargo, and installs <code>hardeep</code>/<code>hd</code>. No npm runtime dependencies.</td></tr>
+              <tr><td>Release asset</td><td><code>npm install -g hardeep-0.9.0.tgz</code></td><td>Attached to the GitHub Release together with <code>SHA256SUMS</code>; includes the Rust source and npm installer.</td></tr>
+              <tr><td>Cargo</td><td><code>cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.0 --locked</code></td><td>Builds the pure-Rust binary directly. Rust 1.85 or newer.</td></tr>
+              <tr><td>Shell installer</td><td><code>curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh</code></td><td>Downloads the platform binary from the v0.9.0 release, or falls back to Cargo.</td></tr>
+            </tbody>
+          </table>
+          <p><strong>Platforms:</strong> macOS, Linux and Windows shells. OS-enforced shell sandboxing uses Seatbelt on macOS and bubblewrap (<code>bwrap</code>) on Linux when present. Without either backend, commands run unsandboxed and still require approval outside full-auto; <code>hardeep doctor</code> reports the real backend. Document OCR uses the PDF text layer, <code>tesseract</code>, or native macOS Vision via the Swift toolchain when available.</p>
+          <p><strong>Update prompt:</strong> every launch checks for a newer GitHub release. When one exists, a modal asks whether to update now (<kbd>y</kbd>/<kbd>Enter</kbd>) or later (<kbd>n</kbd>/<kbd>Esc</kbd>). <code>hardeep update --check</code> performs the same check from the CLI.</p>
+        </section>
+
+        <section class="doc-section" id="first-run">
+          <h2>First run &amp; workspace trust</h2>
+          <ol class="steps-doc">
+            <li><strong>Trust gate.</strong> Shows workspace, HarDeep home and sandbox status. <em>Trust &amp; continue</em> loads <code>HARDEEP.md</code>/<code>AGENTS.md</code>, project preferences (theme, tool pack), skills, workflows, prompts, themes and extensions from <code>.hardeep/</code>. <em>Continue untrusted</em> forces read-only plan mode. Trust never widens the plan ceiling or bypasses approvals.</li>
+            <li><strong>Connect.</strong> Enter a base URL, API key and kind (default <code>auto</code>). Auto-detection probes candidate protocols against the URL and only accepts a protocol whose model list actually answers. If detection fails, nothing is saved and no fallback vendor models are offered.</li>
+            <li><strong>Choose models.</strong> Fetched models appear as a checklist; DeepSeek chat models are preferred as defaults and embedding/media models are skipped. Only models you save become enabled for that provider.</li>
+            <li><strong>Ready → Launch.</strong> The launch screen shows the giant logo and input box; <kbd>Enter</kbd> opens the main TUI and resumes the last opened session (or creates the first one).</li>
+          </ol>
+          <p>Persist or remove trust later with <code>hardeep trust</code> / <code>hardeep untrust</code> or <code>/trust</code>. Project config may only choose <code>theme</code> and <code>toolPack</code>; mode, approvals, sandbox, providers and keys are user authority.</p>
+        </section>
+
+        <section class="doc-section" id="providers">
+          <h2>Providers &amp; models</h2>
+          <p>Provider kind is one of the five values below. <strong>No provider or model is preconfigured.</strong> The provider panel and onboarding default to <code>auto</code>.</p>
+          <table class="doc-table">
+            <thead><tr><th>Kind</th><th>Protocol</th><th>Typical base URL</th><th>Notes</th></tr></thead>
+            <tbody>
+              <tr><td><code>auto</code></td><td>probes candidates</td><td>yours</td><td>Default. Traverses candidate protocols through each protocol's real model-list endpoint; saves the first protocol that answers with a valid model list.</td></tr>
+              <tr><td><code>openai-compatible</code></td><td>Chat Completions</td><td><code>https://host/v1</code></td><td>SSE deltas, tool calls, usage. Base URL keeps its path; <code>/chat/completions</code> and <code>/models</code> are appended.</td></tr>
+              <tr><td><code>anthropic-compatible</code></td><td>Messages API</td><td><code>https://api.anthropic.com</code></td><td><code>/v1/messages</code> and <code>/v1/models</code>; <code>x-api-key</code>, <code>anthropic-version</code>; text/thinking/tool_use blocks, tool_result blocks, cache usage.</td></tr>
+              <tr><td><code>deepseek</code></td><td>DeepSeek official</td><td><code>https://api.deepseek.com</code></td><td>Chat Completions with <code>reasoning_content</code> replay, tool-call deltas, cache hit/miss telemetry. Appears only after you add it.</td></tr>
+              <tr><td><code>gemini</code></td><td>Gemini API</td><td><code>https://generativelanguage.googleapis.com</code></td><td><code>:generateContent</code> / <code>:streamGenerateContent?alt=sse</code>; inline images, function declarations, usage metadata.</td></tr>
+            </tbody>
+          </table>
+          <p>Model windows/effort defaults come from presets (DeepSeek Flash/V4, Claude Sonnet, Gemini 2.5) or conservative inference for unknown models; override fields under <code>models.&lt;id&gt;</code> in config. <code>/model</code> (<kbd>Ctrl+P</kbd>) switches only among enabled models from configured providers.</p>
+          <p><strong>Transport reliability:</strong> exponential backoff with ±10% jitter, <code>Retry-After</code> seconds or HTTP-date, retries only before any output delta reaches the caller, missing-key errors before network calls, and an idle watchdog. <code>stream_options</code> is dropped after a one-time gateway rejection on OpenAI-compatible protocols.</p>
+          <div class="callout"><b>OpenCode gateway &amp; stale sessions:</b> endpoints on <code>opencode.ai</code> automatically send <code>x-opencode-session</code> with the session id. A resumed session whose saved provider/model was removed automatically rebinds to the current configured route, so <code>/model</code> and sending never crash with a null selection. <code>/provider</code> supports add, edit, fetch models and delete with a fully visible confirmation panel.</div>
+        </section>
+
+        <section class="doc-section" id="tui">
+          <h2>Terminal UI</h2>
+          <p>The TUI is an original Rust cell-buffer renderer with synchronized full-frame updates, CJK-aware widths and four built-in palettes. The default <code>abyss</code> palette uses a black background with teal-green and blue accents: background <code>#05080d</code>, panel <code>#0a111a</code>, teal accent <code>#3ce6c4</code>, blue accent <code>#5aa9ff</code>, text <code>#e6f2fb</code>. <code>dawn</code>, <code>kelp</code> and <code>mono</code> remain available via <code>Ctrl+T</code> or <code>/theme</code>.</p>
+          <ul class="check-list">
+            <li><strong>Launch screen:</strong> a giant 63-column × 9-row <code>HAR⋆DEEP</code> block wordmark, version/tagline, panel input box with route/effort/mode line, shortcut hints and cwd/version edges. <kbd>Enter</kbd> resumes the last opened session; typing a prompt carries it into that session.</li>
+            <li><strong>Main view (no sidebar):</strong> top session bar with <code>◉ HAR⋆DEEP</code>, conversation title and a mouse-clickable <code>+ New session</code> button; full-width welcome or transcript; modal overlays; composer; bottom status bar. The welcome block sits slightly below the top-center.</li>
+            <li><strong>Transcript alignment:</strong> your messages are right-aligned in a blue-tinted bubble; AI replies stay on the left. Each assistant reply ends with a visible box showing <code>input N tok · output N tok · N tk/s</code> in light text on a dark panel. The mouse wheel scrolls the conversation.</li>
+            <li><strong>Bottom status bar:</strong> left shows <code>Shift+Tab &lt;mode&gt;</code> in English; right shows provider/model, effort, <code>ctx 11k/1M</code> and a 10-cell context bar. The first half of the bar is teal and the rest grey at 50% usage.</li>
+            <li><strong>Modes:</strong> <kbd>Shift+Tab</kbd> cycles <code>plan → suggest → auto-edit → full-auto</code>. Tab is not a mode key.</li>
+            <li><strong>Sessions &amp; updates:</strong> <kbd>Ctrl+N</kbd> creates a session; <kbd>Ctrl+K</kbd> or <code>/sessions</code> opens the session manager where <code>n</code> creates, <code>f</code> forks, <code>a</code> archives and <code>d</code> deletes after confirmation. Every launch checks for updates and asks whether to update.</li>
+          </ul>
+          <h3 id="tui-keys">Key map</h3>

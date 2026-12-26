@@ -223,3 +223,23 @@
         <div class="review-grid">
           <a class="review-card" href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/kernel-reviews/03-context.md" target="_blank" rel="noopener">
             <div class="rev-k">Review 03 · Context</div><h3>Long-context compaction</h3><p>DeepSeek Harness uses deterministic checkpoints and overflow-driven pruning. HarDeep's answer: evaporate before folding, hold while the prefix is warm, and append chronicles instead of moving a baseline.</p><div class="rev-tags"><span>evidence capsules</span><span>warm-prefix hold</span><span>append-only folds</span></div>
+            <span class="rev-link">Read the review ↗</span>
+          </a>
+          <a class="review-card" href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/kernel-reviews/02-provider.md" target="_blank" rel="noopener">
+            <div class="rev-k">Review 02 · Provider</div><h3>SSE, retries and summary cache</h3><p>Retry only before output exists, never replay a partial stream, and make summary work content-addressed. Hardened after comparison: CRLF handling, abort-before-retry, idle teardown and stream_options fallback.</p><div class="rev-tags"><span>SSE parsing</span><span>retry budgets</span><span>summary cache</span></div>
+            <span class="rev-link">Read the review ↗</span>
+          </a>
+          <a class="review-card" href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/kernel-reviews/06-tui.md" target="_blank" rel="noopener">
+            <div class="rev-k">Review 06 · TUI</div><h3>Pure-Rust interface, clear layout</h3><p>Original cell-buffer renderer: a launch screen with a giant HAR⋆DEEP block logo, full-width main view, clickable New session, mouse-wheel scrolling, right-aligned user messages, per-reply token boxes, context bar and black/ember palette.</p><div class="rev-tags"><span>token stats box</span><span>context bar</span><span>mouse + sessions</span></div>
+            <span class="rev-link">Read the review ↗</span>
+          </a>
+        </div>
+        <p class="center-note">All six reviews live in <code>docs/kernel-reviews/</code>. We compare with DeepSeek Harness only.</p>
+      </div>
+    </section>
+
+    <section class="slide section-alt" id="install" data-slide="Install">
+      <div class="container">
+        <div class="section-head center compact-head">
+          <div class="eyebrow">Three ways in · pure Rust native binary</div>
+          <h2>Install HarDeep. No runtime dependencies.</h2>

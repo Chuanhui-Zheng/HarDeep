@@ -196,3 +196,19 @@ hardeep prompt review src/lib.rs</code></pre></div>
           <p>Install local directories, npm specs or git specs under <code>~/.hardeep/packages</code> and record them in <code>config.extensions.packages</code>. Packages can declare a <code>pi</code> or <code>hardeep</code> manifest with <code>extensions</code>, <code>prompts</code>, <code>themes</code>, <code>skills</code> and <code>mcpServers</code>, or use conventional directories. Markdown prompts support <code>$1…$9</code>, <code>$ARGUMENTS</code> and <code>$@</code> substitution; theme JSON overlays the palette; skill directories load on demand. Extension files are discovered and static command/prompt declarations are indexed for listing and prompting without adding a JS runtime requirement to the core binary.</p>
         </section>
 
+        <section class="doc-section" id="runtime">
+          <h2>Runtime features</h2>
+          <p>Durable JSONL sessions live per workspace and reopen the last opened session by default. The host provides resume/fork/rename/archive/delete, subagents with depth/mode ceilings, JSON workflows, journaled checkpoints and rewind, persistent goals with auto-continuation markers (<code>GOAL_COMPLETE</code>, <code>GOAL_BLOCKED:</code>), user/project memory, markdown skills, background shell tasks, streaming retries and structured JSONL events.</p>
+        </section>
+
+        <section class="doc-section" id="storage">
+          <h2>Storage &amp; config</h2>
+          <p><code>HARDEEP_HOME</code> defaults to <code>~/.hardeep</code>: <code>config.json</code>, <code>auth.json</code> (0600), <code>trust.json</code>, <code>goals.json</code>, <code>memory.jsonl</code>, <code>sessions/&lt;id&gt;</code> (meta, events, context, evidence, checkpoints), <code>cache/summaries</code>, <code>workflows</code>, <code>skills</code> and <code>packages</code>. API keys are never accepted by <code>config set</code>; set them in onboarding, <code>/provider</code> or environment variables.</p>
+        </section>
+
+        <section class="doc-section" id="evaluation">
+          <h2>Testing &amp; evaluation</h2>
+          <p><strong>No simulated benchmark numbers</strong> or synthetic comparison tables are shipped. The Rust test suite runs offline real-code-path tests: context engine folds/cache/fallback, provider protocol conversions and local HTTP wire tests, tool/sandbox/task tests, runtime stores/approvals/MCP stdio+HTTP, CLI integration, and full TUI API-configuration flows (auto-detect → fetch models → save → send → persist → resume). A real OpenCode Go API request with the configured key was verified during development; no key is stored in the repository.</p>
+          <p>Real <strong>DeepSeek Harness</strong> comparison runs remain pending until the external harness is supplied. HarDeep compares itself with DeepSeek Harness only.</p>
+        </section>
+

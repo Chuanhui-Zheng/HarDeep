@@ -112,3 +112,38 @@
         <div class="section-head center compact-head">
           <div class="eyebrow">The kernel · Context Tide</div>
           <h2>Evaporate first. Fold second. Never rewrite what you can append.</h2>
+          <p>Six stages run in a fixed order. The first five avoid calling the summarizer; only when pressure outruns everything does DeepSeek produce a compact chronicle that is appended, not swapped into the front of memory.</p>
+        </div>
+        <div class="tier-grid">
+          <article class="tier-card"><span class="tier-no">01</span><h3>Frozen spine <span class="tag">0 calls</span></h3><p>System prompt, memory snapshot and the chosen tool manifest are written once at session creation and never edited mid-session.</p><div class="tier-code">src/host.rs · meta.spine.system</div></article>
+          <article class="tier-card"><span class="tier-no">02</span><h3>Reasoning burn <span class="tag">0 calls</span></h3><p>DeepSeek <code>reasoning_content</code> is replayed inside the active turn. At the next user turn, old reasoning is removed from earlier assistant messages.</p><div class="tier-code">last_user_index boundary · per-message</div></article>
+          <article class="tier-card"><span class="tier-no">03</span><h3>Duplicate collapse <span class="tag">0 calls</span></h3><p>Repeated commands produce identical output. HarDeep hashes every tool result and replaces later copies with a pointer plus an evidence id.</p><div class="tier-code">SHA-256(content) → ev_xxxxxxxxxxxxxxxx</div></article>
+          <article class="tier-card"><span class="tier-no">04</span><h3>Evidence capsule <span class="tag">0 calls</span></h3><p>Any tool result over 2,600 chars becomes key lines (errors, assertions, verdicts, edges) plus an id. <code>evidence_recall</code> pages or searches the full text on demand.</p><div class="tier-code">capsuleChars 2600 · memory + disk vault</div></article>
+          <article class="tier-card"><span class="tier-no">05</span><h3>Warm-prefix hold <span class="tag">0 calls</span></h3><p>At 68% usable input a cold cache folds. When the previous request hit cache ≥ 35%, HarDeep holds folding to 76% instead of invalidating a warm prefix.</p><div class="tier-code">fold 68% → hold 76% → critical 86% → target 32%</div></article>
+          <article class="tier-card"><span class="tier-no">06</span><h3>Append-only chronicle <span class="tag amber">cached call</span></h3><p>Old raw messages become a chronicle appended after earlier chronicles. Summaries are content-addressed and cached; a deterministic extractive fold is the fallback.</p><div class="tier-code">fold_01 → fold_02 → rare meta consolidation</div></article>
+        </div>
+        <div class="prefix-rail compact-rail" aria-label="Frozen spine, chronicle 1, chronicle 2, recent raw turns">
+          <span class="seg frozen">frozen spine <small>never changes</small></span><span class="arrow">+</span>
+          <span class="seg fold">chronicle 1 <small>append</small></span><span class="arrow">+</span>
+          <span class="seg fold">chronicle 2 <small>append</small></span><span class="arrow">+</span>
+          <span class="seg tail">recent raw turns <small>verbatim</small></span>
+          <span class="prefix-note">spine + chronicle 1 stay byte-identical while only the suffix changes.</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="slide section-alt" id="tools" data-slide="Tools">
+      <div class="container">
+        <div class="section-head center compact-head">
+          <div class="eyebrow">The toolset · focused for DeepSeek</div>
+          <h2>Fewer tools. Real boundaries. New senses.</h2>
+          <p>Curated after the <a href="https://github.com/earendil-works/pi" target="_blank" rel="noopener">Pi</a> tool model: keep what moves a DeepSeek coding loop forward, drop redundant wrappers, and add vision, OCR, MCP and Pi-compatible packages. <code>git_diff</code>/<code>git_status</code> and batch file wrappers are gone — use <code>bash</code> or the focused file tools.</p>
+        </div>
+        <div class="tool-columns">
+          <div class="list-card">
+            <h3>Core tools <small>default pack</small></h3>
+            <div class="chips">
+              <code>read_file</code><code>write_file</code><code>edit_file</code><code>glob</code><code>grep</code><code>bash</code><code>task_output</code><code>task_stop</code><code>evidence_recall</code><code>update_plan</code><code>memory_write</code><code>read_image</code><code>ocr_document</code><code>agent</code>
+            </div>
+          </div>
+          <div class="list-card">

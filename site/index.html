@@ -243,3 +243,33 @@
         <div class="section-head center compact-head">
           <div class="eyebrow">Three ways in · pure Rust native binary</div>
           <h2>Install HarDeep. No runtime dependencies.</h2>
+          <p>The core is one Rust binary. The npm installer shows a styled progress UI and fetches or builds that native binary for your platform; Cargo users can install the same v0.9.0 release directly.</p>
+        </div>
+        <div class="install-grid">
+          <div class="install-card">
+            <div class="install-tabs" role="tablist" aria-label="Install methods">
+              <button class="install-tab" role="tab" aria-selected="true" data-install="npm">npm (GitHub)</button>
+              <button class="install-tab" role="tab" aria-selected="false" data-install="shell">shell installer</button>
+              <button class="install-tab" role="tab" aria-selected="false" data-install="cargo">cargo</button>
+            </div>
+            <div class="install-code">
+              <pre><code id="installCode">npm install -g github:Chuanhui-Zheng/HarDeep</code></pre>
+              <button class="copy-btn" id="copyInstall" type="button">copy</button>
+            </div>
+            <p class="install-note" id="installNote">The npm package is only a thin installer and launcher: it prints a styled HarDeep install panel, downloads or builds the native Rust binary, and installs the <code>hardeep</code> and <code>hd</code> commands. No Node.js runtime is used by HarDeep itself.</p>
+          </div>
+          <div class="steps">
+            <div class="step"><div><h3>Start inside a project</h3><p><code>cd ~/src/your-app &amp;&amp; hardeep</code>. Trust the workspace, then connect any endpoint with kind <code>auto</code> (or pick a protocol explicitly) and fetch models.</p></div></div>
+            <div class="step"><div><h3>Ask for work, watch the bars</h3><p>Your prompt appears on the right, the reply on the left with an input/output/tk·s box. Approve risky tool calls. The bottom bar shows <code>Shift+Tab &lt;mode&gt;</code> and <code>ctx used/window</code> with a teal/grey bar.</p></div></div>
+            <div class="step"><div><h3>Verify before you trust</h3><p><code>hardeep doctor --online</code> checks the route, key, sandbox and model list. <code>hardeep blueprint --json</code> prints the exact context policy and tool set.</p></div></div>
+            <div class="step"><div><h3>Bring packages or go headless</h3><p><code>hardeep extension install &lt;npm|git|dir&gt;</code>, <code>hardeep mcp add …</code>, or <code>hardeep exec --jsonl "…"</code> for CI.</p></div></div>
+          </div>
+        </div>
+        <div class="cta-band compact-cta">
+          <div><div class="eyebrow">HarDeep v0.9.0</div><h2>Give DeepSeek less to re-read.</h2><p>MIT licensed. Pure Rust from first commit to v0.9.0. Compare with DeepSeek Harness, break it with real traces, and send the evidence.</p></div>
+          <div class="cta-actions"><a class="btn btn-primary" href="docs.html#quickstart">Quickstart</a><a class="btn btn-amber" href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">View source ↗</a></div>
+        </div>
+      </div>
+    </section>
+  </main>
+

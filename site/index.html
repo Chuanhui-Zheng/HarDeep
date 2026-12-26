@@ -147,3 +147,37 @@
             </div>
           </div>
           <div class="list-card">
+            <h3>Extended &amp; dynamic <small>all pack / discovered</small></h3>
+            <div class="chips">
+              <code>list_dir</code><code>memory_read</code><code>web_fetch</code><code>skill_read</code><code>workflow_run</code><code>mcp_list_resources</code><code>mcp_read_resource</code><code>mcp__&lt;server&gt;__&lt;tool&gt;</code>
+            </div>
+            <p class="mini-note">MCP tools and resources are discovered from configured stdio or streamable HTTP servers and registered automatically.</p>
+          </div>
+        </div>
+        <div class="feature-strip">
+          <article class="mini-card"><div class="ico">◈</div><h3>Multimodal</h3><p>Attach images with <code>/image</code> or <code>exec --image</code>; <code>read_image</code> loads workspace images as real image parts.</p></article>
+          <article class="mini-card"><div class="ico">▤</div><h3>Document OCR</h3><p><code>ocr_document</code> extracts PDFs, scans and images via text layer, tesseract or native macOS Vision.</p></article>
+          <article class="mini-card"><div class="ico">⇄</div><h3>MCP</h3><p>Stdio and streamable HTTP servers expose tools and resources in the TUI <code>/mcp</code> panel and CLI.</p></article>
+          <article class="mini-card"><div class="ico">⌘</div><h3>Pi-compatible packages</h3><p>npm, git and local packages add prompts, themes, skills, MCP servers and extension manifests; static extension commands and prompts load without extra runtimes.</p></article>
+          <article class="mini-card"><div class="ico">⛨</div><h3>Sandbox &amp; approvals</h3><p>Plan is a hard ceiling; approval modes, deny-over-allow rules, macOS Seatbelt and Linux bubblewrap stay.</p></article>
+          <article class="mini-card"><div class="ico">✦</div><h3>Skills</h3><p>Markdown skills load on demand with <code>skill_read</code>; project skills require trust.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="slide" id="providers" data-slide="Providers">
+      <div class="container">
+        <div class="section-head center compact-head">
+          <div class="eyebrow">Providers · no hidden vendor default</div>
+          <h2>Bring your endpoint. HarDeep detects the protocol.</h2>
+          <p>A fresh install has <strong>no provider and no model</strong>. DeepSeek official is never injected, listed or selected unless you add it. The provider panel defaults to <code>auto</code> and probes the URL you enter.</p>
+        </div>
+        <div class="protocol-grid">
+          <article class="protocol-card"><span class="proto-k">auto · default</span><h3>Auto-detect</h3><p>Probes the base URL across candidate protocols through each protocol's real model-list endpoint and saves the one that answers.</p></article>
+          <article class="protocol-card"><span class="proto-k">openai-compatible</span><h3>OpenAI-compatible</h3><p>Chat Completions wire format: SSE deltas, tool calls, usage and optional reasoning fields. Base URL keeps its <code>/v1</code> path.</p></article>
+          <article class="protocol-card"><span class="proto-k">anthropic-compatible</span><h3>Anthropic-compatible</h3><p>Messages API: <code>/v1/messages</code>, <code>x-api-key</code>, content blocks, thinking deltas, tool_use / tool_result and cache usage.</p></article>
+          <article class="protocol-card"><span class="proto-k">deepseek</span><h3>DeepSeek official</h3><p>Official Chat Completions protocol with <code>reasoning_content</code> replay, tool-call deltas and cache-hit telemetry.</p></article>
+          <article class="protocol-card"><span class="proto-k">gemini</span><h3>Gemini</h3><p><code>generateContent</code> / <code>streamGenerateContent?alt=sse</code>, inline image parts, function declarations and usage metadata.</p></article>
+          <article class="protocol-card protocol-flow"><span class="proto-k">provider panel</span><h3>Add → detect → fetch → save</h3><p>Default kind <code>auto</code>; keys live only in <code>~/.hardeep/auth.json</code> (0600); stale session routes automatically rebind to the current provider. OpenCode gateway URLs automatically send their session-affinity header. CLI: <code>hardeep doctor --online</code>.</p></article>
+        </div>
+        <div class="slots">

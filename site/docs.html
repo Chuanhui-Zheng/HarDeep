@@ -167,3 +167,32 @@ hardeep exec resume --last --trust "Continue"
 hardeep exec --image shot.png --trust "Read this screenshot"</code></pre></div>
           <h3 id="cli-ecosystem">mcp, extensions, prompts</h3>
           <div class="code-block"><div class="cb-head"><span>terminal</span><button class="copy-btn" data-copy="#c2">copy</button></div><pre id="c2"><code>hardeep mcp add docs --command npx --args "-y @example/mcp-server"
+hardeep mcp list
+hardeep extension install ./my-pi-pack
+hardeep extension prompt list
+hardeep prompt review src/lib.rs</code></pre></div>
+        </section>
+
+        <section class="doc-section" id="context">
+          <h2>Context tide</h2>
+          <p>Context Tide stages work in a fixed order: <strong>frozen spine → reasoning burn → duplicate collapse → evidence capsule → warm-prefix hold → append-only chronicle</strong>, plus fold consolidation and deterministic extractive fallback. Defaults: <code>compactAt 0.68</code>, warm hold to <code>0.76</code>, <code>criticalAt 0.86</code>, target <code>0.32</code>, capsule 2,600 chars, duplicate threshold 160 chars, max 24 folds. The status bar renders <code>ctx 11k/1M</code> at the bottom right alongside the progress bar.</p>
+          <p>The evidence vault is content-addressed (<code>ev_&lt;16 hex&gt;</code>) and stored per session; oversized tool output is replaced by key lines plus an evidence id that <code>evidence_recall</code> can page or regex-search. Fold summaries are cached on disk by content hash, model and prompt version; an extractive fold covers summarizer failures.</p>
+        </section>
+
+        <section class="doc-section" id="tools">
+          <h2>Tools</h2>
+          <p><strong>Core (default pack):</strong> <code>read_file</code>, <code>write_file</code>, <code>edit_file</code>, <code>glob</code>, <code>grep</code>, <code>bash</code>, <code>task_output</code>, <code>task_stop</code>, <code>evidence_recall</code>, <code>update_plan</code>, <code>memory_write</code>, <code>read_image</code>, <code>ocr_document</code>, <code>agent</code>, <code>mcp_list_resources</code>, <code>mcp_read_resource</code>.</p>
+          <p><strong>Extended (<code>--tool-pack all</code>):</strong> <code>list_dir</code>, <code>memory_read</code>, <code>web_fetch</code>, <code>skill_read</code>, <code>workflow_run</code>. Removed as redundant: <code>git_diff</code>, <code>git_status</code>, <code>apply_edits</code>, <code>delete_file</code>, <code>move_file</code>. Workspace paths are guarded against symlink escapes; <code>web_fetch</code> blocks localhost/private addresses; dangerous commands go through approval modes and OS sandboxing.</p>
+        </section>
+
+        <section class="doc-section" id="multimodal">
+          <h2>Multimodal, OCR &amp; MCP</h2>
+          <p><code>/image &lt;path&gt;</code> or <code>exec --image</code> attaches workspace images to the next prompt. <code>read_image</code> loads PNG/JPEG/WebP/GIF/BMP/TIFF/HEIC as real provider image parts. <code>ocr_document</code> extracts text files, PDF text layers with <code>pdftotext</code>, native macOS Vision through the bundled Swift helper, or <code>tesseract</code> when installed.</p>
+          <p>MCP servers support newline-delimited stdio JSON-RPC and streamable HTTP. Tools register as <code>mcp__&lt;server&gt;__&lt;tool&gt;</code> (read-only hints stay in the read risk class); resources and templates are exposed through <code>mcp_list_resources</code> and <code>mcp_read_resource</code>. Server failures become warnings instead of crashing init.</p>
+        </section>
+
+        <section class="doc-section" id="extensions">
+          <h2>Extensions &amp; Pi packages</h2>
+          <p>Install local directories, npm specs or git specs under <code>~/.hardeep/packages</code> and record them in <code>config.extensions.packages</code>. Packages can declare a <code>pi</code> or <code>hardeep</code> manifest with <code>extensions</code>, <code>prompts</code>, <code>themes</code>, <code>skills</code> and <code>mcpServers</code>, or use conventional directories. Markdown prompts support <code>$1…$9</code>, <code>$ARGUMENTS</code> and <code>$@</code> substitution; theme JSON overlays the palette; skill directories load on demand. Extension files are discovered and static command/prompt declarations are indexed for listing and prompting without adding a JS runtime requirement to the core binary.</p>
+        </section>
+

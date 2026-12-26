@@ -181,3 +181,45 @@
           <article class="protocol-card protocol-flow"><span class="proto-k">provider panel</span><h3>Add → detect → fetch → save</h3><p>Default kind <code>auto</code>; keys live only in <code>~/.hardeep/auth.json</code> (0600); stale session routes automatically rebind to the current provider. OpenCode gateway URLs automatically send their session-affinity header. CLI: <code>hardeep doctor --online</code>.</p></article>
         </div>
         <div class="slots">
+          <div class="slot"><b>provider</b><span>your chosen id · key status</span></div>
+          <div class="slot"><b>model</b><span>fetched from the endpoint</span></div>
+          <div class="slot"><b>auto-detect</b><span>OpenAI · Anthropic · DeepSeek · Gemini</span></div>
+          <div class="slot"><b>no implicit DeepSeek</b><span>only appears after you add it</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="slide section-alt" id="tui" data-slide="TUI">
+      <div class="container">
+        <div class="tui-split">
+          <div>
+            <div class="eyebrow">The terminal interface · pure Rust renderer</div>
+            <h2>A giant welcome mark.<br>A full-width main view.</h2>
+            <p>Starting <code>hardeep</code> opens a focused launch screen with a huge <code>HAR⋆DEEP</code> block logo, input box, route line and shortcut hints. <kbd>Enter</kbd> resumes the <strong>last session</strong> in this workspace; typing a prompt continues there. The main view is a full-width transcript with modal popups — every surface uses the black-graphite and ember-orange palette.</p>
+            <ul class="check-list">
+              <li><b>Session bar (top)</b> — conversation title on the left and a clickable <code>+ New session</code> button on the right. <kbd>Ctrl+N</kbd> creates a session; <kbd>Ctrl+K</kbd> opens the session manager where <code>d</code> deletes a session after confirmation.</li>
+              <li><b>Transcript</b> — your questions are right-aligned; AI replies stay on the left. Each reply ends with a visible token box: <code>input N tok · output N tok · N tk/s</code>. The mouse wheel scrolls the conversation.</li>
+              <li><b>Context in the bottom bar</b> — provider/model, effort and compact usage such as <code>ctx 11k/1M</code> sit beside a 10-cell bar that turns teal for used context and grey for free context.</li>
+              <li><b>Shift+Tab cycles mode</b> — spelled out in English on the left of the status bar: <code>Shift+Tab auto-edit</code>; <code>plan → suggest → auto-edit → full-auto</code>. Tab never switches modes.</li>
+              <li><b>Updates ask first</b> — each launch checks for a newer release and shows a modal asking whether to update the terminal now or later.</li>
+              <li><b>Modal popups stay modal</b> — <code>/provider</code>, <code>/model</code>, sessions, memory, goals, rewind, tasks, agents, workflows, MCP, extensions and prompt templates open as centered panels over the main view.</li>
+            </ul>
+          </div>
+          <div class="gif-frame small">
+            <div class="terminal-bar"><span class="term-dots"><i></i><i></i><i></i></span><span class="term-title">hardeep — real Rust TUI renderer</span><span class="term-right">black + teal + blue</span></div>
+            <img src="assets/demo.gif" alt="HarDeep TUI demonstration: launch, session bar, palette, transcript and Context Tide ledger" width="940" height="652" loading="lazy">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="slide" id="reviews" data-slide="Reviews">
+      <div class="container">
+        <div class="section-head center compact-head">
+          <div class="eyebrow">Compared after every component</div>
+          <h2>Reviewed against DeepSeek Harness.<br>No synthetic scoreboard.</h2>
+          <p>HarDeep is original code. After each kernel component we reviewed DeepSeek Harness, recorded what it does better, and fixed real bugs. No simulated benchmark numbers are published: real DeepSeek Harness runs will be added when the harness is provided for evaluation.</p>
+        </div>
+        <div class="review-grid">
+          <a class="review-card" href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/kernel-reviews/03-context.md" target="_blank" rel="noopener">
+            <div class="rev-k">Review 03 · Context</div><h3>Long-context compaction</h3><p>DeepSeek Harness uses deterministic checkpoints and overflow-driven pruning. HarDeep's answer: evaporate before folding, hold while the prefix is warm, and append chronicles instead of moving a baseline.</p><div class="rev-tags"><span>evidence capsules</span><span>warm-prefix hold</span><span>append-only folds</span></div>

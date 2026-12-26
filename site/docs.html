@@ -212,3 +212,34 @@ hardeep prompt review src/lib.rs</code></pre></div>
           <p>Real <strong>DeepSeek Harness</strong> comparison runs remain pending until the external harness is supplied. HarDeep compares itself with DeepSeek Harness only.</p>
         </section>
 
+        <section class="doc-section" id="security">
+          <h2>Security &amp; limits</h2>
+          <ul class="check-list">
+            <li>Workspace trust gates project instructions, skills, workflows, prompts and themes; untrusted sessions are locked to read-only plan mode.</li>
+            <li>Approval rules are deny-over-allow; tool shell environments strip provider/API secret variables; paths are confined to the workspace with symlink checks.</li>
+            <li>macOS uses Seatbelt with a read-only plan ceiling and network-off default; Linux uses bubblewrap when installed; Windows has approvals but no OS-enforced sandbox.</li>
+            <li>No MCP sampling/elicitation, no ACP/app-server daemon and no async background subagents yet.</li>
+          </ul>
+        </section>
+
+        <section class="doc-section" id="faq">
+          <h2>FAQ</h2>
+          <h3>Does HarDeep need Node.js?</h3><p>No. HarDeep is a pure-Rust native binary. Only the optional npm installer/launcher uses Node.js to place that binary on your PATH and show its install panel.</p>
+          <h3>Why is there no provider on first run?</h3><p>HarDeep never assumes a vendor. Add any OpenAI-compatible, Anthropic-compatible, DeepSeek or Gemini connection, or let <code>auto</code> probe your URL.</p>
+          <h3>How do updates work?</h3><p>On launch HarDeep checks the latest release; if it is newer, a modal asks whether to update now or later. CLI: <code>hardeep update --check</code>.</p>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom" style="margin-top:0;border-top:0;padding-top:0">
+        <span>© 2026 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.9.0 · pure Rust</span>
+        <span><a href="index.html">Home</a> · <a href="changelog.html">Changelog</a> · <a href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">GitHub ↗</a></span>
+      </div>
+    </div>
+  </footer>
+  <script src="app.js" defer></script>
+</body>
+</html>

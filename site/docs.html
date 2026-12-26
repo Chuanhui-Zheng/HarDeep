@@ -142,3 +142,28 @@ printf '%s' "$PROMPT" | hardeep exec --trust -</code></pre></div>
             <li><strong>Sessions &amp; updates:</strong> <kbd>Ctrl+N</kbd> creates a session; <kbd>Ctrl+K</kbd> or <code>/sessions</code> opens the session manager where <code>n</code> creates, <code>f</code> forks, <code>a</code> archives and <code>d</code> deletes after confirmation. Every launch checks for updates and asks whether to update.</li>
           </ul>
           <h3 id="tui-keys">Key map</h3>
+          <table class="doc-table">
+            <tbody>
+              <tr><td><kbd>Shift+Tab</kbd></td><td>Cycle approval mode; Tab only completes popups</td></tr>
+              <tr><td><kbd>Ctrl+N</kbd> / <kbd>Ctrl+K</kbd></td><td>New session / session manager (<code>d</code> delete)</td></tr>
+              <tr><td><kbd>Ctrl+P</kbd> / <kbd>Ctrl+G</kbd> / <kbd>Ctrl+O</kbd></td><td>Model deck / Context Tide ledger / expand tool output</td></tr>
+              <tr><td><kbd>Ctrl+T</kbd> / <kbd>PgUp</kbd> / <kbd>PgDn</kbd> / wheel</td><td>Next palette / scroll transcript / scroll transcript</td></tr>
+              <tr><td><kbd>Enter</kbd> / <kbd>Esc</kbd> / <kbd>Ctrl+C</kbd></td><td>Send or confirm / cancel, clear or close / cancel turn then quit</td></tr>
+            </tbody>
+          </table>
+          <h3 id="tui-commands">Slash commands</h3>
+          <p><code>/help</code> <code>/model</code> <code>/provider</code> <code>/mode</code> <code>/plan</code> <code>/yolo</code> <code>/goal</code> <code>/context</code> <code>/compact</code> <code>/memory</code> <code>/remember</code> <code>/tasks</code> <code>/agents</code> <code>/workflows</code> <code>/sessions</code> <code>/new</code> <code>/fork</code> <code>/rename</code> <code>/archive</code> <code>/delete</code> <code>/rewind</code> <code>/copy</code> <code>/export</code> <code>/theme</code> <code>/image</code> <code>/prompt</code> <code>/mcp</code> <code>/ext</code> <code>/status</code> <code>/trust</code> <code>/update</code> <code>/quit</code>.</p>
+          <h3 id="tui-panels">Panels</h3>
+          <p><code>/provider</code>, <code>/model</code>, sessions, memory, goals, rewind, tasks, agents, workflows, MCP, extensions and prompt templates open as centered modal overlays with shadows; they remain modal while a turn runs.</p>
+        </section>
+
+        <section class="doc-section" id="cli">
+          <h2>CLI reference</h2>
+          <p><code>hardeep --version</code> · <code>--help</code> · <code>version</code> · <code>exec</code> · <code>doctor</code> · <code>blueprint</code> · <code>sessions</code> · <code>context</code> · <code>compact</code> · <code>rewind</code> · <code>workflow</code> · <code>goal</code> · <code>memory</code> · <code>config</code> · <code>mcp</code> · <code>extension</code> · <code>prompt</code> · <code>trust</code> · <code>untrust</code> · <code>update</code>.</p>
+          <h3 id="cli-exec">exec &amp; JSONL</h3>
+          <div class="code-block"><div class="cb-head"><span>terminal</span><button class="copy-btn" data-copy="#c1">copy</button></div><pre id="c1"><code>hardeep exec --jsonl --trust "Inspect the repo"
+hardeep exec --verifier "cargo test" --trust "Fix the failing test"
+hardeep exec resume --last --trust "Continue"
+hardeep exec --image shot.png --trust "Read this screenshot"</code></pre></div>
+          <h3 id="cli-ecosystem">mcp, extensions, prompts</h3>
+          <div class="code-block"><div class="cb-head"><span>terminal</span><button class="copy-btn" data-copy="#c2">copy</button></div><pre id="c2"><code>hardeep mcp add docs --command npx --args "-y @example/mcp-server"

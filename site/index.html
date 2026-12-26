@@ -77,3 +77,38 @@
               <img src="assets/demo.gif" alt="HarDeep terminal demo: the real TUI asks a question, reads a file, edits it, runs tests and shows the Context Tide ledger" width="940" height="652" loading="eager">
             </div>
             <div class="float-chip" aria-hidden="true"><span class="bar"><i></i></span> <span>demonstration animation · rendered from the real TUI</span></div>
+          </div>
+        </div>
+        <div class="stats stats-4">
+          <div class="stat"><b>Rust</b><span>One native binary, zero npm runtime dependencies, zero Node.js requirement.</span><small>from scratch · MIT</small></div>
+          <div class="stat"><b>4 + auto</b><span>OpenAI-compatible, Anthropic-compatible, DeepSeek official and Gemini protocols.</span><small>auto-detected from the URL</small></div>
+          <div class="stat"><b>MCP · OCR · vision</b><span>MCP tools/resources, document OCR, image attachments and Pi-compatible packages.</span><small>curated tools inside</small></div>
+          <div class="stat"><b>DeepSeek Harness</b><span>the only reference compared in the six dated kernel reviews.</span><small>no invented numbers</small></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="slide section-alt" id="problem" data-slide="Why">
+      <div class="container">
+        <div class="section-head center">
+          <div class="eyebrow">The real long-context problem</div>
+          <h2>The bill is not one big prompt.<br>It is every prompt.</h2>
+          <p>By the time a coding session feels slow, the model has read the same reasoning, file slices and failing test logs dozens of times. DeepSeek's prefix cache helps — until a harness edits the front of the prompt and throws the cached prefix away.</p>
+        </div>
+        <div class="problem-grid">
+          <article class="tax-card"><div class="num"><span></span>TAX 01</div><h3>Re-send inflation</h3><p>Every step re-sends the system prompt, the full tool schema catalog, old reasoning and every tool output. Old reasoning keeps billing as input long after it stopped helping.</p></article>
+          <article class="tax-card"><div class="num"><span></span>TAX 02</div><h3>The invalidation cliff</h3><p>A moving summary baseline sits near the start of history. Rewrite it and every token after it becomes a cache miss. Compact eagerly and a session spends its life cold-starting a prefix it just paid to build.</p></article>
+          <article class="tax-card"><div class="num"><span></span>TAX 03</div><h3>Tool-output floods</h3><p>A failing test log can be ten thousand characters; the next decision may depend on two lines inside it. Keeping it raw bloats every future request; throwing it away loses the evidence.</p></article>
+        </div>
+        <div class="quote-strip">
+          <span class="qmark" aria-hidden="true">“</span>
+          <div><b>Our bet:</b> the cheapest token is the one the model never sees; the second cheapest is the one it already cached. Context Tide spends zero model calls before it has to, then folds history in a form that keeps the shared prefix alive.</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="slide" id="context" data-slide="Context tide">
+      <div class="container">
+        <div class="section-head center compact-head">
+          <div class="eyebrow">The kernel · Context Tide</div>
+          <h2>Evaporate first. Fold second. Never rewrite what you can append.</h2>

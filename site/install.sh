@@ -11,3 +11,42 @@ DEST="${HARDEEP_INSTALL_DIR:-$HOME/.local/bin}"
 say() { printf '%s\n' "$*"; }
 fail() { printf 'hardeep installer: %s\n' "$*" >&2; exit 1; }
 
+case "$(uname -s 2>/dev/null || echo unknown)" in
+  Darwin) OS="apple-darwin" ;;
+  Linux) OS="unknown-linux-gnu" ;;
+  MINGW*|MSYS*|CYGWIN*) OS="pc-windows-msvc" ;;
+  *) OS="" ;;
+esac
+case "$(uname -m 2>/dev/null || echo unknown)" in
+  arm64|aarch64) ARCH="aarch64" ;;
+  x86_64|amd64) ARCH="x86_64" ;;
+  *) ARCH="" ;;
+esac
+TRIPLE="${ARCH}-${OS}"
+ASSET="hardeep-${VERSION}-${TRIPLE}"
+URL="https://github.com/${REPO}/releases/download/v${VERSION}/${ASSET}"
+
+say ""
+say "  ◉ HAR⋆DEEP installer · v${VERSION} · pure Rust"
+say "  ─────────────────────────────────────────────"
+say "  platform  ${TRIPLE:-unsupported}"
+say "  target    ${DEST}/hardeep"
+say ""
+
+mkdir -p "$DEST"
+
+installed=0
+if [ -n "$ARCH" ] && [ -n "$OS" ]; then
+  TMP="$(mktemp "${TMPDIR:-/tmp}/hardeep-install.XXXXXX")"
+  say "  ▸ downloading native binary from GitHub Releases …"
+  if curl -fsSL --max-time 90 -o "$TMP" "$URL" 2>/dev/null; then
+    chmod 755 "$TMP"
+    mv "$TMP" "$DEST/hardeep"
+    ln -sf "$DEST/hardeep" "$DEST/hd" 2>/dev/null || true
+    installed=1
+  else
+    rm -f "$TMP"
+    say "  ! prebuilt asset not available for ${TRIPLE}"
+  fi
+fi
+

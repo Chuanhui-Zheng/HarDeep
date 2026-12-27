@@ -599,3 +599,34 @@ html.deck-mode { scroll-snap-type: y mandatory; scroll-padding-top: 0; font-size
 .deck .check-list li { font-size: .93rem; line-height: 1.42; }
 .deck .check-list li b { font-size: 1.02rem; }
 
+/* Reviews */
+.deck .review-grid { gap: 1.1rem; }
+.deck .review-card { padding: 1.75rem 1.7rem 1.55rem; border-radius: 1.15rem; min-height: 18rem; }
+.deck .review-card .rev-k { margin-bottom: .8rem; font-size: .78rem; }
+.deck .review-card h3 { font-size: 1.24rem; margin-bottom: .5rem; }
+.deck .review-card p { font-size: 1rem; line-height: 1.58; }
+.deck .rev-tags { display: flex; flex-wrap: wrap; gap: .4rem; margin: .9rem 0 0; }
+.deck .rev-tags span { font-family: var(--mono); font-size: .72rem; color: var(--muted); border: 1px solid var(--line); border-radius: .42rem; padding: .18rem .46rem; background: rgba(5,17,32,.4); }
+.center-note { text-align: center; font-size: 1rem; color: var(--faint); margin: 1.4rem 0 0; }
+
+/* Install — highlighted */
+.deck .install-grid { gap: 1.9rem; }
+.deck .install-card { border: 2px solid rgba(255, 140, 66, 0.62); border-radius: 1.1rem; background: linear-gradient(180deg, rgba(13, 48, 73, 0.96), rgba(5, 20, 37, 0.99)); box-shadow: 0 20px 55px rgba(0, 0, 0, 0.32), 0 20px 55px rgba(0, 0, 0, 0.34); }
+.deck .install-tabs { background: rgba(8, 29, 50, 0.82); }
+.deck .install-tab { font-size: .86rem; padding: .85rem .7rem; }
+.deck .install-tab[aria-selected="true"] { color: #03121e; background: linear-gradient(180deg, var(--aqua), var(--aqua-2)); border-bottom-color: transparent; font-weight: 700; }
+.deck .install-code { padding: 1.3rem 1.35rem 1.1rem; }
+.deck .install-code pre { font-size: .95rem; line-height: 1.6; color: #f2f0ec; text-shadow: 0 0 18px rgba(255, 140, 66, 0.28); }
+.deck .copy-btn { font-size: .78rem; padding: .45rem .7rem; background: rgba(255, 140, 66, 0.16); border-color: rgba(255, 140, 66, 0.5); }
+.deck .install-note { padding: 0 1.35rem 1.1rem; font-size: .9rem; line-height: 1.55; color: #9ec3d4; }
+.deck .steps { gap: .92rem; }
+.deck .step { grid-template-columns: 2.35rem 1fr; gap: .85rem; }
+.deck .step::before { width: 2.15rem; height: 2.15rem; border-radius: .65rem; font-size: .9rem; }
+.deck .step h3 { font-size: 1.08rem; margin-bottom: .16rem; }
+.deck .step p { font-size: .93rem; line-height: 1.52; }
+.compact-cta { margin: 1rem auto 0; padding: 1.05rem 1.6rem; border-radius: 1.15rem; }
+.compact-cta h2 { font-size: clamp(1.4rem, 2.3vw, 1.9rem); margin-bottom: .15rem; }
+.compact-cta p { font-size: .92rem; }
+.compact-cta .eyebrow { margin-bottom: .35rem; }
+.compact-cta .btn { padding: .78rem 1.15rem; font-size: .95rem; }
+

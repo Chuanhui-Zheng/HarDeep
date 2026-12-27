@@ -50,3 +50,26 @@ if [ -n "$ARCH" ] && [ -n "$OS" ]; then
   fi
 fi
 
+if [ "$installed" -eq 0 ]; then
+  if command -v cargo >/dev/null 2>&1; then
+    say "  ▸ building from source with Cargo (v${VERSION}) …"
+    cargo install --git "https://github.com/${REPO}.git" --tag "v${VERSION}" --locked --root "$(dirname "$DEST")" hardeep || fail "Cargo build failed."
+    installed=1
+  else
+    fail "No prebuilt binary for ${TRIPLE:-this platform} and Cargo is not installed. Install Rust from https://rustup.rs and retry."
+  fi
+fi
+
+if [ "$installed" -eq 1 ]; then
+  say ""
+  say "  ✓ HarDeep installed to ${DEST}/hardeep"
+  if "$DEST/hardeep" --version >/dev/null 2>&1; then
+    say "  ✓ $($DEST/hardeep --version)"
+  fi
+  case ":$PATH:" in
+    *":$DEST:"*) ;;
+    *) say "  ! Add ${DEST} to your PATH: export PATH=\"${DEST}:\$PATH\"" ;;
+  esac
+  say "  Next: cd into a project and run 'hardeep' or 'hardeep doctor'."
+  say ""
+fi

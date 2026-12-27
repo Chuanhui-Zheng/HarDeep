@@ -141,3 +141,45 @@ async fn cli_mcp_config_and_pi_package_prompts() {
     let (_, out, _) = run_cli(&["extension", "list", "--json"], &home, &cwd, &[], None).await;
     let ext: Value = serde_json::from_str(&out).unwrap(); assert_eq!(ext["packages"].as_array().unwrap().len(), 0);
 }
+
+// local provider server for CLI exec + doctor --online
+async fn start_local_provider() -> (String, usize, Vec<Value>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap(); let addr = listener.local_addr().unwrap();
+    let requests: std::sync::Arc<std::sync::Mutex<Vec<Value>>> = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let req_clone = requests.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else { break; };
+            let requests = req_clone.clone();
+            tokio::spawn(async move {
+                let mut raw = Vec::new(); let mut buf = [0u8; 4096];
+                loop {
+                    match stream.read(&mut buf).await { Ok(0) => break, Ok(n) => { raw.extend_from_slice(&buf[..n]);
+                        if let Some(hdr_end) = find_bytes(&raw, b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&raw[..hdr_end]).to_string(); let mut len = 0usize;
+                            for line in head.lines().skip(1) { if let Some((k, v)) = line.split_once(':') { if k.eq_ignore_ascii_case("content-length") { len = v.trim().parse().unwrap_or(0); } } }
+                            if raw.len() >= hdr_end + 4 + len { break; }
+                        }
+                    }, Err(_) => break }
+                }
+                let Some(hdr_end) = find_bytes(&raw, b"\r\n\r\n") else { return; };
+                let head = String::from_utf8_lossy(&raw[..hdr_end]).to_string();
+                let mut lines = head.lines(); let req_line = lines.next().unwrap_or(""); let mut parts = req_line.split_whitespace(); let method = parts.next().unwrap_or(""); let url = parts.next().unwrap_or("");
+                let mut headers = serde_json::Map::new(); for line in lines { if let Some((k, v)) = line.split_once(':') { headers.insert(k.to_lowercase(), json!(v.trim())); } }
+                let body: Value = serde_json::from_slice(raw.get(hdr_end + 4..).unwrap_or(&[])).unwrap_or(Value::Null);
+                requests.lock().unwrap().push(json!({"method": method, "url": url, "headers": headers, "body": body}));
+                let (ctype, body_str, extra) = if method == "GET" && url == "/v1/models" { ("application/json", json!({"object":"list","data":[{"id":"embedding-model"},{"id":"local-model"},{"id":"deepseek-local"}]}).to_string(), String::new()) }
+                else if method == "POST" && url == "/v1/chat/completions" {
+                    let last = body["messages"].as_array().and_then(|a| a.last()).cloned().unwrap_or(Value::Null);
+                    let content = last["content"].as_str().unwrap_or("");
+                    let reply = if content.contains("hello local") { "hello from local server" } else if content.contains("second turn") { "resumed reply" } else { "ok" };
+                    let sse = [json!({"choices":[{"delta":{"reasoning_content":"local thought"}}]}), json!({"choices":[{"delta":{"content":reply}}]}), json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":120,"completion_tokens":6,"prompt_tokens_details":{"cached_tokens":60}}})].iter().map(|v| format!("data: {v}\n\n")).collect::<String>() + "data: [DONE]\n\n";
+                    ("text/event-stream", sse, String::new())
+                } else { ("application/json", json!({"error":{"message":"not found"}}).to_string(), String::new()) };
+                let resp = format!("HTTP/1.1 200 OK\r\ncontent-type: {ctype}\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body_str}", body_str.len());
+                let _ = stream.write_all(resp.as_bytes()).await; let _ = stream.flush().await;
+            });
+        }
+    });
+    (format!("http://127.0.0.1:{}/v1", addr.port()), 0, Vec::new())
+}

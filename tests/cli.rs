@@ -183,3 +183,33 @@ async fn start_local_provider() -> (String, usize, Vec<Value>) {
     });
     (format!("http://127.0.0.1:{}/v1", addr.port()), 0, Vec::new())
 }
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> { haystack.windows(needle.len()).position(|w| w == needle) }
+
+#[tokio::test]
+async fn cli_exec_against_local_http_provider_streams_persists_and_resumes() {
+    let (home, cwd) = setup();
+    let (base, _, _) = start_local_provider().await;
+    let flags = ["--trust", "--provider", "local", "--kind", "openai-compatible", "--base-url", base.as_str(), "--model", "local-model", "--api-key", "sk-local-key"];
+    // doctor --online
+    let mut doctor_args = vec!["doctor", "--online", "--json"]; doctor_args.extend(flags.iter());
+    let (code, out, err) = run_cli(&doctor_args, &home, &cwd, &[], None).await;
+    assert_eq!(code, 0, "stdout={out}\nstderr={err}");
+    let report: Value = serde_json::from_str(&out).unwrap();
+    assert!(report["checks"].as_array().unwrap().iter().any(|c| c["id"] == "online" && c["status"] == "ok" && c["detail"].as_str().unwrap_or("").contains("3 models")));
+    // exec --jsonl
+    let mut args = vec!["exec", "--jsonl"]; args.extend(flags.iter()); args.push("hello local");
+    let (code, out, err) = run_cli(&args, &home, &cwd, &[], None).await;
+    assert_eq!(code, 0, "stdout={out}\nstderr={err}");
+    let events: Vec<Value> = out.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).unwrap_or_else(|_| panic!("bad jsonl line: {l}"))).collect();
+    let types: Vec<&str> = events.iter().filter_map(|e| e["type"].as_str()).collect();
+    assert!(types.contains(&"text_delta") && types.contains(&"assistant_message") && types.contains(&"turn_end"));
+    assert!(events.iter().any(|e| e["type"] == "text_delta" && e["delta"].as_str().unwrap_or("").contains("hello from local server")));
+    let end = events.iter().rev().find(|e| e["type"] == "turn_end").unwrap();
+    assert_eq!(end["status"], "completed"); assert_eq!(end["text"], "hello from local server");
+    // session persisted and listed
+    let (_, out, _) = run_cli(&["sessions", "list", "--json", "--trust"], &home, &cwd, &[], None).await;
+    let sessions: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(sessions.as_array().unwrap().len(), 1);
+    let sid = sessions[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(sessions[0]["provider"], "local");
+    // resume --last and send second turn

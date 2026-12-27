@@ -20,3 +20,34 @@ async fn run_cli(args: &[&str], home: &TempDir, cwd: &TempDir, extra_env: &[(&st
     (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string())
 }
 fn setup() -> (TempDir, TempDir) { (TempDir::new().unwrap(), TempDir::new().unwrap()) }
+
+#[tokio::test]
+async fn cli_version_help_errors_and_non_tty_guidance() {
+    let (home, cwd) = setup();
+    let (code, out, _) = run_cli(&["--version"], &home, &cwd, &[], None).await; assert_eq!(code, 0); assert_eq!(out.trim(), "hardeep 0.9.0");
+    let (_, out, _) = run_cli(&["version"], &home, &cwd, &[], None).await; assert_eq!(out.trim(), "hardeep 0.9.0");
+    let (code, out, _) = run_cli(&["--help"], &home, &cwd, &[], None).await; assert_eq!(code, 0);
+    assert!(out.contains("HarDeep 0.9.0")); assert!(out.contains("hardeep exec [options]")); assert!(out.contains("hardeep rewind")); assert!(out.contains("hardeep mcp")); assert!(out.contains("hardeep extension"));
+    assert!(out.contains("--kind <auto|openai-compatible|anthropic-compatible|deepseek|gemini>")); assert!(out.contains("Website: https://chuanhui-zheng.github.io/HarDeep/"));
+    assert!(out.contains("written in Rust"));
+    let (code, out, _) = run_cli(&["exec", "--help"], &home, &cwd, &[], None).await; assert_eq!(code, 0);
+    assert!(out.contains("Usage: hardeep exec") && out.contains("--verifier") && out.contains("--image"));
+    let (_, out, _) = run_cli(&["help", "doctor"], &home, &cwd, &[], None).await; assert!(out.contains("Checks Rust runtime"));
+    let (_, out, _) = run_cli(&["help", "mcp"], &home, &cwd, &[], None).await; assert!(out.contains("mcp__<server>__<tool>"));
+    let (code, _, err) = run_cli(&["frobnicate"], &home, &cwd, &[], None).await; assert_eq!(code, 2); assert!(err.contains("Unknown command: frobnicate") && err.contains("hardeep --help"));
+    let (code, _, err) = run_cli(&["exec", "--nonsense", "hi"], &home, &cwd, &[], None).await; assert_eq!(code, 2); assert!(err.contains("Unknown option: --nonsense"));
+    let (code, _, err) = run_cli(&[], &home, &cwd, &[], Some("")).await; assert_eq!(code, 2); assert!(err.contains("NOT_A_TTY") || err.to_lowercase().contains("interactive terminal"));
+}
+
+#[tokio::test]
+async fn cli_fresh_has_no_provider_and_refuses_honestly() {
+    let (home, cwd) = setup();
+    let (code, out, err) = run_cli(&["blueprint", "--json"], &home, &cwd, &[], None).await; assert_eq!(code, 0, "{err}");
+    let bp: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(bp["provider"]["configured"], false); assert_eq!(bp["provider"]["id"], Value::Null); assert_eq!(bp["models"].as_array().unwrap().len(), 0);
+    let core: Vec<&str> = bp["tools"]["core"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    for tool in ["read_image", "ocr_document", "mcp_list_resources"] { assert!(core.contains(&tool)); }
+    assert!(!core.contains(&"git_diff")); assert!(!bp["tools"]["extended"].as_array().unwrap().iter().any(|v| v == "git_diff"));
+    let (_, out, _) = run_cli(&["blueprint"], &home, &cwd, &[], None).await;
+    assert!(out.contains("no provider configured")); assert!(!out.to_lowercase().contains("deepseek"));
+    let (code, out, _) = run_cli(&["doctor", "--json"], &home, &cwd, &[], None).await; assert_eq!(code, 1);

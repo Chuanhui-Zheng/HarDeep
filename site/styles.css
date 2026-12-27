@@ -630,3 +630,24 @@ html.deck-mode { scroll-snap-type: y mandatory; scroll-padding-top: 0; font-size
 .compact-cta .eyebrow { margin-bottom: .35rem; }
 .compact-cta .btn { padding: .78rem 1.15rem; font-size: .95rem; }
 
+@media (max-width: 1080px) {
+  .tier-grid, .feature-strip, .protocol-grid { grid-template-columns: repeat(2, 1fr); }
+  .slots { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 1100px) {
+  html.deck-mode { scroll-snap-type: none; font-size: 16px; }
+  .deck-rail { display: none; }
+  .deck-mode .site-header { position: sticky; }
+  .deck > .slide { height: auto; min-height: 0; padding: 54px 0; }
+  .deck > .slide.hero { padding-top: 44px; }
+  .tool-columns { grid-template-columns: 1fr; }
+  .stats-4 { grid-template-columns: repeat(2, 1fr); }
+  .deck .tui-split .gif-frame { max-width: 680px; }
+  .nav-github { justify-content: center; margin-left: 0; }
+}
+@media (max-width: 560px) {
+  .tier-grid, .feature-strip, .protocol-grid, .slots { grid-template-columns: 1fr; }
+  .stats-4 { grid-template-columns: 1fr 1fr; }
+  .hero-visual .float-chip { display: none; }
+  .compact-cta { padding: 20px 18px; }
+}

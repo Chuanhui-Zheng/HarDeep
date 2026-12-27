@@ -1,0 +1,36 @@
+/* HarDeep website — original design derived from the supplied icon (deep navy, aqua h, amber ring). */
+:root {
+  --ink: #080a10;
+  --ink-2: #0c0f17;
+  --ink-3: #111521;
+  --panel: rgba(13, 34, 55, 0.72);
+  --panel-2: rgba(18, 45, 70, 0.55);
+  --line: rgba(255, 179, 122, 0.16);
+  --line-strong: rgba(255, 179, 122, 0.3);
+  --aqua: #ff8c42;
+  --aqua-2: #e06a20;
+  --amber: #ffb37a;
+  --gold: #ffd0a3;
+  --text: #edf0f8;
+  --muted: #9aa4ba;
+  --faint: #6c768f;
+  --danger: #e06262;
+  --ok: #2fb170;
+  --mono: "SFMono-Regular", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: "Avenir Next", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --radius: 18px;
+  --radius-sm: 10px;
+  --shadow: 0 30px 80px rgba(1, 8, 18, 0.55);
+  --maxw: 1180px;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--ink);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 16.5px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;

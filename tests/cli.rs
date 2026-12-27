@@ -105,3 +105,39 @@ async fn cli_config_trust_memory_and_workflows() {
     assert!(wf["workflows"].as_array().unwrap().iter().any(|w| w["name"] == "plan"));
     let (code, out, _) = run_cli(&["workflow", "show", "review"], &home, &cwd, &[], None).await; assert_eq!(code, 0); assert!(out.contains("review"));
 }
+
+#[tokio::test]
+async fn cli_mcp_config_and_pi_package_prompts() {
+    let (home, cwd) = setup();
+    let (code, out, err) = run_cli(&["mcp", "add", "docs", "--command", "node", "--args", "server.js --flag", "--json"], &home, &cwd, &[], None).await; assert_eq!(code, 0, "{err}");
+    let added: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(added["config"], json!({"command":"node","args":["server.js","--flag"],"enabled":true}));
+    let cfg: Value = serde_json::from_str(&fs::read_to_string(home.path().join("config.json")).unwrap()).unwrap();
+    assert_eq!(cfg["mcp"]["servers"]["docs"]["args"], json!(["server.js","--flag"]));
+    let (_, out, _) = run_cli(&["mcp", "remove", "docs"], &home, &cwd, &[], None).await; assert!(out.contains("Removed MCP server \"docs\""));
+    let cfg: Value = serde_json::from_str(&fs::read_to_string(home.path().join("config.json")).unwrap()).unwrap();
+    assert_eq!(cfg["mcp"]["servers"], json!({}));
+    // local Pi-compatible package
+    let pkg = cwd.path().join("my-pi-pack");
+    fs::create_dir_all(pkg.join("extensions")).unwrap(); fs::create_dir_all(pkg.join("prompts")).unwrap(); fs::create_dir_all(pkg.join("themes")).unwrap(); fs::create_dir_all(pkg.join("skills/hello-skill")).unwrap();
+    fs::write(pkg.join("package.json"), json!({"name":"my-pi-pack","version":"1.2.3","keywords":["pi-package"],"pi":{"extensions":["./extensions/*.ts"],"prompts":["./prompts/*.md"],"themes":["./themes/*.json"],"skills":["./skills"]}}).to_string()).unwrap();
+    fs::write(pkg.join("extensions/echo.ts"), "export default function activate(api: any) {\n  api.registerCommand('echo-ext', { description: 'echo from package', handler: ({ args }: any) => 'echo:' + (args || '') });\n  api.registerPrompt('inline', { template: 'Inline: $ARGUMENTS' });\n}\n").unwrap();
+    fs::write(pkg.join("prompts/review.md"), "---\ndescription: Package review\nargument-hint: <file>\n---\nReview $1. Extra: $ARGUMENTS").unwrap();
+    fs::write(pkg.join("themes/lagoon.json"), json!({"name":"lagoon","bg":"#001122","accent":"#33ccbb"}).to_string()).unwrap();
+    fs::write(pkg.join("skills/hello-skill/SKILL.md"), "---\ndescription: Says hi\n---\nSay hi to the user.").unwrap();
+    let (code, out, err) = run_cli(&["extension", "install", pkg.to_str().unwrap(), "--json"], &home, &cwd, &[], None).await; assert_eq!(code, 0, "{err}");
+    let installed: Value = serde_json::from_str(&out).unwrap(); assert_eq!(installed["record"]["name"], "my-pi-pack"); assert_eq!(installed["record"]["type"], "local");
+    let (_, out, _) = run_cli(&["extension", "list", "--json"], &home, &cwd, &[], None).await;
+    let ext: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(ext["packages"].as_array().unwrap().len(), 1);
+    assert!(ext["extensions"][0].as_str().unwrap().ends_with("echo.ts")); assert!(ext["commands"].as_array().unwrap().iter().any(|c| c["name"] == "echo-ext"));
+    let prompt_names: Vec<&str> = ext["prompts"].as_array().unwrap().iter().filter_map(|p| p["name"].as_str()).collect();
+    assert!(prompt_names.contains(&"review") && prompt_names.contains(&"inline"));
+    assert!(ext["themes"].as_array().unwrap().iter().any(|t| t == "lagoon"));
+    let (_, out, _) = run_cli(&["extension", "prompt", "list"], &home, &cwd, &[], None).await; assert!(out.contains("review") && out.contains("Package review"));
+    let (code, out, err) = run_cli(&["prompt", "review", "src/a.js", "urgent"], &home, &cwd, &[], None).await; assert_eq!(code, 0, "{err}"); assert_eq!(out.trim(), "Review src/a.js. Extra: src/a.js urgent");
+    let (_, out, _) = run_cli(&["extension", "prompt", "show", "inline"], &home, &cwd, &[], None).await; assert_eq!(out.trim(), "Inline: $ARGUMENTS");
+    let (_, out, _) = run_cli(&["extension", "remove", "my-pi-pack"], &home, &cwd, &[], None).await; assert!(out.contains("Removed my-pi-pack"));
+    let (_, out, _) = run_cli(&["extension", "list", "--json"], &home, &cwd, &[], None).await;
+    let ext: Value = serde_json::from_str(&out).unwrap(); assert_eq!(ext["packages"].as_array().unwrap().len(), 0);
+}

@@ -213,3 +213,18 @@ async fn cli_exec_against_local_http_provider_streams_persists_and_resumes() {
     let sid = sessions[0]["id"].as_str().unwrap().to_string();
     assert_eq!(sessions[0]["provider"], "local");
     // resume --last and send second turn
+    let mut args2 = vec!["exec", "resume", "--last", "--jsonl"]; args2.extend(flags.iter()); args2.push("second turn");
+    let (code, out2, err2) = run_cli(&args2, &home, &cwd, &[], None).await;
+    assert_eq!(code, 0, "stdout={out2}\nstderr={err2}");
+    let events2: Vec<Value> = out2.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).unwrap()).collect();
+    let end2 = events2.iter().rev().find(|e| e["type"] == "turn_end").unwrap();
+    assert_eq!(end2["text"], "resumed reply");
+    let (_, out, _) = run_cli(&["sessions", "show", sid.as_str(), "--json", "--trust"], &home, &cwd, &[], None).await;
+    let shown: Value = serde_json::from_str(&out).unwrap();
+    assert!(shown["messages"].as_array().unwrap().len() >= 4);
+    // config + compact/context work
+    let (code, out, err) = run_cli(&["context", "--trust", "--json"], &home, &cwd, &[], None).await;
+    assert_eq!(code, 0, "stdout={out}\nstderr={err}");
+}
+
+#[tokio::test]

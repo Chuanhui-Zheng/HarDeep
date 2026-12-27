@@ -51,3 +51,33 @@ async fn cli_fresh_has_no_provider_and_refuses_honestly() {
     let (_, out, _) = run_cli(&["blueprint"], &home, &cwd, &[], None).await;
     assert!(out.contains("no provider configured")); assert!(!out.to_lowercase().contains("deepseek"));
     let (code, out, _) = run_cli(&["doctor", "--json"], &home, &cwd, &[], None).await; assert_eq!(code, 1);
+    let report: Value = serde_json::from_str(&out).unwrap(); assert_eq!(report["ok"], false);
+    let checks = report["checks"].as_array().unwrap();
+    assert!(checks.iter().any(|c| c["id"] == "provider" && c["status"] == "fail"));
+    assert!(checks.iter().any(|c| c["detail"].as_str().unwrap_or("").to_lowercase().contains("no provider or model configured")));
+    assert!(!checks.iter().any(|c| c["detail"].as_str().unwrap_or("").contains("DeepSeek") && c["status"] == "fail"));
+    let (code, _, err) = run_cli(&["exec", "hello"], &home, &cwd, &[], None).await; assert_eq!(code, 1); assert!(err.contains("No provider/model configured"));
+    let (code, out, _) = run_cli(&["sessions", "list"], &home, &cwd, &[], None).await; assert_eq!(code, 0); assert!(out.contains("No sessions"));
+}
+
+#[tokio::test]
+async fn cli_configured_blueprint_and_doctor() {
+    let (home, cwd) = setup();
+    let cfg = json!({"provider":"lab","model":"test-model","providers":{"lab":{"kind":"anthropic-compatible","label":"Anthropic-compatible","baseUrl":"https://example.invalid","models":["test-model"],"enabled":true}}});
+    fs::write(home.path().join("config.json"), serde_json::to_string_pretty(&cfg).unwrap()).unwrap();
+    let (_, out, _) = run_cli(&["blueprint", "--json"], &home, &cwd, &[("HARDEEP_LAB_API_KEY", "sk-cli-placeholder-key")], None).await;
+    let bp: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(bp["provider"]["id"], "lab"); assert_eq!(bp["provider"]["kind"], "anthropic-compatible"); assert_eq!(bp["provider"]["model"], "test-model");
+    assert_eq!(bp["models"][0]["id"], "lab/test-model");
+    let (code, out, _) = run_cli(&["doctor", "--json"], &home, &cwd, &[("HARDEEP_LAB_API_KEY", "sk-cli-placeholder-key")], None).await;
+    let report: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(code, 0, "{}", out);
+    let checks = report["checks"].as_array().unwrap();
+    assert!(checks.iter().any(|c| c["id"] == "api-key" && c["status"] == "ok" && c["detail"].as_str().unwrap_or("").contains("sk-c…-key") && c["detail"].as_str().unwrap_or("").contains("env HARDEEP_LAB_API_KEY")));
+    assert!(!checks.iter().any(|c| c["id"] == "online"));
+    let (code, out, _) = run_cli(&["doctor", "--json"], &home, &cwd, &[], None).await;
+    assert_eq!(code, 1);
+    let report: Value = serde_json::from_str(&out).unwrap();
+    assert!(report["checks"].as_array().unwrap().iter().any(|c| c["id"] == "api-key" && c["status"] == "fail"));
+}
+

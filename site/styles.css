@@ -289,3 +289,29 @@ strong { color: #f2fafd; font-weight: 600; }
 .key-table td { padding: 8px 6px; border-bottom: 1px solid rgba(255, 179, 122, 0.09); color: var(--muted); vertical-align: top; }
 .key-table td:first-child { width: 142px; white-space: nowrap; }
 
+/* Install */
+.install-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+.install-card { border: 2px solid rgba(255, 140, 66, 0.55); border-radius: 18px; background: linear-gradient(180deg, rgba(12, 41, 65, 0.95), rgba(6, 20, 36, 0.98)); overflow: hidden; box-shadow: 0 0 0 1px rgba(255, 140, 66, 0.12) inset, 0 0 36px rgba(255, 140, 66, 0.16), 0 20px 55px rgba(0, 0, 0, 0.3); }
+.install-tabs { display: flex; border-bottom: 1px solid var(--line); background: rgba(8, 24, 42, 0.7); }
+.install-tab { flex: 1; background: transparent; border: 0; color: var(--muted); font-family: var(--mono); font-size: 0.74rem; padding: 12px 10px; cursor: pointer; border-bottom: 2px solid transparent; transition: all 0.2s; }
+.install-tab[aria-selected="true"] { color: var(--aqua); border-bottom-color: var(--aqua); background: rgba(255, 140, 66, 0.05); }
+.install-code { display: flex; align-items: flex-start; gap: 12px; padding: 20px 20px 18px; }
+.install-code pre { flex: 1; color: #d9f2f6; }
+.copy-btn { flex: none; background: rgba(255, 140, 66, 0.12); border: 1px solid rgba(255, 140, 66, 0.3); color: var(--aqua); font-family: var(--mono); font-size: 0.68rem; padding: 6px 10px; border-radius: 8px; cursor: pointer; transition: all 0.2s; }
+.copy-btn:hover { background: var(--aqua); color: #04121f; }
+.install-note { padding: 0 20px 20px; font-size: 0.8rem; color: var(--faint); margin: 0; }
+.steps { counter-reset: step; display: grid; gap: 18px; }
+.step { display: grid; grid-template-columns: 34px 1fr; gap: 14px; align-items: start; }
+.step::before { counter-increment: step; content: counter(step); width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; font-family: var(--mono); font-size: 0.76rem; color: var(--aqua); background: rgba(255, 140, 66, 0.09); border: 1px solid rgba(255, 140, 66, 0.24); }
+.step h3 { font-size: 0.98rem; margin-bottom: 4px; }
+.step p { font-size: 0.88rem; margin: 0; }
+
+/* Review strip */
+.review-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.review-card { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 16px; padding: 22px; background: rgba(17, 21, 33, 0.5); transition: border-color 0.2s, transform 0.2s; }
+.review-card:hover { border-color: rgba(255, 179, 122, 0.34); transform: translateY(-3px); }
+.review-card .rev-k { font-family: var(--mono); font-size: 0.65rem; color: var(--amber); letter-spacing: 0.12em; margin-bottom: 12px; text-transform: uppercase; }
+.review-card h3 { font-size: 1rem; margin-bottom: 8px; }
+.review-card p { font-size: 0.86rem; flex: 1; }
+.review-card .rev-link { font-family: var(--mono); font-size: 0.7rem; color: var(--aqua); margin-top: 10px; display: inline-flex; align-items: center; gap: 6px; }
+

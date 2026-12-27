@@ -81,3 +81,27 @@ async fn cli_configured_blueprint_and_doctor() {
     assert!(report["checks"].as_array().unwrap().iter().any(|c| c["id"] == "api-key" && c["status"] == "fail"));
 }
 
+#[tokio::test]
+async fn cli_config_trust_memory_and_workflows() {
+    let (home, cwd) = setup();
+    fs::write(cwd.path().join("HARDEEP.md"), "project instructions").unwrap();
+    assert_eq!(run_cli(&["config", "set", "theme", "dawn"], &home, &cwd, &[], None).await.0, 0);
+    assert_eq!(run_cli(&["config", "set", "context.compactAt", "0.7"], &home, &cwd, &[], None).await.0, 0);
+    assert_eq!(run_cli(&["config", "get", "theme"], &home, &cwd, &[], None).await.1.trim(), "dawn");
+    assert_eq!(run_cli(&["config", "get", "context.compactAt"], &home, &cwd, &[], None).await.1.trim(), "0.7");
+    let (code, _, err) = run_cli(&["config", "set", "apiKey", "sk-nope"], &home, &cwd, &[], None).await; assert_eq!(code, 2); assert!(err.contains("Secrets cannot be stored"));
+    let (_, out, _) = run_cli(&["config", "list", "--json"], &home, &cwd, &[], None).await;
+    let list: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(list["theme"], "dawn"); assert_eq!(list["providers"], json!({})); assert_eq!(list["provider"], "");
+    assert!(run_cli(&["trust"], &home, &cwd, &[], None).await.1.contains("Trusted"));
+    let (code, out, err) = run_cli(&["memory", "add", "Use tabs in this repo", "--scope", "project", "--json"], &home, &cwd, &[], None).await; assert_eq!(code, 0, "{err}");
+    let entry: Value = serde_json::from_str(&out).unwrap(); assert!(entry["id"].as_str().unwrap().starts_with("mem_"));
+    let (_, out, _) = run_cli(&["memory", "list", "--json"], &home, &cwd, &[], None).await;
+    let mem: Value = serde_json::from_str(&out).unwrap(); assert_eq!(mem.as_array().unwrap().len(), 1); assert_eq!(mem[0]["content"], "Use tabs in this repo");
+    assert!(run_cli(&["untrust"], &home, &cwd, &[], None).await.1.contains("Untrusted"));
+    let (_, out, _) = run_cli(&["workflow", "list", "--json"], &home, &cwd, &[], None).await;
+    let wf: Value = serde_json::from_str(&out).unwrap();
+    assert!(wf["workflows"].as_array().unwrap().iter().any(|w| w["name"] == "review"));
+    assert!(wf["workflows"].as_array().unwrap().iter().any(|w| w["name"] == "plan"));
+    let (code, out, _) = run_cli(&["workflow", "show", "review"], &home, &cwd, &[], None).await; assert_eq!(code, 0); assert!(out.contains("review"));
+}

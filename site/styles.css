@@ -315,3 +315,21 @@ strong { color: #f2fafd; font-weight: 600; }
 .review-card p { font-size: 0.86rem; flex: 1; }
 .review-card .rev-link { font-family: var(--mono); font-size: 0.7rem; color: var(--aqua); margin-top: 10px; display: inline-flex; align-items: center; gap: 6px; }
 
+/* CTA band */
+.cta-band { margin: 20px auto 96px; border: 1px solid rgba(255, 140, 66, 0.28); border-radius: 24px; padding: 46px 42px; background: radial-gradient(700px 260px at 12% 0%, rgba(255, 140, 66, 0.16), transparent 70%), radial-gradient(520px 240px at 95% 100%, rgba(255, 179, 122, 0.12), transparent 70%), rgba(9, 26, 45, 0.86); display: flex; align-items: center; justify-content: space-between; gap: 28px; flex-wrap: wrap; position: relative; overflow: hidden; }
+.cta-band h2 { font-size: clamp(1.7rem, 3vw, 2.3rem); margin-bottom: 8px; }
+.cta-band p { margin: 0; max-width: 560px; }
+.cta-band .cta-actions { display: flex; gap: 11px; flex-wrap: wrap; }
+
+/* Footer */
+.site-footer { border-top: 1px solid var(--line); padding: 44px 0 38px; background: rgba(4, 12, 23, 0.72); }
+.footer-grid { display: grid; grid-template-columns: 1.5fr 1fr 1fr 1fr; gap: 30px; }
+.footer-brand { display: flex; gap: 12px; align-items: flex-start; }
+.footer-brand img { width: 38px; height: 38px; object-fit: contain; background: transparent; border-radius: 0; }
+.footer-brand p { font-size: 0.84rem; margin: 6px 0 0; max-width: 290px; }
+.footer-col h4 { font-family: var(--mono); font-size: 0.66rem; letter-spacing: 0.13em; text-transform: uppercase; color: var(--faint); margin-bottom: 13px; font-weight: 500; }
+.footer-col a { display: block; color: var(--muted); font-size: 0.86rem; padding: 4px 0; }
+.footer-col a:hover { color: var(--aqua); }
+.footer-bottom { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 36px; padding-top: 20px; border-top: 1px solid rgba(255, 179, 122, 0.09); font-family: var(--mono); font-size: 0.68rem; color: var(--faint); }
+.footer-bottom .mit { color: var(--gold); }
+

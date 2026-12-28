@@ -386,3 +386,15 @@ async fn start_local_provider() -> (String, Arc<Mutex<Vec<Value>>>) {
                 loop {
                     match stream.read(&mut buf).await { Ok(0) => break, Ok(n) => { raw.extend_from_slice(&buf[..n]);
                         if let Some(hdr_end) = find_bytes(&raw, b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&raw[..hdr_end]).to_string(); let mut len = 0usize;
+                            for line in head.lines().skip(1) { if let Some((k, v)) = line.split_once(':') { if k.eq_ignore_ascii_case("content-length") { len = v.trim().parse().unwrap_or(0); } } }
+                            if raw.len() >= hdr_end + 4 + len { break; }
+                        }
+                    }, Err(_) => break }
+                }
+                let Some(hdr_end) = find_bytes(&raw, b"\r\n\r\n") else { return; };
+                let head = String::from_utf8_lossy(&raw[..hdr_end]).to_string();
+                let mut lines = head.lines(); let req_line = lines.next().unwrap_or(""); let mut parts = req_line.split_whitespace(); let method = parts.next().unwrap_or(""); let url = parts.next().unwrap_or("");
+                let mut headers = serde_json::Map::new(); for line in lines { if let Some((k, v)) = line.split_once(':') { headers.insert(k.to_lowercase(), json!(v.trim())); } }
+                let body: Value = serde_json::from_slice(raw.get(hdr_end + 4..).unwrap_or(&[])).unwrap_or(Value::Null);
+                requests.lock().unwrap().push(json!({"method": method, "url": url, "headers": headers, "body": body}));

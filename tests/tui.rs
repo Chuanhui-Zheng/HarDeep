@@ -116,3 +116,27 @@ async fn onboarding_starts_vendor_free_and_flows_trust_setup_ready_launch_main()
     assert_eq!(app.screen, ScreenKind::Setup);
     assert_eq!(app.onboarding.provider_kind, "auto"); assert_eq!(app.onboarding.base_url, "");
     assert_eq!(host.config().providers.len(), 0);
+    let setup = app.snapshot(108, 32).join("\n");
+    assert!(setup.contains("Auto-detect") && setup.contains("Probe the URL")); assert!(!setup.contains("deepseek"));
+    let mut seen = vec![app.onboarding.provider_kind.clone()];
+    for _ in 0..PROVIDER_KINDS.len() - 1 { app.setup_cycle_provider(1); seen.push(app.onboarding.provider_kind.clone()); }
+    assert_eq!(seen, vec!["auto", "openai-compatible", "anthropic-compatible", "deepseek", "gemini"]);
+    app.setup_cycle_provider(1); assert_eq!(app.onboarding.provider_kind, "auto");
+    app.onboarding.connect_index = 1; app.onboarding.base_url = "not-a-url".into(); app.handle_key(TuiKey::enter()).await.unwrap();
+    assert!(app.onboarding.error.as_deref().unwrap_or("").contains("valid http(s) base URL"));
+    app.onboarding.base_url = "https://api.example.com/v1".into(); app.onboarding.connect_index = 2; app.handle_key(TuiKey::enter()).await.unwrap();
+    assert!(app.onboarding.error.as_deref().unwrap_or("").contains("Enter the API key")); assert_eq!(app.screen, ScreenKind::Setup);
+    app.onboarding.base_url = "http://127.0.0.1:11434/v1".into();
+    app.onboarding.resolved_kind = Some("openai-compatible".into()); app.onboarding.provider_id = Some("local".into());
+    app.onboarding.models = vec!["deepseek-local".into(), "local-b".into()];
+    app.onboarding.selected = ["deepseek-local".to_string()].into_iter().collect();
+    app.onboarding.setup_step = "models".into();
+    app.submit_setup_models().await.unwrap();
+    assert_eq!(app.screen, ScreenKind::Ready);
+    assert_eq!(host.config().providers.keys().collect::<Vec<_>>(), vec!["local"]);
+    assert_eq!(host.config().providers["local"].kind, "openai-compatible");
+    assert_eq!(host.selection().unwrap().provider, "local");
+    host.shutdown().await;
+    let host2 = Host::create(HostOptions { cwd: Some(cwd.path().to_path_buf()), home: Some(home.path().to_path_buf()), trusted: Some(true), env: Some(BTreeMap::new()), ..Default::default() }).await.unwrap();
+    let mut app2 = TuiApp::create(host2.clone(), TuiLaunchOptions::default(), init(false)).await.unwrap();
+    // ready -> launch -> main using same saved config

@@ -116,3 +116,29 @@ hardeep mcp list
 hardeep mcp resources
 ```
 
+`ocr_document` reads PDFs/images with the PDF text layer (`pdftotext`), native macOS Vision (`PDFKit` + `Vision` via the Swift helper), Linux `pdftoppm` + `tesseract`, or plain text. Missing backends return actionable guidance instead of pretending to work.
+
+## Verification and evaluation
+
+- No simulated benchmark numbers, tables or mock-API end-to-end fixtures are shipped.
+- `cargo test --locked` runs the Rust unit, integration and wire tests entirely offline against real code paths: context folds/cache/fallback, protocol conversions + local HTTP provider fixtures, tools/sandbox/tasks, runtime stores/approvals/MCP stdio+HTTP, CLI integration, and full TUI API-configuration flows (auto-detect → fetch models → save → send → persist → resume).
+- Real OpenCode Go API was verified during development with the configured key: streaming `deepseek-v4.1-flash` returned `OK` through the Anthropic-compatible adapter with session affinity. No key is stored in this repository.
+- Real **DeepSeek Harness** comparison runs are still pending the harness being supplied; HarDeep compares itself with DeepSeek Harness only.
+
+## Docs and reviews
+
+- Website: https://chuanhui-zheng.github.io/HarDeep/
+- Docs: https://chuanhui-zheng.github.io/HarDeep/docs.html
+- Changelog: https://chuanhui-zheng.github.io/HarDeep/changelog.html
+- Architecture: `docs/ARCHITECTURE.md` · Context engine: `docs/CONTEXT-ENGINE.md` · TUI: `docs/TUI.md` · Harness contract: `docs/HARNESS-CONTRACT.md`
+- Six dated kernel reviews against DeepSeek Harness: `docs/KERNEL-REVIEWS.md`
+
+## Known limitations
+
+- Public npm registry publication under `hardeep` still needs npm maintainer credentials; GitHub npm install and the release tarball are supported.
+- Windows has approval rules but no OS-enforced sandbox backend; Linux sandbox needs `bwrap`; macOS uses Seatbelt.
+- OCR needs system backends (`pdftotext`/`tesseract` or macOS Swift toolchain); images can alternatively be inspected with `read_image` on a vision model.
+- Pi package extension scripts are discovered and statically indexed for prompts/commands; arbitrary script execution is not embedded in the Rust core.
+- No MCP sampling/elicitation, no ACP/app-server daemon, no async subagents yet.
+
+MIT © 2026 Chuanhui Zheng. HarDeep is independent and not affiliated with or endorsed by DeepSeek AI.

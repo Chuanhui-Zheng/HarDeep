@@ -207,3 +207,30 @@ async fn provider_panel_edit_id_kind_and_delete_confirmation_visible() {
     host.shutdown().await;
 }
 
+#[tokio::test]
+async fn slash_commands_popup_prompt_templates_and_sessions_delete() {
+    let home = TempDir::new().unwrap(); let cwd = TempDir::new().unwrap();
+    fs::write(home.path().join("config.json"), serde_json::to_string(&base_config()).unwrap()).unwrap();
+    fs::write(home.path().join("auth.json"), json!({"providers":{"test":{"apiKey":"sk-test"}}}).to_string()).unwrap();
+    fs::create_dir_all(home.path().join("prompts")).unwrap();
+    fs::write(home.path().join("prompts/review.md"), "---\ndescription: Review patch\nargument-hint: <path>\n---\nPlease review $1 with care. Notes: $ARGUMENTS").unwrap();
+    let host = Host::create(HostOptions { cwd: Some(cwd.path().to_path_buf()), home: Some(home.path().to_path_buf()), trusted: Some(true), env: Some(BTreeMap::new()), ..Default::default() }).await.unwrap();
+    let mut app = TuiApp::create(host.clone(), TuiLaunchOptions::default(), init(true)).await.unwrap();
+    let names: Vec<String> = app.all_slash_commands().into_iter().map(|c| c.name).collect();
+    for wanted in ["image", "prompt", "mcp", "ext", "provider", "model", "context", "sessions", "review"] { assert!(names.contains(&wanted.to_string()), "missing slash command {wanted}: {names:?}"); }
+    app.insert_input("/prov"); app.update_popup();
+    let popup = app.popup.as_ref().unwrap(); assert_eq!(popup.kind, "slash"); assert_eq!(popup.matches[0].name, "provider");
+    app.clear_input(); app.insert_input("/prompt review src/a.js"); app.handle_key(TuiKey::enter()).await.unwrap();
+    assert_eq!(app.input, "Please review src/a.js with care. Notes: src/a.js");
+    app.clear_input();
+    // provider overlay from slash command
+    app.insert_input("/provider"); app.handle_key(TuiKey::enter()).await.unwrap();
+    assert!(matches!(app.overlay, Some(Overlay::ProviderList { .. })));
+    app.handle_key(TuiKey::escape()).await.unwrap();
+    // create additional sessions and delete one from /sessions with d
+    let first_id = app.runtime_id.clone().unwrap();
+    app.cmd_new().await.unwrap(); let second_id = app.runtime_id.clone().unwrap();
+    app.open_sessions_overlay();
+    let snap = app.snapshot(108, 32).join("\n");
+    assert!(snap.contains("SESSIONS") && snap.contains("d delete") && snap.contains(&first_id) && snap.contains(&second_id));
+    if let Some(Overlay::Sessions { index, entries, .. }) = &mut app.overlay { *index = entries.iter().position(|e| e.id == first_id).unwrap(); }

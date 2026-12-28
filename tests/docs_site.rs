@@ -144,3 +144,41 @@ fn website_old_navy_aqua_palette_full_viewport_and_install_highlight() {
     assert!(index.contains("0.9.0") && docs.contains("0.9.0"));
 }
 
+#[test]
+fn icon_is_transparent_and_docs_reviews_are_current() {
+    let svg = read("docs/icon.svg");
+    assert!(svg.contains("viewBox=\"0 0 128 128\""));
+    assert!(!svg.to_lowercase().contains("<rect"), "no background tile rect");
+    assert!(!svg.to_lowercase().contains("white") && !svg.contains("#fff"));
+    assert!(svg.contains("Transparent background"));
+    assert_eq!(read("site/assets/icon.svg"), svg);
+    for rel in ["docs/icon.png", "site/assets/icon.png", "site/assets/favicon.png"] {
+        let bytes = fs::read(root().join(rel)).unwrap();
+        assert_eq!(bytes[0], 0x89); assert_eq!(bytes[25], 6, "{rel} must be RGBA");
+    }
+    for (rel, needles) in [
+        ("docs/TUI.md", vec!["Launch screen", "no sidebar", "Session bar", "ctx 11k/1M", "#05080d", "#3ce6c4", "#5aa9ff", "Shift+Tab", "token stats box", "mouse wheel", "Update"]),
+        ("docs/CONTEXT-ENGINE.md", vec!["compactAt", "0.68", "ctx 11k/1M", "src/context.rs"]),
+        ("docs/HARNESS-CONTRACT.md", vec!["mcp__<server>__<tool>", "registerTool" ]),
+        ("docs/ARCHITECTURE.md", vec!["No implicit provider", "Anthropic", "Gemini", "pure-Rust"]),
+        ("CHANGELOG.md", vec!["v0.1.0", "v0.9.0", "2,500", "2026-12-29", "Rust"]),
+        ("docs/BENCHMARKS.md", vec!["No synthetic benchmark numbers", "DeepSeek Harness"]),
+    ] {
+        let text = read(rel);
+        for n in needles { assert!(text.contains(n), "{rel} missing {n}"); }
+        assert!(!text.contains("v1.0.0"));
+    }
+    assert!(!read("CHANGELOG.md").contains("v1.0.0"));
+    let index = read("docs/KERNEL-REVIEWS.md");
+    for (i, file) in ["01-core.md", "02-provider.md", "03-context.md", "04-tools.md", "05-runtime.md", "06-tui.md"].iter().enumerate() {
+        let rel = format!("docs/kernel-reviews/{file}");
+        let text = read(&rel);
+        assert!(text.contains(&format!("Review 0{}", i + 1)) && text.contains("**Date:** 2026-") && text.contains("DeepSeek Harness"), "{rel} date/reference");
+        assert!(index.contains(&format!("kernel-reviews/{file}")), "index links {file}");
+    }
+    for rel in ["workflows/plan.json", "workflows/review.json"] {
+        let v: Value = serde_json::from_str(&read(rel)).unwrap();
+        validate_workflow(&v, rel).unwrap();
+    }
+    assert!(!root().join("benchmarks/report.json").exists());
+}

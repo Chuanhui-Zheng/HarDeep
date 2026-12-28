@@ -30,3 +30,36 @@ fn tracked_text_files() -> Vec<PathBuf> {
     }).collect()
 }
 
+#[test]
+fn pure_rust_invariant_allowed_js_and_removed_artifacts() {
+    // Core implementation, CLI, tests and examples are Rust. Only packaging + static site may be JS.
+    let allowed_js: BTreeSet<&str> = ["npm/cli.js", "npm/install.js", "site/app.js"].into_iter().collect();
+    let mut seen_js = BTreeSet::new();
+    let mut files = Vec::new(); walk(&root(), &mut files);
+    for f in files {
+        let rel = f.strip_prefix(root()).unwrap().to_string_lossy().replace('\\', "/");
+        if rel.ends_with(".js") || rel.ends_with(".mjs") || rel.ends_with(".cjs") {
+            assert!(allowed_js.contains(rel.as_str()), "unexpected JavaScript file outside thin npm installer/site: {rel}");
+            seen_js.insert(rel.clone());
+        }
+    }
+    assert_eq!(seen_js.iter().map(String::as_str).collect::<BTreeSet<_>>(), allowed_js);
+    for rust_dir in ["src", "tests", "examples"] {
+        let mut list = Vec::new(); walk(&root().join(rust_dir), &mut list);
+        assert!(list.iter().all(|p| {
+            let ext = p.extension().and_then(|s| s.to_str());
+            ext == Some("rs") || ext == Some("swift") || p.components().any(|c| c.as_os_str() == "fixtures")
+        }), "{rust_dir} contains non-Rust implementation files");
+    }
+    assert!(exists("Cargo.toml") && exists("Cargo.lock") && exists("src/lib.rs") && exists("src/main.rs"));
+    let cargo = read("Cargo.toml");
+    assert!(cargo.contains("name = \"hardeep\"") && cargo.contains("version = \"0.9.0\""));
+    for removed in ["benchmarks", "test/mock-server.js", "scripts/pty-smoke.py", "bin/hardeep.js", "src/cli.js", "scripts/check.js", "scripts/render-demo.js"] {
+        assert!(!exists(removed), "removed artifact still present: {removed}");
+    }
+    // No mentions of another harness anywhere in tracked text.
+    let other = ["ri", "sso"].concat();
+    let mut offenders = Vec::new();
+    for f in tracked_text_files() {
+        let rel = f.strip_prefix(root()).unwrap().to_string_lossy().to_string();
+        if rel == "tests/docs_site.rs" { continue; }

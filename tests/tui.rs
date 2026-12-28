@@ -234,3 +234,24 @@ async fn slash_commands_popup_prompt_templates_and_sessions_delete() {
     let snap = app.snapshot(108, 32).join("\n");
     assert!(snap.contains("SESSIONS") && snap.contains("d delete") && snap.contains(&first_id) && snap.contains(&second_id));
     if let Some(Overlay::Sessions { index, entries, .. }) = &mut app.overlay { *index = entries.iter().position(|e| e.id == first_id).unwrap(); }
+    app.handle_key(TuiKey::ch("d")).await.unwrap();
+    let confirm = app.snapshot(108, 32).join("\n");
+    assert!(confirm.contains("DELETE SESSION") && confirm.contains("Delete session") && confirm.contains("Enter confirm deletion"));
+    app.handle_key(TuiKey::down()).await.unwrap();
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    let ids: Vec<String> = host.store.list(true, Some(&host.cwd), None).unwrap().into_iter().map(|m| m.id).collect();
+    assert!(!ids.contains(&first_id)); assert!(ids.contains(&second_id));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn mouse_new_session_click_wheel_scroll_shift_tab_and_update_prompt() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
+    let first_id = app.runtime_id.clone().unwrap();
+    // click the + New session button on mouse row 0
+    let line0 = app.snapshot(108, 32)[0].clone();
+    let col = line0.find("+ New session").unwrap();
+    app.handle_mouse_click(col, 0).await;
+    let second_id = app.runtime_id.clone().unwrap();
+    assert_ne!(first_id, second_id);
+    // wheel scroll over a long transcript

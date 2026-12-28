@@ -74,3 +74,45 @@ async fn main_welcome_layout_status_bar_narrow_and_short_sizes() {
     assert!(status.contains("Shift+Tab auto-edit") && status.contains("test/test-model") && status.contains("high") && status.contains("ctx 0/1M") && status.contains("? help"));
     for removed in ["SESSION ", "CONTEXT HORIZON", "CHANGES", "GOAL", "capsules", "dupes", "summaries", "fold 68%"] { assert!(!plain.contains(removed), "main view should not include {removed}"); }
     // welcome moved lower than center-top: giant logo begins at least row 6 (0-based)
+    let logo_start = lines.iter().position(|l| l.contains("█     █  █████")).unwrap();
+    assert!(logo_start >= 6, "welcome logo should be shifted lower, started at row {logo_start}");
+    app.ledger = Some(Ledger { used_tokens: 11_000, window: 1_000_000, ratio: 0.011, thresholds: LedgerThresholds { compact_at: 0.68, critical_at: 0.86, target: 0.32, defer_growth: 0.08, cache_aware: true }, ..Default::default() });
+    assert!(app.snapshot(108, 32)[31].contains("ctx 11k/1M"));
+    let narrow = app.snapshot(80, 24); assert_eq!(narrow.len(), 24); for l in &narrow { assert!(string_width(l) <= 80, "narrow line too wide: {l}"); }
+    assert!(narrow.join("\n").contains("Ask anything")); assert!(narrow.last().unwrap().contains("ctx 11k/1M"));
+    let short = app.snapshot(72, 14); assert_eq!(short.len(), 14); assert!(short[0].contains("+ New session"));
+    for l in &short { assert!(string_width(l) <= 72); }
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn palettes_are_black_teal_blue_and_ansi_modes_work() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
+    for name in ["abyss", "dawn", "kelp", "mono"] { assert!(app.themes.contains_key(name)); }
+    let abyss = &app.themes["abyss"];
+    assert_eq!(abyss.bg, "#05080d"); assert_eq!(abyss.accent, "#3ce6c4"); assert_eq!(abyss.accent2, "#5aa9ff");
+    assert_eq!(abyss.user_bg, "#0d2238"); assert_eq!(abyss.user_label, "#7bc4ff");
+    let rgb = parse_hex(&abyss.bg); assert!(rgb.0 < 10 && rgb.1 < 15 && rgb.2 < 20);
+    for name in ["abyss", "dawn", "kelp", "mono"] {
+        app.theme_name = name.into();
+        let lines = app.snapshot(108, 32); assert_eq!(lines.len(), 32); assert!(lines.join("\n").contains("HAR⋆DEEP"));
+        let ansi = app.snapshot_ansi(100, 28, "truecolor"); assert!(ansi.contains("\x1b[0;") && ansi.contains("38;2;"));
+        let plain = app.snapshot_ansi(100, 28, "none"); assert!(!plain.contains('\x1b'));
+        let ansi256 = app.snapshot_ansi(80, 24, "256"); assert!(ansi256.contains("38;5;"));
+        let ansi16 = app.snapshot_ansi(80, 24, "16"); assert!(ansi16.contains("\x1b[0;"));
+    }
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn onboarding_starts_vendor_free_and_flows_trust_setup_ready_launch_main() {
+    let home = TempDir::new().unwrap(); let cwd = TempDir::new().unwrap();
+    // trust screen starts when workspace is untrusted
+    let host = Host::create(HostOptions { cwd: Some(cwd.path().to_path_buf()), home: Some(home.path().to_path_buf()), trusted: Some(false), env: Some(BTreeMap::new()), ..Default::default() }).await.unwrap();
+    let mut app = TuiApp::create(host.clone(), TuiLaunchOptions::default(), TuiInit { initial_screen: Some(ScreenKind::Trust), skip_launch: true, ..init(false) }).await.unwrap();
+    assert_eq!(app.screen, ScreenKind::Trust);
+    assert!(app.snapshot(108, 32).join("\n").contains("trust gate"));
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    assert_eq!(app.screen, ScreenKind::Setup);
+    assert_eq!(app.onboarding.provider_kind, "auto"); assert_eq!(app.onboarding.base_url, "");
+    assert_eq!(host.config().providers.len(), 0);

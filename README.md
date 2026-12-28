@@ -83,3 +83,36 @@ First run: **trust gate → connect (kind `auto`, fetch detected models) → cho
 | `deepseek` | DeepSeek official | Chat Completions with `reasoning_content`, tool deltas and cache telemetry. Appears only after you add it. |
 | `gemini` | generateContent | `:generateContent` / `:streamGenerateContent?alt=sse`, inline images, function declarations, usage metadata. |
 
+Add connections with `/provider` in the TUI, onboarding, or `hardeep config`; `hardeep doctor --online` tests the configured route. Onboarding sorts DeepSeek models first and skips embedding/media models by default. Endpoints on `opencode.ai` automatically send `x-opencode-session` from the session id. Resumed sessions whose saved provider/model was removed automatically rebind to the current configured route instead of leaving `/model` or sending broken.
+
+## Tools
+
+**Core (default pack):** `read_file`, `write_file`, `edit_file`, `glob`, `grep`, `bash`, `task_output`, `task_stop`, `evidence_recall`, `update_plan`, `memory_write`, `read_image`, `ocr_document`, `agent`
+
+**Extended (`--tool-pack all`):** `list_dir`, `memory_read`, `web_fetch`, `skill_read`, `workflow_run`
+
+**MCP (always enabled when servers are configured):** `mcp_list_resources`, `mcp_read_resource`, plus `mcp__<server>__<tool>` for each discovered remote tool.
+
+Removed as redundant: `git_diff`, `git_status`, `apply_edits`, `delete_file`, `move_file` (use `bash` or the focused file tools). Sandbox, approval modes, deny-over-allow rules and skills remain.
+
+## Pi-compatible packages
+
+```sh
+hardeep extension install npm:@example/pack@1.0.0
+hardeep extension install git:github.com/example/pack@v1
+hardeep extension install ./local-pack
+hardeep extension list
+hardeep prompt list
+```
+
+Packages install under `~/.hardeep/packages` and record in `config.extensions.packages`. A `pi` (or `hardeep`) manifest may declare `extensions`, `prompts`, `themes`, `skills` and `mcpServers`, or conventional directories are discovered. Prompt templates support `$1…$9`, `$ARGUMENTS` and `$@`; themes/JSON overlays and skill dirs load dynamically. See `site/docs.html#extensions`.
+
+## MCP and OCR
+
+```sh
+hardeep mcp add docs --command npx --args "-y @example/mcp-server"
+hardeep mcp add remote --url https://example.com/mcp
+hardeep mcp list
+hardeep mcp resources
+```
+

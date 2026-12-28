@@ -255,3 +255,28 @@ async fn mouse_new_session_click_wheel_scroll_shift_tab_and_update_prompt() {
     let second_id = app.runtime_id.clone().unwrap();
     assert_ne!(first_id, second_id);
     // wheel scroll over a long transcript
+    app.transcript = (0..30).map(|i| Block::Assistant { text: format!("reply number {i}\nsecond line of reply {i}\nthird line of reply {i}"), reasoning: String::new(), latency_ms: Some(1000), ttft_ms: None, usage: Some(AssistantUsage { input_tokens: 10, output_tokens: 5, cache_hit_rate: 0.0 }), resumed: true }).collect();
+    app.cols = 108; app.rows = 32;
+    let before = app.snapshot(108, 32).join("\n");
+    app.handle_scroll(3);
+    assert!(app.scroll > 0, "wheel up should scroll back");
+    let after = app.snapshot(108, 32).join("\n");
+    assert!(after.contains("↑") && after.contains("PgUp"), "scroll indicator missing:\n{after}");
+    assert_ne!(before, after);
+    app.handle_scroll(-3); assert_eq!(app.scroll, 0);
+    // Shift+Tab cycles modes; Tab does not
+    assert_eq!(app.mode, "auto-edit");
+    app.handle_key(TuiKey::shift_tab()).await.unwrap(); assert_eq!(app.mode, "full-auto");
+    assert!(app.snapshot(108, 32)[31].contains("Shift+Tab full-auto"));
+    app.handle_key(TuiKey::tab()).await.unwrap(); assert_eq!(app.mode, "full-auto");
+    app.handle_key(TuiKey::shift_tab()).await.unwrap(); assert_eq!(app.mode, "plan");
+    app.handle_key(TuiKey::shift_tab()).await.unwrap(); assert_eq!(app.mode, "suggest");
+    app.handle_key(TuiKey::shift_tab()).await.unwrap(); assert_eq!(app.mode, "auto-edit");
+    // update prompt appears when a newer release is known and asks the user
+    let info = UpdateInfo { current: "0.9.0".into(), latest: Some("0.9.2".into()), update_available: true, release_url: "https://example.invalid/release".into(), error: None, checked_online: true };
+    app.set_update_available(info.clone());
+    let prompt = app.snapshot(108, 32).join("\n");
+    assert!(prompt.contains("UPDATE AVAILABLE") && prompt.contains("0.9.0 → 0.9.2") && prompt.contains("Update now?  [y] Update   [n] Later"));
+    app.handle_key(TuiKey::ch("n")).await.unwrap(); assert!(app.update_prompt.is_none());
+    assert!(!app.snapshot(108, 32).join("\n").contains("UPDATE AVAILABLE"));
+    // next launch/check asks again

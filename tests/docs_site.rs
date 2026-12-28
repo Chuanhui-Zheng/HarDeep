@@ -63,3 +63,50 @@ fn pure_rust_invariant_allowed_js_and_removed_artifacts() {
     for f in tracked_text_files() {
         let rel = f.strip_prefix(root()).unwrap().to_string_lossy().to_string();
         if rel == "tests/docs_site.rs" { continue; }
+        if let Ok(text) = fs::read_to_string(&f) { if text.to_lowercase().contains(&other) { offenders.push(rel); } }
+    }
+    assert!(offenders.is_empty(), "files mentioning another harness: {offenders:?}");
+    for rel in ["README.md", "site/index.html", "site/docs.html", "site/changelog.html"] {
+        let text = read(rel);
+        let lower = text.to_lowercase();
+        for bad in ["bench-tab", "effective units", "benchmarks/report.json", "mock deepseek"] { assert!(!lower.contains(bad), "{rel} must not present simulated benchmark data"); }
+    }
+}
+
+#[test]
+fn readme_documents_rust_tui_install_providers_and_centered_links() {
+    let readme = read("README.md");
+    assert!(readme.contains("docs/demo.gif") && exists("docs/demo.gif"));
+    let gif = fs::metadata(root().join("docs/demo.gif")).unwrap().len();
+    assert!(gif > 500_000 && gif < 9_500_000, "demo gif size {gif}");
+    assert_eq!(fs::metadata(root().join("site/assets/demo.gif")).unwrap().len(), gif);
+    assert_eq!(fs::read(root().join("docs/demo.gif")).unwrap(), fs::read(root().join("site/assets/demo.gif")).unwrap());
+    assert!(readme.contains("npm install -g github:Chuanhui-Zheng/HarDeep"));
+    assert!(readme.contains("cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.0 --locked"));
+    assert!(readme.contains("MIT") && readme.contains("not affiliated with or endorsed by DeepSeek AI"));
+    for token in ["deepseek", "openai-compatible", "anthropic-compatible", "gemini", "auto", "read_image", "ocr_document", "mcp__<server>__<tool>", "DeepSeek Harness", "No provider or model is created by default", "No simulated benchmark numbers", "docs/icon.png", "release-v0.9.0", "Launch screen", "+ New session", "ctx 11k/1M", "Shift+Tab", "hardeep-0.9.0.tgz", "pure-Rust", "token box", "right-aligned", "context bar", "update", "Website", "Docs", "Changelog", "Releases"] {
+        assert!(readme.contains(token), "README missing {token}");
+    }
+    assert!(!readme.contains("v1.0.0"), "README should target v0.9.0");
+    assert!(readme.contains("<p align=\"center\">") && readme.contains("https://chuanhui-zheng.github.io/HarDeep/"));
+    // README must not claim the runtime is Node.
+    assert!(!readme.contains("Requires Node.js") && !readme.contains("Node >= 22.13"));
+    let pkg: Value = serde_json::from_str(&read("package.json")).unwrap();
+    assert_eq!(pkg["version"], "0.9.0");
+    assert!(pkg.get("dependencies").is_none(), "npm package must have zero runtime dependencies");
+    assert_eq!(pkg["bin"]["hardeep"], "npm/cli.js");
+    assert!(!pkg["files"].as_array().unwrap().iter().any(|v| v == "src/cli.js"));
+}
+
+#[test]
+fn website_old_navy_aqua_palette_full_viewport_and_install_highlight() {
+    let index = read("site/index.html"); let docs = read("site/docs.html"); let changelog = read("site/changelog.html");
+    let app = read("site/app.js"); let css = read("site/styles.css"); let install_sh = read("site/install.sh");
+    for (name, html) in [("index", &index), ("docs", &docs), ("changelog", &changelog)] {
+        assert!(html.contains("assets/icon.png"), "{name} references icon");
+        assert!(html.contains("styles.css") && html.contains("app.js") && html.contains("MIT"));
+        assert!(html.contains("class=\"nav-github\"") && html.contains("https://github.com/Chuanhui-Zheng/HarDeep"));
+        assert!(!html.contains("http://fonts.") && !html.contains("https://fonts.") && !html.contains("cdn.") && !html.contains("unpkg") && !html.contains("jsdelivr"));
+        assert!(!html.contains("v1.0.0"), "{name} should not mention v1.0.0");
+        assert!(html.contains("#06111f"), "{name} theme color should be old navy");
+        assert!(!html.contains("#080a10") && !html.contains("#ff8c42"), "{name} should not use black/orange tokens");

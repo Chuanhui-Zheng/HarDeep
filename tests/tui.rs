@@ -280,3 +280,32 @@ async fn mouse_new_session_click_wheel_scroll_shift_tab_and_update_prompt() {
     app.handle_key(TuiKey::ch("n")).await.unwrap(); assert!(app.update_prompt.is_none());
     assert!(!app.snapshot(108, 32).join("\n").contains("UPDATE AVAILABLE"));
     // next launch/check asks again
+    app.set_update_available(info);
+    assert!(app.snapshot(108, 32).join("\n").contains("UPDATE AVAILABLE"));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn full_tui_api_configuration_flow_and_transcript_reply_stats() {
+    let (base, requests) = start_local_provider().await;
+    let home = TempDir::new().unwrap(); let cwd = TempDir::new().unwrap();
+    let host = Host::create(HostOptions { cwd: Some(cwd.path().to_path_buf()), home: Some(home.path().to_path_buf()), trusted: Some(true), env: Some(BTreeMap::new()), ..Default::default() }).await.unwrap();
+    let mut app = TuiApp::create(host.clone(), TuiLaunchOptions::default(), init(false)).await.unwrap();
+    assert_eq!(app.screen, ScreenKind::Setup);
+    assert_eq!(app.onboarding.provider_kind, "auto");
+    app.handle_key(TuiKey::down()).await.unwrap(); assert_eq!(app.onboarding.connect_index, 1);
+    app.handle_key(TuiKey::paste(&base)).await.unwrap(); assert_eq!(app.onboarding.base_url, base);
+    app.handle_key(TuiKey::down()).await.unwrap(); assert_eq!(app.onboarding.connect_index, 2);
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    assert_eq!(app.screen, ScreenKind::Setup);
+    assert_eq!(app.onboarding.setup_step, "models", "{:?}", app.onboarding.error);
+    assert_eq!(app.onboarding.resolved_kind.as_deref(), Some("openai-compatible"));
+    assert!(app.onboarding.models.contains(&"deepseek-local".to_string()));
+    assert_eq!(app.onboarding.models[0], "deepseek-local");
+    assert!(app.onboarding.selected.contains("deepseek-local") && !app.onboarding.selected.contains("embedding-model"));
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    assert_eq!(app.screen, ScreenKind::Ready, "{:?}", app.onboarding.error);
+    assert_eq!(host.selection().unwrap().provider_kind, "openai-compatible");
+    assert_eq!(host.selection().unwrap().model, "deepseek-local");
+    app.handle_key(TuiKey::enter()).await.unwrap(); assert_eq!(app.screen, ScreenKind::Launch);
+    app.handle_key(TuiKey::enter()).await.unwrap(); assert_eq!(app.screen, ScreenKind::Main);

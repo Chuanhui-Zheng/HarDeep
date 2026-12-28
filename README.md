@@ -54,3 +54,32 @@ curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh
 npm install -g ./hardeep-0.9.0.tgz
 ```
 
+The npm installer shows its own HarDeep banner, progress steps and coloured status panel (similar in spirit to Pi's installer, with an original black/teal/blue design). It is only a launcher/installer; after installation `hardeep` is a single native binary. Start inside a project:
+
+```sh
+cd ~/src/your-app
+hardeep
+```
+
+First run: **trust gate → connect (kind `auto`, fetch detected models) → choose models → ready → launch screen → main**. The launch screen shows the giant logo and input box; press Enter to resume the last opened session or type a prompt to continue it. Keys live only in `~/.hardeep/auth.json` (0600).
+
+## Terminal UI
+
+- **Launch screen:** giant 63-column × 9-row `HAR⋆DEEP` block wordmark, version/tagline, panel input box with route/effort/mode line, shortcut hints and cwd/version edges.
+- **Session bar (top):** `◉ HAR⋆DEEP`, conversation title and a mouse-clickable `+ New session` button. `Ctrl+N` creates a session; `Ctrl+K` or `/sessions` opens the manager to search, switch, fork, archive or delete (press `d` for confirmed deletion). The last opened session is reopened on the next launch.
+- **Main area:** welcome with the giant logo, route, workspace, tips and keys when empty (lowered slightly from the top-centre), full-width transcript otherwise. Your prompts are right-aligned; AI replies stay left-aligned. Each reply ends with a visible dark token box showing `input N tok · output N tok · N tk/s`. The mouse wheel scrolls the conversation.
+- **Bottom status bar:** `Shift+Tab <mode>` written in English on the left; `provider/model · effort · ctx 11k/1M · ? help` on the right, with a 10-cell progress bar that is teal for used context and grey for free context. `Shift+Tab` cycles `plan → suggest → auto-edit → full-auto`; Tab is not a mode key.
+- **Popups:** `/provider`, `/model`, `/context`, sessions, memory, goals, rewind, tasks, agents, workflows, MCP, extensions and prompt templates stay modal panels.
+- **Updates:** every launch checks for a newer GitHub release; when available a modal asks `Update now? [y] Update / [n] Later`. CLI: `hardeep update --check`.
+- **Palette:** default `abyss` is a black background with teal-green and blue accents: background `#05080d`, panel `#0a111a`, teal `#3ce6c4`, blue `#5aa9ff`, text `#e6f2fb`; user bubbles use dark blue `#0d2238`.
+
+## Providers
+
+| Kind | Protocol | Notes |
+| --- | --- | --- |
+| `auto` | probes candidates | Default. Tries URL-hinted protocols, then OpenAI-compatible, Anthropic-compatible and Gemini model-list endpoints; saves the first valid answer. |
+| `openai-compatible` | Chat Completions | Streaming deltas, tool calls, usage; optional `stream_options` fallback. |
+| `anthropic-compatible` | Messages API | `/v1/messages`, `x-api-key`, `anthropic-version`, content blocks, tool_use/tool_result, thinking and cache usage. |
+| `deepseek` | DeepSeek official | Chat Completions with `reasoning_content`, tool deltas and cache telemetry. Appears only after you add it. |
+| `gemini` | generateContent | `:generateContent` / `:streamGenerateContent?alt=sse`, inline images, function declarations, usage metadata. |
+

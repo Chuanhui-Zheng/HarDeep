@@ -369,3 +369,20 @@ async fn wait_for<F: FnMut(&TuiApp) -> bool>(app: &mut TuiApp, mut pred: F, time
         app.tick().await;
         if pred(app) { return; }
         if start.elapsed() > Duration::from_millis(timeout_ms) { panic!("timed out waiting; transcript blocks={} snapshot:\n{}", app.transcript.len(), app.snapshot(108, 32).join("\n")); }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn start_local_provider() -> (String, Arc<Mutex<Vec<Value>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap(); let addr = listener.local_addr().unwrap();
+    let requests: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let req_clone = requests.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else { break; };
+            let requests = req_clone.clone();
+            tokio::spawn(async move {
+                let mut raw = Vec::new(); let mut buf = [0u8; 4096];
+                loop {
+                    match stream.read(&mut buf).await { Ok(0) => break, Ok(n) => { raw.extend_from_slice(&buf[..n]);
+                        if let Some(hdr_end) = find_bytes(&raw, b"\r\n\r\n") {

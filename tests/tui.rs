@@ -398,3 +398,17 @@ async fn start_local_provider() -> (String, Arc<Mutex<Vec<Value>>>) {
                 let mut headers = serde_json::Map::new(); for line in lines { if let Some((k, v)) = line.split_once(':') { headers.insert(k.to_lowercase(), json!(v.trim())); } }
                 let body: Value = serde_json::from_slice(raw.get(hdr_end + 4..).unwrap_or(&[])).unwrap_or(Value::Null);
                 requests.lock().unwrap().push(json!({"method": method, "url": url, "headers": headers, "body": body}));
+                let body_str = if method == "GET" && url == "/v1/models" { json!({"object":"list","data":[{"id":"embedding-model"},{"id":"local-model"},{"id":"deepseek-local"}]}).to_string() }
+                else if method == "POST" && url == "/v1/chat/completions" {
+                    let sse = [json!({"choices":[{"delta":{"reasoning_content":"local thought"}}]}), json!({"choices":[{"delta":{"content":"hello from local server"}}]}), json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":120,"completion_tokens":6,"prompt_tokens_details":{"cached_tokens":60}}})].iter().map(|v| format!("data: {v}\n\n")).collect::<String>() + "data: [DONE]\n\n";
+                    sse
+                } else { json!({"error":{"message":"not found"}}).to_string() };
+                let ctype = if url.contains("chat/completions") { "text/event-stream" } else { "application/json" };
+                let resp = format!("HTTP/1.1 200 OK\r\ncontent-type: {ctype}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body_str}", body_str.len());
+                let _ = stream.write_all(resp.as_bytes()).await; let _ = stream.flush().await;
+            });
+        }
+    });
+    (format!("http://127.0.0.1:{}/v1", addr.port()), requests)
+}
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> { haystack.windows(needle.len()).position(|w| w == needle) }

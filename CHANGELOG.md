@@ -92,3 +92,13 @@ help overlays and onboarding.
 Runtime host: streaming turn loop, durable session store, checkpoints,
 subagents, workflows, goals, memory, skills, approvals, rewind.
 
+## v0.2.0 — 2026-10-05
+
+Workspace tools, shell tasks, permission matrix, approval rules, OS sandbox
+(Seatbelt/bubblewrap), `web_fetch` SSRF guard.
+
+## v0.1.0 — 2026-09-21
+
+Foundation: config/trust/paths, DeepSeek-native provider transport with SSE,
+retries and summary cache, Context Tide engine (burn, dedupe, capsules,
+warm-prefix hold, append-only chronicle folds, extractive fallback).

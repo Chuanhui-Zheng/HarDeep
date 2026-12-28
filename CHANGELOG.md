@@ -65,3 +65,30 @@ animation, README rewrite.
 Website compressed into full-viewport slides; docs rewritten for providers,
 tools, multimodal, MCP and packages; removed remaining synthetic metrics.
 
+## v0.7.0 — 2026-12-08
+
+Removed simulated benchmark data and mock-API end-to-end fixtures. Evaluation
+policy now requires real harness runs.
+
+## v0.6.0 — 2026-11-26
+
+Architecture, context engine, TUI and harness-contract docs; six dated kernel
+reviews against DeepSeek Harness.
+
+## v0.5.0 — 2026-11-18
+
+`exec` (JSONL, verifier, goal, stdin, resume), `doctor`, `blueprint`, `sessions`,
+`context`/`compact`, `rewind`, `workflow`, `goal`, `memory`, `config`, `trust`.
+
+## v0.4.0 — 2026-11-09
+
+Original terminal interface: cell-buffer renderer, key parser, palettes,
+transcript cards, composer, streaming, approvals,
+model/provider/session/memory/goal/rewind/tasks/agents/workflows/status/context/
+help overlays and onboarding.
+
+## v0.3.0 — 2026-10-29
+
+Runtime host: streaming turn loop, durable session store, checkpoints,
+subagents, workflows, goals, memory, skills, approvals, rewind.
+

@@ -110,3 +110,37 @@ fn website_old_navy_aqua_palette_full_viewport_and_install_highlight() {
         assert!(!html.contains("v1.0.0"), "{name} should not mention v1.0.0");
         assert!(html.contains("#06111f"), "{name} theme color should be old navy");
         assert!(!html.contains("#080a10") && !html.contains("#ff8c42"), "{name} should not use black/orange tokens");
+    }
+    let slides = index.matches("class=\"slide").count();
+    assert!(slides >= 8, "slides count {slides}");
+    assert!(index.contains("class=\"deck\"") && index.contains("id=\"deckRail\""));
+    assert!(index.contains("pure Rust") && index.contains("zero npm runtime") && index.contains("Shift+Tab auto-edit"));
+    assert!(index.contains("ctx 11k/1M") && index.contains("input N tok") && index.contains("tk/s"));
+    assert!(index.contains("Update") && index.contains("+ New session"));
+    // old palette tokens preserved
+    for token in ["--ink: #06111f", "--aqua: #5de4d0", "--aqua-2: #2bb8c4", "--amber: #ffb454", "--gold: #ffd27a", "--text: #dcebf4"] {
+        assert!(css.contains(token), "CSS missing old palette token {token}");
+    }
+    assert!(!css.contains("#080a10") && !css.contains("#ff8c42") && !css.contains("#ffb37a") && !css.contains("#ffd0a3") && !css.contains("255, 140, 66") && !css.contains("255, 179, 122"), "website must not keep black/orange palette");
+    // full viewport + fixed header + larger UI/highlighted install
+    assert!(css.contains("scroll-snap-type: y mandatory"));
+    assert!(css.contains("scroll-snap-align: start"));
+    assert!(css.contains("height: 100vh; min-height: 100vh"));
+    assert!(css.contains(".deck-mode .site-header { position: fixed;"));
+    assert!(css.contains("font-size: clamp(14.2px, 1.85vh, 18px)"));
+    assert!(css.contains(".deck .install-card") && css.contains("box-shadow: 0 0 0 1px rgba(93, 228, 208, 0.18) inset, 0 0 44px rgba(93, 228, 208, 0.24)"));
+    assert!(css.contains(".deck .install-code pre { font-size: 1.08rem"));
+    assert!(css.contains(".deck .review-card") && css.contains("min-height: 25rem"));
+    assert!(app.contains("deck-mode") && app.contains("ArrowDown") && app.contains("scrollTo"));
+    assert!(!app.to_lowercase().contains("bench") && !app.to_lowercase().contains(&["ris", "so"].concat()));
+    assert!(app.contains("cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.0 --locked"));
+    assert!(!app.contains("Node.js ≥ 22.13") && !app.contains("node bin/hardeep.js"));
+    assert!(install_sh.contains("HARDEEP_VERSION") && install_sh.contains("cargo install") && install_sh.contains("pure Rust"));
+    let sh_check = Command::new("sh").args(["-n", root().join("site/install.sh").to_str().unwrap()]).output().unwrap();
+    assert!(sh_check.status.success(), "site/install.sh syntax: {}", String::from_utf8_lossy(&sh_check.stderr));
+    assert!(docs.contains("id=\"quickstart\"") && docs.contains("id=\"providers\"") && docs.contains("id=\"context\"") && docs.contains("id=\"tools\"") && docs.contains("id=\"multimodal\"") && docs.contains("id=\"extensions\""));
+    assert!(docs.contains("No simulated benchmark numbers") && docs.contains("Launch screen") && docs.contains("Shift+Tab") && docs.contains("ctx 11k/1M") && docs.contains("pure-Rust"));
+    assert!(changelog.contains("2026-09-12") && changelog.contains("2026-12-29") && changelog.contains("v0.1.0") && changelog.contains("v0.9.0") && changelog.contains("2,500"));
+    assert!(index.contains("0.9.0") && docs.contains("0.9.0"));
+}
+

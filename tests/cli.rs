@@ -228,3 +228,28 @@ async fn cli_exec_against_local_http_provider_streams_persists_and_resumes() {
 }
 
 #[tokio::test]
+async fn cli_update_check_and_confirmed_update_command() {
+    let (home, cwd) = setup();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else { break; };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096]; let _ = stream.read(&mut buf).await;
+                let body = json!({"tag_name":"v9.9.9","html_url":"https://example.invalid/release"}).to_string();
+                let resp = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                let _ = stream.write_all(resp.as_bytes()).await; let _ = stream.flush().await;
+            });
+        }
+    });
+    let url = format!("http://127.0.0.1:{}/latest", addr.port());
+    let (code, out, err) = run_cli(&["update", "--check", "--json"], &home, &cwd, &[("HARDEEP_UPDATE_CHECK_URL", url.as_str())], None).await;
+    assert_eq!(code, 0, "{err}");
+    let info: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(info["current"], "0.9.0"); assert_eq!(info["latest"], "9.9.9"); assert_eq!(info["updateAvailable"], true);
+    let (code, out, err) = run_cli(&["update"], &home, &cwd, &[("HARDEEP_UPDATE_CHECK_URL", url.as_str()), ("HARDEEP_UPDATE_COMMAND", "printf updated-in-test")], None).await;
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("new version 9.9.9 is available"), "{out}");
+    assert!(out.contains("Updated:"), "{out}");
+}

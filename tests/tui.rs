@@ -309,3 +309,41 @@ async fn full_tui_api_configuration_flow_and_transcript_reply_stats() {
     assert_eq!(host.selection().unwrap().model, "deepseek-local");
     app.handle_key(TuiKey::enter()).await.unwrap(); assert_eq!(app.screen, ScreenKind::Launch);
     app.handle_key(TuiKey::enter()).await.unwrap(); assert_eq!(app.screen, ScreenKind::Main);
+    let first_session = app.runtime_id.clone().unwrap();
+    assert_eq!(app.runtime.as_ref().unwrap().lock().await.selection.as_ref().unwrap().base_url, base);
+    // send prompt through real composer and local HTTP provider
+    app.handle_key(TuiKey::paste("hello local")).await.unwrap();
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    wait_for(&mut app, |a| a.transcript.iter().any(|b| matches!(b, Block::Assistant { text, .. } if text.contains("hello from local server"))), 5000).await;
+    let assistant = app.transcript.iter().find_map(|b| if let Block::Assistant { text, reasoning, usage, .. } = b { Some((text.clone(), reasoning.clone(), usage.clone())) } else { None }).unwrap();
+    assert!(assistant.0.contains("hello from local server")); assert!(assistant.1.contains("local thought"));
+    let usage = assistant.2.unwrap(); assert_eq!(usage.input_tokens, 120); assert_eq!(usage.output_tokens, 6);
+    let reqs = requests.lock().unwrap().clone();
+    let chat_req = reqs.iter().find(|r| r["method"] == "POST" && r["url"] == "/v1/chat/completions").unwrap();
+    assert!(chat_req["headers"]["accept"].as_str().unwrap_or("").contains("text/event-stream"));
+    assert_eq!(chat_req["body"]["model"], "deepseek-local"); assert_eq!(chat_req["body"]["stream"], true);
+    assert_eq!(chat_req["body"]["messages"].as_array().unwrap().last().unwrap()["content"], "hello local");
+    let ledger = app.ledger.as_ref().unwrap(); assert!(ledger.used_tokens > 0);
+    let snap = app.snapshot(108, 32).join("\n");
+    assert!(app.snapshot(108, 32)[31].contains("ctx "), "status bar: {}", app.snapshot(108, 32)[31]);
+    // token stats box after assistant reply
+    assert!(snap.contains("input 120 tok · output 6 tok"), "{snap}");
+    assert!(snap.contains("tk/s") && snap.contains('┌') && snap.contains('└'), "{snap}");
+    // user input is right-aligned, AI reply stays on the left
+    let snap_lines = app.snapshot(108, 32);
+    assert!(snap_lines.iter().skip(2).any(|l| l.contains("YOU")), "user header missing:\n{}", snap_lines.join("\n"));
+    let user_line = snap_lines.iter().skip(2).find(|l| l.contains("hello local")).unwrap_or_else(|| panic!("user text line missing:\n{}", snap_lines.join("\n"))).clone();
+    let leading = user_line.chars().take_while(|c| *c == ' ').count();
+    assert!(leading > 30, "user message should be right aligned, got {leading} leading spaces: {user_line:?}");
+    let ai_line = app.snapshot(108, 32).into_iter().find(|l| l.contains("hello from local server")).expect("ai line");
+    let ai_leading = ai_line.chars().take_while(|c| *c == ' ').count();
+    assert!(ai_leading <= 4, "assistant reply should be left aligned: {ai_line:?}");
+    // context bar half teal/half gray at 50% usage
+    let win = app.current_context_window();
+    app.ledger.as_mut().unwrap().used_tokens = (win / 2) as usize;
+    let ansi = app.snapshot_ansi(108, 32, "truecolor");
+    let last_line = ansi.lines().last().unwrap();
+    let teal_blocks = last_line.matches("38;2;60;230;196;48;2;10;17;26m█").count();
+    let gray_blocks = last_line.matches("38;2;58;69;85;48;2;10;17;26m█").count();
+    assert!(teal_blocks >= 5 && gray_blocks >= 5, "expected half teal half gray context bar, teal={teal_blocks} gray={gray_blocks} line={last_line}");
+    // restart same home/cwd: launch screen -> Enter resumes the same session with transcript + stats box

@@ -8,7 +8,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "0.8.5";
+pub const VERSION: &str = "0.8.6";
 
 #[derive(Debug, Clone)]
 pub struct HarDeepError {

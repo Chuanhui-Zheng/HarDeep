@@ -183,3 +183,27 @@ async fn provider_panel_edit_id_kind_and_delete_confirmation_visible() {
     app.open_provider_edit_new();
     match &app.overlay { Some(Overlay::ProviderEdit { edit, .. }) => { assert_eq!(edit.kind, "auto"); assert_eq!(edit.base_url, ""); } _ => panic!("expected provider edit") }
     if let Some(Overlay::ProviderEdit { edit, .. }) = &mut app.overlay { edit.field = 0; }
+    app.handle_key(TuiKey::right()).await.unwrap();
+    match &app.overlay { Some(Overlay::ProviderEdit { edit, .. }) => assert_eq!(edit.kind, "openai-compatible"), _ => panic!() }
+    assert!(app.snapshot(108, 32).join("\n").contains("base URL"));
+    app.open_provider_edit_existing("test");
+    if let Some(Overlay::ProviderEdit { edit, .. }) = &mut app.overlay { edit.base_url = "http://localhost:9000/v1".into(); edit.api_key = "sk-local-key".into(); }
+    let edit = match &app.overlay { Some(Overlay::ProviderEdit { edit, .. }) => edit.clone(), _ => panic!() };
+    app.save_provider_edit(&edit).await.unwrap();
+    assert_eq!(host.config().providers["test"].base_url, "http://localhost:9000/v1");
+    assert_eq!(host.config().providers["test"].kind, "openai-compatible");
+    let auth: Value = serde_json::from_str(&fs::read_to_string(home.path().join("auth.json")).unwrap()).unwrap();
+    assert_eq!(auth["providers"]["test"]["apiKey"], "sk-local-key");
+    assert!(matches!(&app.overlay, Some(Overlay::ProviderList { message: Some(m), .. }) if m == "saved test"));
+    if let Some(Overlay::ProviderList { index, .. }) = &mut app.overlay { *index = host.config().providers.keys().position(|k| k == "test").unwrap(); }
+    app.handle_key(TuiKey::ch("d")).await.unwrap();
+    assert!(matches!(app.overlay, Some(Overlay::ProviderConfirmDelete { .. })));
+    let confirm = app.snapshot(108, 32).join("\n");
+    for needle in ["REMOVE PROVIDER", "Remove provider \"test\"?", "Cancel", "Remove test", "Enter confirm removal", "↑↓ choose"] { assert!(confirm.contains(needle), "missing {needle} in\n{confirm}"); }
+    app.handle_key(TuiKey::down()).await.unwrap();
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    assert_eq!(host.config().providers.keys().collect::<Vec<_>>(), vec!["zeta"]);
+    assert_eq!(host.config().provider, "zeta"); assert_eq!(host.selection().unwrap().provider, "zeta");
+    host.shutdown().await;
+}
+

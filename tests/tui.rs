@@ -140,3 +140,46 @@ async fn onboarding_starts_vendor_free_and_flows_trust_setup_ready_launch_main()
     let host2 = Host::create(HostOptions { cwd: Some(cwd.path().to_path_buf()), home: Some(home.path().to_path_buf()), trusted: Some(true), env: Some(BTreeMap::new()), ..Default::default() }).await.unwrap();
     let mut app2 = TuiApp::create(host2.clone(), TuiLaunchOptions::default(), init(false)).await.unwrap();
     // ready -> launch -> main using same saved config
+    app2.screen = ScreenKind::Ready;
+    app2.selection = host2.selection();
+    app2.handle_key(TuiKey::enter()).await.unwrap();
+    assert_eq!(app2.screen, ScreenKind::Launch);
+    assert!(app2.snapshot(108, 32).join("\n").contains("local/deepseek-local"));
+    app2.handle_key(TuiKey::enter()).await.unwrap();
+    assert_eq!(app2.screen, ScreenKind::Main);
+    assert_eq!(app2.runtime.as_ref().unwrap().lock().await.selection.as_ref().unwrap().provider, "local");
+    app2.open_model_overlay(); assert!(matches!(app2.overlay, Some(Overlay::Model { .. }))); assert!(app2.snapshot(108, 32).join("\n").contains("MODEL DECK"));
+    host2.shutdown().await;
+}
+
+#[tokio::test]
+async fn stale_session_route_rebinds_and_model_overlay_works() {
+    let home = TempDir::new().unwrap(); let cwd = TempDir::new().unwrap();
+    fs::write(home.path().join("config.json"), serde_json::to_string(&base_config()).unwrap()).unwrap();
+    fs::write(home.path().join("auth.json"), json!({"providers":{"test":{"apiKey":"sk-test"}}}).to_string()).unwrap();
+    let pre = Host::create(HostOptions { cwd: Some(cwd.path().to_path_buf()), home: Some(home.path().to_path_buf()), trusted: Some(true), env: Some(BTreeMap::new()), ..Default::default() }).await.unwrap();
+    let stale = pre.store.create(&cwd.path(), "opencode-console-go", "old-model", "", "max", "plan", "core", json!({"system":"OLD SPINE"}), None, None, None, 0).unwrap();
+    pre.shutdown().await;
+    let host = Host::create(HostOptions { cwd: Some(cwd.path().to_path_buf()), home: Some(home.path().to_path_buf()), trusted: Some(true), env: Some(BTreeMap::new()), ..Default::default() }).await.unwrap();
+    let mut app = TuiApp::create(host.clone(), TuiLaunchOptions::default(), init(true)).await.unwrap();
+    assert_eq!(app.screen, ScreenKind::Main); assert_eq!(app.runtime_id.as_deref(), Some(stale.id.as_str()));
+    let rt = app.runtime.as_ref().unwrap().lock().await;
+    assert_eq!(rt.selection.as_ref().unwrap().provider, "test"); assert_eq!(rt.selection.as_ref().unwrap().model, "test-model");
+    assert_eq!(rt.meta.provider, "test"); assert_eq!(rt.meta.model, "test-model"); assert!(rt.client.is_some());
+    drop(rt);
+    app.open_model_overlay(); assert!(matches!(app.overlay, Some(Overlay::Model { .. })));
+    let plain = app.snapshot(108, 32).join("\n"); assert!(plain.contains("MODEL DECK") && plain.contains("test/test-model"));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn provider_panel_edit_id_kind_and_delete_confirmation_visible() {
+    let mut cfg = base_config();
+    cfg["providers"]["zeta"] = json!({"kind":"gemini","label":"Gemini","baseUrl":"https://generativelanguage.googleapis.com","enabled":true,"models":["gemini-2.5-pro"],"modelMeta":{}});
+    let (home, _cwd, host, mut app) = setup_app(Some(cfg), &[], true).await;
+    app.open_provider_overlay();
+    let list = app.snapshot(108, 32).join("\n");
+    assert!(list.contains("PROVIDERS") && list.contains("openai-compatible") && list.contains("gemini"));
+    app.open_provider_edit_new();
+    match &app.overlay { Some(Overlay::ProviderEdit { edit, .. }) => { assert_eq!(edit.kind, "auto"); assert_eq!(edit.base_url, ""); } _ => panic!("expected provider edit") }
+    if let Some(Overlay::ProviderEdit { edit, .. }) = &mut app.overlay { edit.field = 0; }

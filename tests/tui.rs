@@ -347,3 +347,25 @@ async fn full_tui_api_configuration_flow_and_transcript_reply_stats() {
     let gray_blocks = last_line.matches("38;2;58;69;85;48;2;10;17;26m█").count();
     assert!(teal_blocks >= 5 && gray_blocks >= 5, "expected half teal half gray context bar, teal={teal_blocks} gray={gray_blocks} line={last_line}");
     // restart same home/cwd: launch screen -> Enter resumes the same session with transcript + stats box
+    host.shutdown().await;
+    let host2 = Host::create(HostOptions { cwd: Some(cwd.path().to_path_buf()), home: Some(home.path().to_path_buf()), trusted: Some(true), env: Some(BTreeMap::new()), ..Default::default() }).await.unwrap();
+    let mut app2 = TuiApp::create(host2.clone(), TuiLaunchOptions::default(), init(false)).await.unwrap();
+    assert_eq!(app2.screen, ScreenKind::Launch);
+    app2.handle_key(TuiKey::enter()).await.unwrap();
+    assert_eq!(app2.screen, ScreenKind::Main); assert_eq!(app2.runtime_id.as_deref(), Some(first_session.as_str()));
+    let resumed = app2.snapshot(108, 32).join("\n");
+    assert!(resumed.contains("hello from local server"), "{resumed}");
+    assert!(resumed.contains("input 120 tok · output 6 tok"), "{resumed}");
+    app2.open_model_overlay(); assert!(matches!(app2.overlay, Some(Overlay::Model { .. }))); app2.overlay = None;
+    app2.handle_key(TuiKey::ctrl("n")).await.unwrap();
+    assert_ne!(app2.runtime_id.as_deref(), Some(first_session.as_str()));
+    assert!(app2.transcript.is_empty());
+    host2.shutdown().await;
+}
+
+async fn wait_for<F: FnMut(&TuiApp) -> bool>(app: &mut TuiApp, mut pred: F, timeout_ms: u64) {
+    let start = std::time::Instant::now();
+    loop {
+        app.tick().await;
+        if pred(app) { return; }
+        if start.elapsed() > Duration::from_millis(timeout_ms) { panic!("timed out waiting; transcript blocks={} snapshot:\n{}", app.transcript.len(), app.snapshot(108, 32).join("\n")); }

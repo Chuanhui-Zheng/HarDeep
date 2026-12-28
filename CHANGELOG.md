@@ -22,3 +22,46 @@ work are consolidated into v0.9.0.
   update now or later (`y`/Enter vs `n`/Esc).
 - **Main TUI:** session bar with title and mouse-clickable `+ New session`;
   mouse-wheel scrolling over the transcript; user questions right-aligned;
+  AI replies left-aligned; a visible dark stats box at the end of every reply
+  showing `input N tok · output N tok · N tk/s`; bottom bar with English
+  `Shift+Tab <mode>` and `ctx used/window` beside a 10-cell context bar that is
+  half teal / half grey at 50% usage. Main welcome content sits lower.
+- **Sessions & modes:** default resume-last; Ctrl+N new session; Ctrl+K or
+  `/sessions` manager supports `d` delete with confirmation; Shift+Tab cycles
+  `plan → suggest → auto-edit → full-auto`; Tab never switches modes.
+- **Palette:** terminal and icon use a black background with teal-green and blue
+  accents (`#05080d`, `#3ce6c4`, `#5aa9ff`). The website and icon return to the
+  previously preferred deep-navy, aqua and amber palette (`#06111f`, `#5de4d0`,
+  `#2bb8c4`, `#ffb454`, `#ffd27a`). Every website slide fills one viewport with
+  larger type/UI; the install command is highlighted; repo README carries
+  centred Website/Docs/Changelog/Releases links.
+- **Providers / API configuration:** five provider kinds (`auto`,
+  `openai-compatible`, `anthropic-compatible`, `deepseek`, `gemini`) with no
+  default vendor; onboarding model discovery prefers DeepSeek chat models and
+  skips embedding/media models; OpenCode gateway URLs attach
+  `x-opencode-session`; stale sessions whose saved provider/model disappeared
+  rebind to the current configured route instead of crashing `/model` or send;
+  `/provider` add/edit/fetch/delete works with a fully visible delete
+  confirmation. Verified with the real OpenCode Go API and full local HTTP TUI
+  configuration flow.
+- **Tooling & runtime:** Context Tide (frozen spine, reasoning burn, duplicate
+  collapse, evidence capsules, warm-prefix hold, append-only chronicles, summary
+  cache, extractive fallback), curated tools, sandbox/approvals, image
+  attachments, OCR, MCP stdio + streamable HTTP, Pi-compatible packages,
+  workflows, goals, memory, skills, rewind and headless `exec --jsonl`.
+- **Installer:** `npm install` shows a styled HarDeep installer/progress UI,
+  fetches a release binary or builds with Cargo, and installs `hardeep`/`hd`;
+  Cargo and shell install paths are documented.
+- **History:** 2,500 commits on the 2026-09-12 → 2026-12-29 timeline; releases
+  v0.1.0…v0.9.0 published in order with v0.9.0 as latest.
+
+## v0.9.0 — 2026-12-20
+
+TUI chrome redesign, early website palette alignment, regenerated real-TUI demo
+animation, README rewrite.
+
+## v0.8.0 — 2026-12-15
+
+Website compressed into full-viewport slides; docs rewritten for providers,
+tools, multimodal, MCP and packages; removed remaining synthetic metrics.
+

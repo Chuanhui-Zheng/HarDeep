@@ -44,7 +44,7 @@ async fn launch_screen_logo_inputs_route_and_enter_to_main() {
     let plain = lines.join("\n");
     assert!(plain.contains("█     █  █████  ██████"), "{plain}");
     let logo_rows = lines.iter().filter(|l| l.contains('█') && string_width(l) > 60).count(); assert!(logo_rows >= 9);
-    assert!(plain.contains("DeepSeek-native terminal harness")); assert!(plain.contains("v0.9.0")); assert!(plain.contains("Ask anything"));
+    assert!(plain.contains("DeepSeek-native terminal harness")); assert!(plain.contains("v0.9.1")); assert!(plain.contains("Ask anything"));
     assert!(plain.contains("Build")); assert!(plain.contains("test/test-model")); assert!(plain.contains("high")); assert!(plain.contains("auto-edit"));
     assert!(plain.contains("Enter") && plain.contains("Shift+Tab") && plain.contains("commands") && plain.contains("⌂"));
     assert!(!plain.contains("SESSION"));
@@ -67,7 +67,7 @@ async fn main_welcome_layout_status_bar_narrow_and_short_sizes() {
     assert!(lines[0].contains("◉ HAR⋆DEEP") && lines[0].contains("New session") && lines[0].contains("+ New session"));
     assert!(lines[1].chars().all(|c| c == '─'));
     let plain = lines.join("\n");
-    assert!(plain.contains("█     █  █████  ██████")); assert!(plain.contains("v0.9.0"));
+    assert!(plain.contains("█     █  █████  ██████")); assert!(plain.contains("v0.9.1"));
     assert!(plain.contains("test/test-model") && plain.contains("high") && plain.contains("◆ auto-edit"));
     assert!(plain.contains("Ask anything"));
     let status = &lines[31];
@@ -273,10 +273,10 @@ async fn mouse_new_session_click_wheel_scroll_shift_tab_and_update_prompt() {
     app.handle_key(TuiKey::shift_tab()).await.unwrap(); assert_eq!(app.mode, "suggest");
     app.handle_key(TuiKey::shift_tab()).await.unwrap(); assert_eq!(app.mode, "auto-edit");
     // update prompt appears when a newer release is known and asks the user
-    let info = UpdateInfo { current: "0.9.0".into(), latest: Some("0.9.2".into()), update_available: true, release_url: "https://example.invalid/release".into(), error: None, checked_online: true };
+    let info = UpdateInfo { current: "0.9.1".into(), latest: Some("0.9.2".into()), update_available: true, release_url: "https://example.invalid/release".into(), error: None, checked_online: true };
     app.set_update_available(info.clone());
     let prompt = app.snapshot(108, 32).join("\n");
-    assert!(prompt.contains("UPDATE AVAILABLE") && prompt.contains("0.9.0 → 0.9.2") && prompt.contains("Update now?  [y] Update   [n] Later"));
+    assert!(prompt.contains("UPDATE AVAILABLE") && prompt.contains("0.9.1 → 0.9.2") && prompt.contains("Update now?  [y] Update   [n] Later"));
     app.handle_key(TuiKey::ch("n")).await.unwrap(); assert!(app.update_prompt.is_none());
     assert!(!app.snapshot(108, 32).join("\n").contains("UPDATE AVAILABLE"));
     // next launch/check asks again

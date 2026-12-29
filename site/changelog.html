@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Changelog — HarDeep</title>
-  <meta name="description" content="HarDeep development timeline from the first commit on 2026-09-12 through v0.1.0–v0.9.0 (current) on 2026-12-29.">
-  <meta name="theme-color" content="#080a10">
+  <meta name="description" content="HarDeep development timeline from the first commit on 2026-09-12 through v0.1.0–v0.9.1 (current) on 2026-12-30.">
+  <meta name="theme-color" content="#06111f">
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -25,11 +25,11 @@
   <main id="main">
     <section class="page-hero">
       <div class="container">
-        <div class="eyebrow">From zero · 2026-09-12 → 2026-12-29</div>
+        <div class="eyebrow">From zero · 2026-09-12 → 2026-12-30</div>
         <h1>One hundred and eight days.<br>One kernel at a time.</h1>
-        <p>HarDeep was built in the open from an empty repository: foundation, provider, context tide, tools, runtime, TUI, CLI, website, docs, demo, provider/extension expansion and the current v0.9.0 release. Each kernel component was reviewed against DeepSeek Harness only. The final history keeps the same timeline in 2,500 commits with releases from v0.1.0 through v0.9.0.</p>
+        <p>HarDeep was built in the open from an empty repository: foundation, provider, context tide, tools, runtime, TUI, CLI, website, docs, demo, provider/extension expansion and the current v0.9.1 release. Each kernel component was reviewed against DeepSeek Harness only. The final history keeps the same timeline in 2,517 commits with releases from v0.1.0 through v0.9.1.</p>
         <div class="hero-meta" style="margin-top:20px">
-          <span class="pill"><span class="dot"></span>v0.1.0 → v0.9.0 (current)</span>
+          <span class="pill"><span class="dot"></span>v0.1.0 → v0.9.1 (current)</span>
           <span class="pill amber"><span class="dot"></span>MIT · original work</span>
           <span class="pill">pure Rust · zero npm runtime dependencies</span>
         </div>
@@ -40,20 +40,20 @@
       <div class="container">
         <div class="timeline">
           <article class="tl-item major" data-reveal>
-            <div class="tl-date"><b>2026-12-29</b>v0.9.0</div>
+            <div class="tl-date"><b>2026-12-30</b>v0.9.1</div>
             <div class="tl-card">
-              <div class="ver amber">● CURRENT RELEASE · v0.9.0</div>
+              <div class="ver amber">● CURRENT RELEASE · v0.9.1</div>
               <h3>Pure-Rust rewrite, black/teal/blue TUI, full-viewport old-color website</h3>
-              <p>Current release consolidating the complete pure-Rust implementation and all terminal, provider, packaging and website work into v0.9.0.</p>
+              <p>Current release consolidating the complete pure-Rust implementation and all terminal, provider, packaging and website work into v0.9.1.</p>
               <ul>
                 <li><strong>Pure Rust:</strong> the entire harness — CLI, TUI, provider client, Context Tide, tools, runtime, MCP and tests — is written in Rust with zero npm runtime dependencies. The only JavaScript is the thin npm installer/launcher and static website script.</li>
                 <li><strong>Launch &amp; update prompt:</strong> giant 63-column <code>HAR⋆DEEP</code> block logo, input box and hints; Enter resumes the last opened session. Every launch checks for a new release and asks whether to update now or later.</li>
-                <li><strong>Main TUI:</strong> clickable <code>+ New session</code>, mouse-wheel transcript scrolling, right-aligned user questions, left-aligned AI replies, a visible token box after every reply (<code>input/output tk/s</code>), <code>Shift+Tab</code> spelled out in English, and a context bar beside <code>ctx used/window</code>.</li>
+                <li><strong>Main TUI:</strong> clickable <code>+ New session</code>, mouse-wheel transcript scrolling, right-aligned user questions, left-aligned AI replies, a visible token box after every reply (<code>input/output tk/s</code>), <code>Shift+Tab</code> spelled out in English, and a teal/grey context bar beside <code>ctx used/window</code>.</li>
                 <li><strong>Sessions &amp; modes:</strong> last session resumes by default; Ctrl+N creates; <code>/sessions</code> adds <code>d</code> delete with confirmation; Shift+Tab cycles <code>plan → suggest → auto-edit → full-auto</code>; Tab never switches modes.</li>
                 <li><strong>Palette:</strong> terminal returns to a black background with teal-green and blue accents, while the website and icon return to the favourite deep-navy, aqua and amber palette. Website slides fill the viewport with larger type and UI; the install command is highlighted.</li>
                 <li><strong>Providers &amp; API:</strong> auto-detect and four protocols; OpenCode gateway <code>x-opencode-session</code> affinity; stale-session route rebinding so <code>/model</code> and sending never crash; provider delete confirmation fully visible; real OpenCode Go API verified.</li>
                 <li><strong>Packaging:</strong> npm install runs a styled HarDeep installer panel and fetches/builds the native binary; Cargo and shell install paths are documented; repository homepage links Website, Docs, Changelog and Releases.</li>
-                <li><strong>History:</strong> 2,500 commits on the 2026-09-12 → 2026-12-29 timeline; releases v0.1.0…v0.9.0 with v0.9.0 as latest.</li>
+                <li><strong>History:</strong> 2,517 commits on the 2026-09-12 → 2026-12-30 timeline; releases v0.1.0…v0.9.1 with v0.9.1 as latest.</li>
               </ul>
             </div>
           </article>
@@ -164,7 +164,7 @@
   <footer class="site-footer">
     <div class="container">
       <div class="footer-bottom" style="margin-top:0;border-top:0;padding-top:0">
-        <span>© 2026 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.9.0</span>
+        <span>© 2026 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.9.1</span>
         <span><a href="index.html">Home</a> · <a href="docs.html">Docs</a> · <a href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">GitHub ↗</a></span>
       </div>
     </div>

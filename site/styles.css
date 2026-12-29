@@ -286,37 +286,37 @@ strong { color: #f2fafd; font-weight: 600; }
 .check-list li::before { content: "◆"; position: absolute; left: 0; top: 2px; color: var(--aqua); font-size: 0.64rem; }
 .check-list li b { color: #f0fafd; }
 .key-table { width: 100%; border-collapse: collapse; margin-top: 22px; font-size: 0.86rem; }
-.key-table td { padding: 8px 6px; border-bottom: 1px solid rgba(255, 179, 122, 0.09); color: var(--muted); vertical-align: top; }
+.key-table td { padding: 8px 6px; border-bottom: 1px solid rgba(126, 214, 226, 0.09); color: var(--muted); vertical-align: top; }
 .key-table td:first-child { width: 142px; white-space: nowrap; }
 
 /* Install */
 .install-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
-.install-card { border: 2px solid rgba(255, 140, 66, 0.55); border-radius: 18px; background: linear-gradient(180deg, rgba(12, 41, 65, 0.95), rgba(6, 20, 36, 0.98)); overflow: hidden; box-shadow: 0 0 0 1px rgba(255, 140, 66, 0.12) inset, 0 0 36px rgba(255, 140, 66, 0.16), 0 20px 55px rgba(0, 0, 0, 0.3); }
+.install-card { border: 2px solid rgba(93, 228, 208, 0.55); border-radius: 18px; background: linear-gradient(180deg, rgba(12, 41, 65, 0.95), rgba(6, 20, 36, 0.98)); overflow: hidden; box-shadow: 0 0 0 1px rgba(93, 228, 208, 0.12) inset, 0 0 36px rgba(93, 228, 208, 0.16), 0 20px 55px rgba(0, 0, 0, 0.3); }
 .install-tabs { display: flex; border-bottom: 1px solid var(--line); background: rgba(8, 24, 42, 0.7); }
 .install-tab { flex: 1; background: transparent; border: 0; color: var(--muted); font-family: var(--mono); font-size: 0.74rem; padding: 12px 10px; cursor: pointer; border-bottom: 2px solid transparent; transition: all 0.2s; }
-.install-tab[aria-selected="true"] { color: var(--aqua); border-bottom-color: var(--aqua); background: rgba(255, 140, 66, 0.05); }
+.install-tab[aria-selected="true"] { color: var(--aqua); border-bottom-color: var(--aqua); background: rgba(93, 228, 208, 0.05); }
 .install-code { display: flex; align-items: flex-start; gap: 12px; padding: 20px 20px 18px; }
 .install-code pre { flex: 1; color: #d9f2f6; }
-.copy-btn { flex: none; background: rgba(255, 140, 66, 0.12); border: 1px solid rgba(255, 140, 66, 0.3); color: var(--aqua); font-family: var(--mono); font-size: 0.68rem; padding: 6px 10px; border-radius: 8px; cursor: pointer; transition: all 0.2s; }
+.copy-btn { flex: none; background: rgba(93, 228, 208, 0.12); border: 1px solid rgba(93, 228, 208, 0.3); color: var(--aqua); font-family: var(--mono); font-size: 0.68rem; padding: 6px 10px; border-radius: 8px; cursor: pointer; transition: all 0.2s; }
 .copy-btn:hover { background: var(--aqua); color: #04121f; }
 .install-note { padding: 0 20px 20px; font-size: 0.8rem; color: var(--faint); margin: 0; }
 .steps { counter-reset: step; display: grid; gap: 18px; }
 .step { display: grid; grid-template-columns: 34px 1fr; gap: 14px; align-items: start; }
-.step::before { counter-increment: step; content: counter(step); width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; font-family: var(--mono); font-size: 0.76rem; color: var(--aqua); background: rgba(255, 140, 66, 0.09); border: 1px solid rgba(255, 140, 66, 0.24); }
+.step::before { counter-increment: step; content: counter(step); width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; font-family: var(--mono); font-size: 0.76rem; color: var(--aqua); background: rgba(93, 228, 208, 0.09); border: 1px solid rgba(93, 228, 208, 0.24); }
 .step h3 { font-size: 0.98rem; margin-bottom: 4px; }
 .step p { font-size: 0.88rem; margin: 0; }
 
 /* Review strip */
 .review-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
-.review-card { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 16px; padding: 22px; background: rgba(17, 21, 33, 0.5); transition: border-color 0.2s, transform 0.2s; }
-.review-card:hover { border-color: rgba(255, 179, 122, 0.34); transform: translateY(-3px); }
+.review-card { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 16px; padding: 22px; background: rgba(10, 27, 46, 0.5); transition: border-color 0.2s, transform 0.2s; }
+.review-card:hover { border-color: rgba(255, 180, 84, 0.34); transform: translateY(-3px); }
 .review-card .rev-k { font-family: var(--mono); font-size: 0.65rem; color: var(--amber); letter-spacing: 0.12em; margin-bottom: 12px; text-transform: uppercase; }
 .review-card h3 { font-size: 1rem; margin-bottom: 8px; }
 .review-card p { font-size: 0.86rem; flex: 1; }
 .review-card .rev-link { font-family: var(--mono); font-size: 0.7rem; color: var(--aqua); margin-top: 10px; display: inline-flex; align-items: center; gap: 6px; }
 
 /* CTA band */
-.cta-band { margin: 20px auto 96px; border: 1px solid rgba(255, 140, 66, 0.28); border-radius: 24px; padding: 46px 42px; background: radial-gradient(700px 260px at 12% 0%, rgba(255, 140, 66, 0.16), transparent 70%), radial-gradient(520px 240px at 95% 100%, rgba(255, 179, 122, 0.12), transparent 70%), rgba(9, 26, 45, 0.86); display: flex; align-items: center; justify-content: space-between; gap: 28px; flex-wrap: wrap; position: relative; overflow: hidden; }
+.cta-band { margin: 20px auto 96px; border: 1px solid rgba(93, 228, 208, 0.28); border-radius: 24px; padding: 46px 42px; background: radial-gradient(700px 260px at 12% 0%, rgba(93, 228, 208, 0.16), transparent 70%), radial-gradient(520px 240px at 95% 100%, rgba(255, 180, 84, 0.12), transparent 70%), rgba(9, 26, 45, 0.86); display: flex; align-items: center; justify-content: space-between; gap: 28px; flex-wrap: wrap; position: relative; overflow: hidden; }
 .cta-band h2 { font-size: clamp(1.7rem, 3vw, 2.3rem); margin-bottom: 8px; }
 .cta-band p { margin: 0; max-width: 560px; }
 .cta-band .cta-actions { display: flex; gap: 11px; flex-wrap: wrap; }
@@ -330,7 +330,7 @@ strong { color: #f2fafd; font-weight: 600; }
 .footer-col h4 { font-family: var(--mono); font-size: 0.66rem; letter-spacing: 0.13em; text-transform: uppercase; color: var(--faint); margin-bottom: 13px; font-weight: 500; }
 .footer-col a { display: block; color: var(--muted); font-size: 0.86rem; padding: 4px 0; }
 .footer-col a:hover { color: var(--aqua); }
-.footer-bottom { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 36px; padding-top: 20px; border-top: 1px solid rgba(255, 179, 122, 0.09); font-family: var(--mono); font-size: 0.68rem; color: var(--faint); }
+.footer-bottom { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 36px; padding-top: 20px; border-top: 1px solid rgba(126, 214, 226, 0.09); font-family: var(--mono); font-size: 0.68rem; color: var(--faint); }
 .footer-bottom .mit { color: var(--gold); }
 
 /* Reveal animation */
@@ -351,7 +351,7 @@ strong { color: #f2fafd; font-weight: 600; }
 .docs-nav { position: sticky; top: 92px; border: 1px solid var(--line); border-radius: 14px; padding: 16px 14px; background: rgba(9, 25, 43, 0.65); max-height: calc(100vh - 120px); overflow: auto; }
 .docs-nav .label { font-family: var(--mono); font-size: 0.64rem; letter-spacing: 0.13em; color: var(--faint); text-transform: uppercase; padding: 4px 8px 8px; display: block; }
 .docs-nav a { display: block; color: var(--muted); font-size: 0.84rem; padding: 6px 9px; border-radius: 7px; border-left: 2px solid transparent; }
-.docs-nav a:hover { color: #fff; background: rgba(255, 140, 66, 0.06); }
+.docs-nav a:hover { color: #fff; background: rgba(93, 228, 208, 0.06); }
 .docs-nav a.sub { padding-left: 20px; font-size: 0.79rem; color: var(--faint); }
 .docs-body { min-width: 0; }
 .doc-section { margin-bottom: 58px; scroll-margin-top: 90px; }
@@ -363,7 +363,7 @@ strong { color: #f2fafd; font-weight: 600; }
 .doc-section li::marker { color: var(--aqua); }
 .doc-section strong { color: #effbfe; }
 .doc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 18px 0; }
-.doc-card { border: 1px solid var(--line); border-radius: 14px; padding: 18px 18px 16px; background: rgba(17, 21, 33, 0.5); }
+.doc-card { border: 1px solid var(--line); border-radius: 14px; padding: 18px 18px 16px; background: rgba(10, 27, 46, 0.5); }
 .doc-card h4 { font-size: 0.94rem; margin-bottom: 6px; color: #eaf8fc; }
 .doc-card p { font-size: 0.86rem; margin: 0; }
 .code-block { border: 1px solid var(--line); border-radius: 13px; background: rgba(10, 12, 18, 0.82); overflow: hidden; margin: 14px 0 20px; }

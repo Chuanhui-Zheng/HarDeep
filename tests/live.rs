@@ -4,11 +4,11 @@ use serde_json::json;
 
 #[test]
 fn update_version_comparison() {
-    assert!(hardeep::update::is_newer("0.9.2", "0.9.0"));
-    assert!(hardeep::update::is_newer("v1.0.0", "0.9.0"));
-    assert!(!hardeep::update::is_newer("0.9.0", "0.9.0"));
-    assert!(!hardeep::update::is_newer("0.8.9", "0.9.0"));
-    assert!(hardeep::update::is_newer("0.10.0", "0.9.0"));
+    assert!(hardeep::update::is_newer("0.9.2", "0.9.1"));
+    assert!(hardeep::update::is_newer("v1.0.0", "0.9.1"));
+    assert!(!hardeep::update::is_newer("0.9.1", "0.9.1"));
+    assert!(!hardeep::update::is_newer("0.8.9", "0.9.1"));
+    assert!(hardeep::update::is_newer("0.10.0", "0.9.1"));
 }
 
 /// Opt-in live provider smoke. Without HARDEEP_LIVE_TEST=1 it returns without

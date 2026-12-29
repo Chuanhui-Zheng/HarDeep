@@ -24,6 +24,6 @@ harnesses; comparison is limited to DeepSeek Harness and recorded in
 
 ## Commit/release timeline
 
-The public history preserves the 2026-09-12 → 2026-12-29 timeline with 2,500
-commits and ordered releases v0.1.0…v0.9.0 with v0.9.0 as the current release.
+The public history preserves the 2026-09-12 → 2026-12-30 timeline with 2,517
+commits and ordered releases v0.1.0…v0.9.1 with v0.9.1 as the current release.
 Do not publish newer version numbers for the current work.

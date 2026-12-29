@@ -785,5 +785,3 @@ pub fn build_system_prompt(cwd: &Path, trusted: bool, mode: &str, tool_pack: &st
     }
     lines.join("\n")
     }
-
-// pre-v0.9.0 baseline revision

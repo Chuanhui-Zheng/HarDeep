@@ -961,5 +961,3 @@ pub fn create_default_registry() -> ToolRegistry {
     }
     reg
 }
-
-// pre-v0.9.0 baseline revision

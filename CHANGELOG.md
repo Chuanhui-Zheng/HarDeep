@@ -1,14 +1,14 @@
 # Changelog
 
 All notable changes to HarDeep. Dates follow the repository timeline
-(2026-09-12 → 2026-12-29). Releases v0.1.0 through v0.9.0 are milestones; the
-current release is **v0.9.0**.
+(2026-09-12 → 2026-12-30). Releases v0.1.0 through v0.9.0 are milestones; the
+current release is **v0.9.1**.
 
-## v0.9.0 — 2026-12-29
+## v0.9.1 — 2026-12-30
 
 Current release. The complete pure-Rust rewrite, black/teal/blue TUI, restored
 website palette with full-viewport layout, provider/API fixes and packaging
-work are consolidated into v0.9.0.
+work are consolidated into v0.9.1.
 
 - **Pure Rust core:** CLI, TUI renderer, provider clients and SSE, Context Tide,
   tools, runtime, MCP and tests are implemented in Rust (`Cargo.toml`, `src/`).
@@ -52,8 +52,8 @@ work are consolidated into v0.9.0.
 - **Installer:** `npm install` shows a styled HarDeep installer/progress UI,
   fetches a release binary or builds with Cargo, and installs `hardeep`/`hd`;
   Cargo and shell install paths are documented.
-- **History:** 2,500 commits on the 2026-09-12 → 2026-12-29 timeline; releases
-  v0.1.0…v0.9.0 published in order with v0.9.0 as latest.
+- **History:** 2,517 commits on the 2026-09-12 → 2026-12-30 timeline; releases
+  v0.1.0…v0.9.1 published in order with v0.9.1 as latest.
 
 ## v0.9.0 — 2026-12-20
 

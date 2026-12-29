@@ -957,5 +957,3 @@ pub async fn run_cli(argv: Vec<String>) -> i32 {
 
 #[derive(Debug, Clone, Default)]
 pub struct TuiLaunchOptions { pub resume: Option<String>, pub resume_last: bool, pub fork: Option<String> }
-
-// pre-v0.9.0 baseline revision

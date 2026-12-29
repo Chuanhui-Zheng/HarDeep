@@ -1028,5 +1028,3 @@ impl SessionRuntime {
         Ok(TurnResult { status, text: final_text, error, usage: turn_usage, steps })
     }
 }
-
-// pre-v0.9.0 baseline revision

@@ -44,7 +44,7 @@ and extensions remain modal panels with shadows over the transcript.
 ## Palette
 
 `abyss` (default) is a black background with teal-green and blue accents:
-bg `#080a10`, panel `#0a111a`, accent `#ff8c42`, accent2 `#ffb37a`, text
+bg `#05080d`, panel `#0a111a`, accent `#3ce6c4`, accent2 `#5aa9ff`, text
 `#e6f2fb`, muted `#8aa6bd`, faint `#587389`, user bubble `#0d2238` with
 `#7bc4ff` label. Dawn, Kelp and Mono ship too; custom themes can be supplied by
 JSON theme files. Cycle with `Ctrl+T` / `/theme`.

@@ -1,6 +1,6 @@
 # Review 06 — Terminal interface
 
-**Date:** 2026-12-29 · **Reference:** DeepSeek Harness only
+**Date:** 2026-12-30 · **Reference:** DeepSeek Harness only
 
 ## What DeepSeek Harness does well
 

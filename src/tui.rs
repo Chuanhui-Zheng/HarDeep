@@ -36,15 +36,15 @@ impl Theme {
     fn base(label: &str) -> Self {
         Self {
             label: label.into(),
-            bg: "#080a10".into(), panel: "#111521".into(), panel_alt: "#151a28".into(), overlay_bg: "#111521".into(), tool_bg: "#0c0f17".into(), tool_header_bg: "#151a28".into(),
-            border: "#1e3345".into(), border_strong: "#2c5170".into(), border_focus: "#ff8c42".into(),
+            bg: "#05080d".into(), panel: "#0a111a".into(), panel_alt: "#0f1a27".into(), overlay_bg: "#0b131d".into(), tool_bg: "#070d14".into(), tool_header_bg: "#0d1723".into(),
+            border: "#1e3345".into(), border_strong: "#2c5170".into(), border_focus: "#3ce6c4".into(),
             text: "#e6f2fb".into(), text_strong: "#ffffff".into(), muted: "#8aa6bd".into(), faint: "#587389".into(),
-            accent: "#ff8c42".into(), accent2: "#ffb37a".into(), accent_dim: "#1d9d8b".into(), amber: "#ffd27a".into(), gold: "#9ed8ff".into(),
+            accent: "#3ce6c4".into(), accent2: "#5aa9ff".into(), accent_dim: "#1d9d8b".into(), amber: "#ffd27a".into(), gold: "#9ed8ff".into(),
             green: "#5ef0b0".into(), red: "#ff6b7a".into(), purple: "#a99aff".into(), cyan: "#45d8e8".into(),
-            user_bg: "#1b1410".into(), user_label: "#ffb37a".into(), assistant_label: "#ff8c42".into(),
+            user_bg: "#0d2238".into(), user_label: "#7bc4ff".into(), assistant_label: "#3ce6c4".into(),
             code_bg: "#081019".into(), code_text: "#cfe7f5".into(), selection_bg: "#15485c".into(), selection_fg: "#f2fdff".into(),
             shadow: "#000000".into(), warning_bg: "#2a2415".into(), warning_text: "#ffd27a".into(), error_bg: "#2b141a".into(), error_text: "#ffb3bd".into(),
-            pill_bg: "#102433".into(), pill_text: "#bfe3ff".into(), ctx_bar_empty: "#3a2b24".into(), stat_box_bg: "#111923".into(), stat_box_border: "#8892a6".into(),
+            pill_bg: "#102433".into(), pill_text: "#bfe3ff".into(), ctx_bar_empty: "#3a4555".into(), stat_box_bg: "#111923".into(), stat_box_border: "#8892a6".into(),
         }
     }
     pub fn from_override(&self, palette: &BTreeMap<String, String>) -> Self {
@@ -1522,7 +1522,7 @@ impl TuiApp {
             screen.write(cx.min(px + panel_w - 2), box_y + 3, "▌", Style::new().fg(&t.accent).bg(&t.panel).bold(), 1);
         }
         y = box_y + box_h + 1;
-        let hints = "Enter start · ⇧Tab mode · / commands · @ files · ^P model · ^K sessions";
+        let hints = "Enter start · Shift+Tab mode · / commands · @ files · ^P model · ^K sessions";
         if y < h.saturating_sub(1) { screen.write(px + panel_w.saturating_sub(string_width(hints).min(panel_w)) / 2, y, &truncate_width(hints, panel_w), Style::new().fg(&t.muted).bg(&t.bg), panel_w); }
         // bottom edges
         let home_dir = std::env::var("HOME").unwrap_or_default();
@@ -1617,7 +1617,7 @@ impl TuiApp {
         // status bar
         let hy = h - 1;
         screen.fill_rect(0, hy, w, 1, Style::new().bg(&t.panel));
-        let mut left = vec![("⇧Tab ".to_string(), Style::new().fg(&t.accent2).bg(&t.panel).bold()), (self.mode.clone(), Style::new().fg(&mode_color(&t, self.mode.as_str())).bg(&t.panel).bold())];
+        let mut left = vec![("Shift+Tab ".to_string(), Style::new().fg(&t.accent2).bg(&t.panel).bold()), (self.mode.clone(), Style::new().fg(&mode_color(&t, self.mode.as_str())).bg(&t.panel).bold())];
         if self.running { left.push(("  · working…".into(), Style::new().fg(&t.gold).bg(&t.panel))); }
         if !self.attachments.is_empty() { left.push((format!("  · {} image(s)", self.attachments.len()), Style::new().fg(&t.accent2).bg(&t.panel))); }
         if self.running && !self.queue.is_empty() { left.push((format!("  · queue {}", self.queue.len()), Style::new().fg(&t.amber).bg(&t.panel))); }

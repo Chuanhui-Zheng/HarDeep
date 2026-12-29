@@ -1287,5 +1287,3 @@ impl SummaryCache {
     }
     pub fn len(&self) -> usize { self.store.lock().unwrap().len() }
 }
-
-// pre-v0.9.0 baseline revision

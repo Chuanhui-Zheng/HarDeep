@@ -24,3 +24,38 @@ for (const candidate of process.platform === 'win32' ? ['CONOUT$'] : ['/dev/tty'
   try { UI_FD = fs.openSync(candidate, 'w'); break; } catch { UI_FD = null; }
 }
 function writeOut(text) {
+  if (UI_FD !== null) { try { fs.writeSync(UI_FD, text); return; } catch { UI_FD = null; } }
+  process.stdout.write(text);
+}
+function line(text = '') { writeOut(text + '\n'); }
+const COLOR = (UI_FD !== null || process.stdout.isTTY) && !process.env.NO_COLOR && process.env.TERM !== 'dumb' || process.env.HARDEEP_INSTALL_COLOR === '1';
+const C = (code, text) => (COLOR ? `\x1b[${code}m${text}\x1b[0m` : text);
+const teal = (t) => C('38;2;60;230;196', t);
+const blue = (t) => C('38;2;90;169;255', t);
+const dim = (t) => C('2', t);
+const bold = (t) => C('1', t);
+const green = (t) => C('38;2;94;240;176', t);
+const red = (t) => C('38;2;255;107;122', t);
+const gray = (t) => C('38;2;138;166;189', t);
+
+function platformTriple() {
+  const osName = process.platform === 'darwin' ? 'apple-darwin'
+    : process.platform === 'linux' ? 'unknown-linux-gnu'
+    : process.platform === 'win32' ? 'pc-windows-msvc' : null;
+  const arch = process.arch === 'arm64' ? 'aarch64'
+    : process.arch === 'x64' ? 'x86_64'
+    : process.arch === 'ia32' ? 'i686' : null;
+  return osName && arch ? `${arch}-${osName}` : null;
+}
+const triple = platformTriple();
+
+function banner() {
+  const art = [
+    '  ██╗  ██╗ █████╗ ██████╗    ██████╗ ███████╗███████╗██████╗ ',
+    '  ██║  ██║██╔══██╗██╔══██╗   ██╔══██╗██╔════╝██╔════╝██╔══██╗',
+    '  ███████║███████║██████╔╝   ██║  ██║█████╗  █████╗  ██████╔╝',
+    '  ██╔══██║██╔══██║██╔══██╗   ██║  ██║██╔══╝  ██╔══╝  ██╔═══╝ ',
+    '  ██║  ██║██║  ██║██║  ██║   ██████╔╝███████╗███████╗██║     ',
+    '  ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝   ╚═════╝ ╚══════╝╚══════╝╚═╝     ',
+  ];
+  const paint = (text, i) => i < 2 ? teal(text) : (i < 4 ? blue(text) : gray(text));

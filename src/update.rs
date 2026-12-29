@@ -86,5 +86,3 @@ pub async fn perform_update() -> Result<String> {
         Err(HarDeepError::new(format!("Update command failed: {}", tail.trim().chars().rev().take(600).collect::<String>().chars().rev().collect::<String>())))
     }
 }
-
-// pre-v0.9.0 baseline revision

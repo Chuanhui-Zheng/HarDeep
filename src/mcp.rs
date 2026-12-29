@@ -370,5 +370,3 @@ pub async fn run_fixture_stdio() {
         let _ = out.flush().await;
     }
 }
-
-// pre-v0.9.0 baseline revision

@@ -21,3 +21,16 @@ for (const candidate of candidates) {
   } catch { /* try next */ }
 }
 
+if (!binary) {
+  const p = (...parts) => path.join(...parts);
+  console.error('HarDeep native binary is not installed.');
+  console.error('Run `npm rebuild hardeep` (or `node ' + p(__dirname, 'install.js') + '`) to fetch/build it,');
+  console.error('or install the Rust binary with `cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.1 --locked`.');
+  process.exit(127);
+}
+
+if (process.platform !== 'win32') {
+  try { fs.chmodSync(binary, 0o755); } catch { /* best effort */ }
+}
+
+const result = spawnSync(binary, process.argv.slice(2), { stdio: 'inherit' });

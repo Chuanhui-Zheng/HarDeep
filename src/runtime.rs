@@ -754,7 +754,6 @@ pub fn build_system_prompt(cwd: &Path, trusted: bool, mode: &str, tool_pack: &st
         "- Keep changes scoped to the request. Follow the project's existing style and conventions.".into(),
         "- Verify with real checks when possible (tests, lint, a focused command) and report the exact result honestly. Never claim a check passed unless it ran.".into(),
         "- Use update_plan for multi-step work and keep it current. Do not restate the plan in prose when the tool already records it.".into(),
-        "- Use the agent tool only for self-contained investigations that would flood the main context; give the subagent complete instructions because it cannot see this conversation.".into(),
         "- If a tool is denied, adapt or explain what is blocked. Ask the user only when genuinely blocked; otherwise make a reasonable assumption and state it.".into(),
         "- Never print secrets, API keys, or large file bodies. Reference paths, symbols, and evidence ids instead.".into(),
         "- Final report: what changed, how it was verified, and any remaining risk. Be concise.".into(),
@@ -771,6 +770,9 @@ pub fn build_system_prompt(cwd: &Path, trusted: bool, mode: &str, tool_pack: &st
         format!("- Tool pack: {tool_pack}. Tools not present in this request are disabled for the session."),
         format!("- Approval mode is {mode} and enforced by the runtime. Respect tool denials; never assume an action is allowed because a similar one succeeded earlier."),
     ]);
+    if tool_pack_allows_extra(tool_pack, "agent") {
+        lines.push("- Use the agent tool only for self-contained investigations that would flood the main context; give the subagent complete instructions because it cannot see this conversation.".into());
+    }
     if let Some(r) = role {
         lines.push("".into()); lines.push("## Subagent protocol".into());
         lines.push(if role_prompt.is_empty() { subagent_role(r).into() } else { role_prompt.into() });
@@ -778,8 +780,10 @@ pub fn build_system_prompt(cwd: &Path, trusted: bool, mode: &str, tool_pack: &st
         if !parent_context.is_empty() { lines.push(format!("- Parent context: {parent_context}")); }
     }
     if !instructions.is_empty() { lines.push("".into()); lines.push("## Project instructions (trusted workspace)".into()); lines.push(instructions.chars().take(18000).collect()); }
-    if !memory_text.is_empty() { lines.push("".into()); lines.push("## Durable memory (snapshot at session start)".into()); lines.push(memory_text.chars().take(2000).collect()); }
-    if !skills.is_empty() {
+    if !memory_text.is_empty() && tool_pack_allows_extra(tool_pack, "memory_write") {
+        lines.push("".into()); lines.push("## Durable memory (snapshot at session start)".into()); lines.push(memory_text.chars().take(2000).collect());
+    }
+    if !skills.is_empty() && tool_pack_allows_extra(tool_pack, "skill_read") {
         lines.push("".into()); lines.push("## Installed skills (load on demand with skill_read)".into());
         for s in skills.iter().take(40) { lines.push(format!("- {}: {}", s.name, if s.description.is_empty() { "no description" } else { &s.description })); }
     }

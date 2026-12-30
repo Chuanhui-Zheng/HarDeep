@@ -142,3 +142,28 @@ function download(url, dest, redirects = 0) {
   });
 }
 
+(async () => {
+  banner();
+  if (isExecutable(TARGET_BIN)) {
+    try { if (process.platform !== 'win32') fs.chmodSync(TARGET_BIN, 0o755); } catch {}
+    step('✓', green, 'Bundled native binary', `${BIN_NAME} · ${Math.round(fs.statSync(TARGET_BIN).size / 1024)} KB`);
+    line(`  ${dim('└─')} ${gray('no download needed — binary is already included in this package')}`);
+    line('');
+    step('✓', green, 'HarDeep ready', `run ${teal('hardeep')} or ${teal('hd')} to start`);
+    line('');
+    return;
+  }
+  const envBin = process.env.HARDEEP_BINARY;
+  if (envBin && isExecutable(envBin)) {
+    copyBinary(envBin);
+    step('✓', green, 'Installed native binary from HARDEEP_BINARY', envBin);
+  } else {
+    for (const candidate of [path.join(ROOT, 'target', 'release', BIN_NAME), path.join(ROOT, 'target', 'debug', BIN_NAME)]) {
+      if (isExecutable(candidate)) {
+        copyBinary(candidate);
+        step('✓', green, 'Copied local Cargo build', path.relative(ROOT, candidate));
+        break;
+      }
+    }
+  }
+  if (!isExecutable(TARGET_BIN) && triple) {

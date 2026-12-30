@@ -59,3 +59,38 @@ function banner() {
     '  ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝   ╚═════╝ ╚══════╝╚══════╝╚═╝     ',
   ];
   const paint = (text, i) => i < 2 ? teal(text) : (i < 4 ? blue(text) : gray(text));
+  line('');
+  art.forEach((row, i) => line(' ' + paint(row, i)));
+  line('');
+  line(`  ${teal('◉')} ${bold('pure-Rust DeepSeek terminal harness')} ${dim('· v' + VERSION)}`);
+  line(`  ${dim('──────────────────────────────────────────────────────────────')}`);
+  line(`  ${teal('◆')} platform  ${gray(triple || `${process.platform}-${process.arch}`)}`);
+  line(`  ${teal('◆')} target    ${gray(path.join('npm', 'bin', BIN_NAME))}`);
+  line('');
+}
+function step(icon, color, label, detail = '') {
+  line(`  ${color(icon)} ${bold(label)}${detail ? `  ${gray(detail)}` : ''}`);
+}
+function fail(message) {
+  line('');
+  step('✗', red, 'Install failed', message);
+  line('');
+  process.exit(1);
+}
+function isExecutable(file) {
+  try { const s = fs.statSync(file); return s.isFile() && s.size > 10000; } catch { return false; }
+}
+function copyBinary(from) {
+  fs.mkdirSync(BIN_DIR, { recursive: true });
+  if (path.resolve(from) !== path.resolve(TARGET_BIN)) fs.copyFileSync(from, TARGET_BIN);
+  if (process.platform !== 'win32') fs.chmodSync(TARGET_BIN, 0o755);
+}
+function runCargo() {
+  return new Promise((resolve) => {
+    const frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+    let frame = 0;
+    const child = spawn('cargo', ['build', '--release', '--locked'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (d) => { stderr += d.toString(); if (stderr.length > 20000) stderr = stderr.slice(-20000); });
+    child.stdout.on('data', () => {});
+    const timer = setInterval(() => {

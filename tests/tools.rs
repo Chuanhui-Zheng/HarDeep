@@ -126,9 +126,25 @@ async fn plan_memory_evidence_and_registry_tools() {
     let ctx = make_ctx(ws.path(), home.path());
     let reg = create_default_registry();
     let core = reg.names("core"); let all = reg.names("all");
-    for name in ["read_file","write_file","edit_file","glob","grep","bash","task_output","task_stop","evidence_recall","update_plan","memory_write","read_image","ocr_document","agent","mcp_list_resources","mcp_read_resource"] {
+    for name in ["read_file","write_file","edit_file","glob","grep","bash","task_output","task_stop","evidence_recall","update_plan"] {
         assert!(core.contains(&name.to_string()), "{name} should be in core");
     }
+    for name in ["list_dir","memory_read","memory_write","web_fetch","skill_read","workflow_run","agent","read_image","ocr_document"] {
+        assert!(all.contains(&name.to_string()), "{name} should be in all");
+        assert!(!core.contains(&name.to_string()), "{name} should be in the extended pack, not core");
+    }
+    for name in ["mcp_list_resources","mcp_read_resource"] {
+        assert!(!core.contains(&name.to_string()) && !all.contains(&name.to_string()), "{name} must only appear when an MCP server is connected");
+    }
+    let custom = reg.names("core+ocr_document,read_image");
+    assert!(custom.contains(&"ocr_document".to_string()) && custom.contains(&"read_image".to_string()));
+    assert!(!custom.contains(&"agent".to_string()) && !custom.contains(&"skill_read".to_string()));
+    assert!(valid_tool_pack("core+ocr_document,read_image") && valid_tool_pack("core") && valid_tool_pack("all"));
+    assert!(!valid_tool_pack("core+") && !valid_tool_pack("everything"));
+    let mut with_mcp = create_default_registry();
+    register_mcp_resource_tools(&mut with_mcp);
+    assert!(with_mcp.names("core").contains(&"mcp_list_resources".to_string()));
+    assert!(with_mcp.names("all").contains(&"mcp_read_resource".to_string()));
     for removed in ["git_diff","git_status","apply_edits","delete_file","move_file"] {
         assert!(!all.contains(&removed.to_string()), "{removed} should be removed");
     }

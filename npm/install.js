@@ -167,3 +167,29 @@ function download(url, dest, redirects = 0) {
     }
   }
   if (!isExecutable(TARGET_BIN) && triple) {
+    const asset = `hardeep-${VERSION}-${triple}${process.platform === 'win32' ? '.exe' : ''}`;
+    const url = `https://github.com/Chuanhui-Zheng/HarDeep/releases/download/v${VERSION}/${asset}`;
+    if (COLOR) line(`  ${teal('↓')} ${bold('Downloading native binary')} ${dim(asset)}`);
+    try {
+      await download(url, TARGET_BIN);
+      step('✓', green, 'Downloaded native binary', asset);
+    } catch (err) {
+      step('!', blue, 'Prebuilt binary unavailable', err.message);
+    }
+  }
+  if (!isExecutable(TARGET_BIN)) {
+    if (COLOR) line(`  ${teal('◆')} ${bold('Building Rust binary with Cargo')} ${dim('(prebuilt asset not needed)')}`);
+    const built = await runCargo();
+    if (!built.ok) fail(`could not download a binary or build with Cargo:\n${built.error}`);
+    const builtBin = path.join(ROOT, 'target', 'release', BIN_NAME);
+    if (!isExecutable(builtBin)) fail('Cargo finished but target/release/hardeep is missing');
+    copyBinary(builtBin);
+    step('✓', green, 'Built Rust binary with Cargo', `v${VERSION}`);
+  }
+  if (!isExecutable(TARGET_BIN)) fail('native binary was not installed');
+  if (process.platform !== 'win32') { try { fs.chmodSync(TARGET_BIN, 0o755); } catch {} }
+  line('');
+  step('✓', green, `HarDeep ${VERSION} installed`, `binary: ${path.relative(ROOT, TARGET_BIN)}`);
+  step('◆', teal, 'Next', `cd into a project and run ${teal('hardeep')} or ${teal('hardeep doctor')}`);
+  line('');
+})().catch((err) => fail(err && err.stack ? err.stack : String(err)));

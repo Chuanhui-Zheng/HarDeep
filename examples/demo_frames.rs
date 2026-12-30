@@ -51,3 +51,15 @@ async fn main() {
     app.ledger = Some(Ledger { window: 1_000_000, usable: 934_464, reserve: 65_536, system_tokens: 2_100, tool_tokens: 1_400, fold_tokens: 1_100, tail_tokens: 313_958, used_tokens: 318_558, raw_used_tokens: 409_958, saved_tokens: 91_400, ratio: 318_558.0 / 934_464.0, thresholds: LedgerThresholds { compact_at: 0.68, critical_at: 0.86, target: 0.32, defer_growth: 0.08, cache_aware: true }, ..Default::default() });
     for _ in 0..4 { frames.push(app.snapshot_ansi(108, 32, "truecolor")); }
     // Composer typing
+    let prompt = "Fix the fold cut, add a regression test, and verify.";
+    for chunk in prompt.as_bytes().chunks(8) {
+        let piece = std::str::from_utf8(chunk).unwrap_or("");
+        app.insert_input(piece);
+        frames.push(app.snapshot_ansi(108, 32, "truecolor"));
+    }
+    app.clear_input();
+    app.transcript.push(Block::User { text: prompt.into(), clock: Some("19:42".into()), images: 0 });
+    app.transcript.push(Block::Notice { tone: "accent".into(), text: "folded 118 old messages → chronicle fold_02 (summary · cache hit · prefix preserved)".into() });
+    app.ledger = Some(Ledger { window: 1_000_000, usable: 934_464, reserve: 65_536, system_tokens: 2_100, tool_tokens: 1_400, fold_tokens: 2_100, tail_tokens: 426_300, used_tokens: 431_900, raw_used_tokens: 613_700, saved_tokens: 181_800, ratio: 431_900.0 / 934_464.0, thresholds: LedgerThresholds { compact_at: 0.68, critical_at: 0.86, target: 0.32, defer_growth: 0.08, cache_aware: true }, ..Default::default() });
+    for _ in 0..3 { frames.push(app.snapshot_ansi(108, 32, "truecolor")); }
+    // Streaming reasoning

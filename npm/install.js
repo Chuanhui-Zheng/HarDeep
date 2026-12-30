@@ -122,3 +122,23 @@ function download(url, dest, redirects = 0) {
       res.on('data', (chunk) => {
         received += chunk.length;
         if (COLOR && total > 0) {
+          const pct = Math.min(100, Math.round((received / total) * 100));
+          const cells = Math.round(pct / 10);
+          const bar = '█'.repeat(cells) + '░'.repeat(10 - cells);
+          const text = `\r  ${teal('↓')} ${bold('Downloading native binary')} ${teal(bar)} ${gray(pct + '%')}   `;
+          if (text !== lastLine) { writeOut(text); lastLine = text; }
+        }
+      });
+      res.pipe(out);
+      out.on('finish', () => { out.close(() => {
+        if (COLOR && total > 0) writeOut('\r' + ' '.repeat(78) + '\r');
+        if (total > 0 && received !== total) { try { fs.unlinkSync(tmp); } catch {} return reject(new Error('incomplete download')); }
+        fs.renameSync(tmp, dest); resolve();
+      }); });
+      res.on('error', (err) => { out.destroy(); try { fs.unlinkSync(tmp); } catch {} reject(err); });
+    });
+    req.on('timeout', () => { req.destroy(new Error('timeout')); });
+    req.on('error', reject);
+  });
+}
+

@@ -41,3 +41,13 @@ async fn main() {
     drop(launch);
     let host2 = Host::create(HostOptions { cwd: Some(cwd.clone()), home: Some(home.clone()), trusted: Some(true), env: Some(BTreeMap::new()), ..Default::default() }).await.unwrap();
     let init = TuiInit { skip_launch: true, cols: 108, rows: 32, color_mode: Some("truecolor".into()), clock_text: Some("19:42".into()), now_ms: Some(1_785_000_000_000), ..Default::default() };
+    let mut app = TuiApp::create(host2.clone(), TuiLaunchOptions::default(), init).await.unwrap();
+    app.title = "Harden fold boundary".into(); app.title_auto = false;
+    app.selection = host2.selection();
+    for _ in 0..5 { frames.push(app.snapshot_ansi(108, 32, "truecolor")); }
+    app.transcript.push(Block::User { text: "Run the parser tests and explain the failure.".into(), clock: Some("19:38".into()), images: 0 });
+    app.transcript.push(Block::Tool { id: "r1".into(), name: "read_file".into(), args_summary: "src/context.rs:430-455".into(), output: (430..=455).map(|i| format!("{i}│ {}", match i { 441 => "pub fn choose_fold_cut(messages: &[Message], start: usize, tokens: &[usize], tail_budget: usize, min_messages: usize) -> Option<usize> {", 443 => "    if messages.get(start + local).map(|m| m.role.as_str()) == Some(\"tool\") { continue; }", 444 => "    if suffix[local] <= tail_budget { return Some(start + local); }", _ => "    // balanced boundary scan" })).collect::<Vec<_>>().join("\n"), status: "done".into(), duration_ms: Some(3), started_at: 0, expanded: false });
+    app.transcript.push(Block::Assistant { text: "The fold boundary test fails because the cut lands **between** an assistant tool call and its result. `choose_fold_cut` lets a retained tail start on a tool result, leaving an unanswered call at the edge.\n\n- Reproduced in `tests/context.rs`\n- Next: guard the fold cut and rerun the focused suite".into(), reasoning: "I should reproduce the failing parser test, read the boundary function and then patch the smallest guard that keeps tool pairs together.".into(), latency_ms: Some(2810), ttft_ms: Some(640), usage: Some(AssistantUsage { input_tokens: 21_400, output_tokens: 310, cache_hit_rate: 0.97 }), resumed: false });
+    app.ledger = Some(Ledger { window: 1_000_000, usable: 934_464, reserve: 65_536, system_tokens: 2_100, tool_tokens: 1_400, fold_tokens: 1_100, tail_tokens: 313_958, used_tokens: 318_558, raw_used_tokens: 409_958, saved_tokens: 91_400, ratio: 318_558.0 / 934_464.0, thresholds: LedgerThresholds { compact_at: 0.68, critical_at: 0.86, target: 0.32, defer_growth: 0.08, cache_aware: true }, ..Default::default() });
+    for _ in 0..4 { frames.push(app.snapshot_ansi(108, 32, "truecolor")); }
+    // Composer typing

@@ -94,3 +94,31 @@ function runCargo() {
     child.stderr.on('data', (d) => { stderr += d.toString(); if (stderr.length > 20000) stderr = stderr.slice(-20000); });
     child.stdout.on('data', () => {});
     const timer = setInterval(() => {
+      if (!COLOR) return;
+      writeOut(`\r  ${teal(frames[frame++ % frames.length])} ${bold('Building Rust binary with Cargo')} ${dim('(first build can take a minute)')}   `);
+    }, 90);
+    child.on('error', (err) => { clearInterval(timer); resolve({ ok: false, error: err.message }); });
+    child.on('close', (code) => {
+      clearInterval(timer);
+      if (COLOR) writeOut('\r' + ' '.repeat(78) + '\r');
+      resolve({ ok: code === 0, error: code === 0 ? '' : (stderr.trim().split('\n').slice(-8).join('\n') || `cargo exited ${code}`) });
+    });
+  });
+}
+function download(url, dest, redirects = 0) {
+  return new Promise((resolve, reject) => {
+    if (redirects > 5) return reject(new Error('too many redirects'));
+    const mod = url.startsWith('https:') ? https : http;
+    const req = mod.get(url, { headers: { 'User-Agent': `hardeep-installer/${VERSION}` }, timeout: 30000 }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        return download(new URL(res.headers.location, url).toString(), dest, redirects + 1).then(resolve, reject);
+      }
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error(`HTTP ${res.statusCode}`)); }
+      const total = Number(res.headers['content-length'] || 0);
+      let received = 0; let lastLine = '';
+      const tmp = `${dest}.download`;
+      const out = fs.createWriteStream(tmp, { mode: 0o755 });
+      res.on('data', (chunk) => {
+        received += chunk.length;
+        if (COLOR && total > 0) {

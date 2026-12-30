@@ -42,3 +42,6 @@ jobs:
         run: |
           npm pack --pack-destination /tmp
           npm install -g /tmp/hardeep-0.9.1.tgz
+          hardeep --version
+          hardeep --help >/dev/null
+          hardeep blueprint --json >/dev/null

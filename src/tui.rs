@@ -2281,49 +2281,86 @@ impl TuiApp {
                 for (i, (label, value)) in fields.iter().enumerate() {
                     let active = edit.field == i; let bg = if active { t.panel_alt.clone() } else { t.overlay_bg.clone() };
                     let shown = if value.is_empty() && i > 0 { if i == 1 { "https://…".into() } else { "paste API key (leave blank to keep existing)".into() } } else { value.clone() };
-                    screen.write(cx + 13, cy, &truncate_width(&shown, cw.saturating_sub(14)), Style::new().fg(if value.is_empty() && i > 0 { &t.faint } else if active { &t.text_strong } else { &t.text }).bg(&bg).italic(), cw.saturating_sub(14));
-                    cy += 1;
+                    let wrapped = wrap_popup_lines(&[shown], cw.saturating_sub(14).max(8));
+                    for (li, vline) in wrapped.iter().take(3).enumerate() {
+                        if cy >= y + h - 4 { break; }
+                        if active { screen.fill_rect(cx.saturating_sub(1), cy, cw + 2, 1, Style::new().bg(&bg)); }
+                        if li == 0 { screen.write(cx, cy, &format!("{} {}", if active { "›" } else { " " }, pad_width(label, 9, "left")), Style::new().fg(if active { &t.accent } else { &t.muted }).bg(&bg).bold(), 12); }
+                        else { screen.write(cx, cy, &" ".repeat(12), Style::new().bg(&bg), 12); }
+                        screen.write(cx + 13, cy, vline, Style::new().fg(if value.is_empty() && i > 0 { &t.faint } else if active { &t.text_strong } else { &t.text }).bg(&bg).italic(), cw.saturating_sub(14));
+                        cy += 1;
+                    }
                 }
                 cy += 1;
-                screen.write(cx, cy, &format!("models: {}", if edit.models.is_empty() { "(fetched on save / press f)".into() } else { edit.models.join(", ") }), Style::new().fg(&t.muted).bg(&t.overlay_bg), cw); cy += 2;
-                if let Some(m) = message.as_ref().or(edit.message.as_ref()) { for line in wrap_text(&format!("! {m}"), cw) { screen.write(cx, cy, &line, Style::new().fg(&t.red).bg(&t.overlay_bg), cw); cy += 1; } }
-                screen.write(cx, y + h - 2, &truncate_width("↑↓ field · ←→ kind · Enter save · Esc cancel", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+                let models_text = format!("models: {}", if edit.models.is_empty() { "(fetched on save / press f)".into() } else { edit.models.join(", ") });
+                let mlines = wrap_popup_lines(&[models_text], cw);
+                let room = (y + h - 4).saturating_sub(cy).max(1);
+                for line in mlines.iter().take(room) { screen.write(cx, cy, line, Style::new().fg(&t.muted).bg(&t.overlay_bg), cw); cy += 1; }
+                if let Some(m) = message.as_ref().or(edit.message.as_ref()) {
+                    let room = (y + h - 3).saturating_sub(cy + 1).max(1);
+                    write_wrapped(screen, cx, cy + 1, &format!("! {m}"), Style::new().fg(&t.red).bg(&t.overlay_bg), cw, room);
+                }
+                write_popup_footer(screen, cx, y + h - 2, "↑↓ field · ←→ kind · Enter save · Esc close", Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
             }
             Overlay::ProviderConfirmDelete { id, index } => {
-                let w = (sw.saturating_sub(6)).min(72).max(44); let h = 10.min(sh.saturating_sub(2));
+                let w = (sw.saturating_sub(6)).min(72).max(44); let h = 14.min(sh.saturating_sub(2)).max(10);
                 let x = (sw.saturating_sub(w)) / 2; let y = (sh.saturating_sub(h)) / 2;
                 screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
                 screen.draw_box(x, y, w, h, Style::new().fg(&t.red).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(" REMOVE PROVIDER "), Style::new().fg(&t.red).bg(&t.overlay_bg).bold());
-                let cx = x + 3; let cw = w.saturating_sub(6);
-                screen.write(cx, y + 2, &truncate_width(&format!("Remove provider \"{id}\"?"), cw), Style::new().fg(&t.text_strong).bg(&t.overlay_bg).bold(), cw);
-                screen.write(cx, y + 3, &truncate_width("Its saved API key and model list will be removed.", cw), Style::new().fg(&t.muted).bg(&t.overlay_bg), cw);
+                let cx = x + 3; let cw = w.saturating_sub(6); let mut cy = y + 2;
+                cy += write_wrapped(screen, cx, cy, &format!("Remove provider \"{id}\"?"), Style::new().fg(&t.text_strong).bg(&t.overlay_bg).bold(), cw, 2);
+                cy += write_wrapped(screen, cx, cy, "Its saved API key and model list will be removed.", Style::new().fg(&t.muted).bg(&t.overlay_bg), cw, 2);
+                cy += 1;
                 let opts = ["Cancel".to_string(), format!("Remove {id}")];
                 for (i, opt) in opts.iter().enumerate() {
                     let selected = *index == i; let bg = if selected { t.selection_bg.clone() } else { t.overlay_bg.clone() };
-                    if selected { screen.fill_rect(cx - 1, y + 5 + i, cw + 2, 1, Style::new().bg(&bg)); }
-                    screen.write(cx, y + 5 + i, &format!("{} {}", if selected { "›" } else { " " }, opt), Style::new().fg(if selected { &t.selection_fg } else if i == 1 { &t.red } else { &t.text }).bg(&bg).bold(), cw);
+                    let wrapped = wrap_popup_lines(&[format!("{} {}", if selected { "›" } else { " " }, opt)], cw);
+                    for line in wrapped {
+                        if cy >= y + h - 2 { break; }
+                        if selected { screen.fill_rect(cx - 1, cy, cw + 2, 1, Style::new().bg(&bg)); }
+                        screen.write(cx, cy, &line, Style::new().fg(if selected { &t.selection_fg } else if i == 1 { &t.red } else { &t.text }).bg(&bg).bold(), cw);
+                        cy += 1;
+                    }
                 }
-                screen.write(cx, y + h - 2, &truncate_width("Enter confirm removal · Esc cancel · ↑↓ choose", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+                write_popup_footer(screen, cx, y + h - 2, "Enter confirm removal · Esc cancel · ↑↓ choose", Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
             }
             Overlay::Model { index, entries, effort, message, .. } => {
-                let w = (sw.saturating_sub(6)).min(86).max(46); let h = (entries.len().min(12) + 8).max(12).min(sh.saturating_sub(2));
+                let w = (sw.saturating_sub(6)).min(86).max(46); let cw = w.saturating_sub(4);
+                let entry_lines: Vec<Vec<String>> = entries.iter().enumerate().map(|(i, (p, m))| {
+                    let current = self.selection.as_ref().map(|s| s.provider == *p && s.model == *m).unwrap_or(false);
+                    let info = infer_model_info(p, m, Some(&self.host.config()));
+                    let line = format!(" {} {}/{}  ·  {} ctx · effort {}{}", if current { "●" } else { "○" }, p, m, format_tokens(info.context_window as f64), effort, if i == *index { "  ←" } else { "" });
+                    wrap_popup_lines(&[line], cw)
+                }).collect();
+                let total_show: usize = entry_lines.iter().take(12).map(|v| v.len()).sum();
+                let h = (total_show + 8).max(12).min(sh.saturating_sub(2));
                 let x = (sw.saturating_sub(w)) / 2; let y = (sh.saturating_sub(h)) / 2;
                 screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
                 screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(" MODEL DECK "), Style::new().fg(&t.accent).bg(&t.overlay_bg).bold());
-                let cx = x + 2; let cw = w.saturating_sub(4); let mut cy = y + 2;
-                if entries.is_empty() { screen.write(cx, cy, "No models configured — add a provider with /provider.", Style::new().fg(&t.warning_text).bg(&t.overlay_bg), cw); }
-                for (i, (p, m)) in entries.iter().enumerate() {
-                    if i >= 12 { break; }
+                let cx = x + 2; let mut cy = y + 2;
+                if entries.is_empty() { write_wrapped(screen, cx, cy, "No models configured — add a provider with /provider.", Style::new().fg(&t.warning_text).bg(&t.overlay_bg), cw, 2); }
+                let rows = h.saturating_sub(8).max(1);
+                let sel = (*index).min(entry_lines.len().saturating_sub(1));
+                let mut start = sel;
+                let mut used = entry_lines.get(start).map(|v| v.len()).unwrap_or(0);
+                while start > 0 { let ph = entry_lines[start - 1].len(); if used + ph > rows { break; } used += ph; start -= 1; }
+                let mut used = 0usize;
+                for (i, wrapped) in entry_lines.iter().enumerate().skip(start) {
+                    if used + wrapped.len() > rows { break; }
                     let selected = i == *index; let bg = if selected { t.selection_bg.clone() } else { t.overlay_bg.clone() };
-                    if selected { screen.fill_rect(cx - 1, cy, cw + 2, 1, Style::new().bg(&bg)); }
-                    let current = self.selection.as_ref().map(|s| s.provider == *p && s.model == *m).unwrap_or(false);
-                    let info = infer_model_info(p, m, Some(&self.host.config()));
-                    let line = format!(" {} {}/{}  ·  {} ctx · effort {}{}", if current { "●" } else { "○" }, p, m, format_tokens(info.context_window as f64), effort, if selected { "  ←" } else { "" });
-                    screen.write(cx, cy, &truncate_width(&line, cw), Style::new().fg(if selected { &t.selection_fg } else { &t.text }).bg(&bg).bold(), cw);
-                    cy += 1;
+                    for line in wrapped {
+                        if selected { screen.fill_rect(cx - 1, cy, cw + 2, 1, Style::new().bg(&bg)); }
+                        screen.write(cx, cy, line, Style::new().fg(if selected { &t.selection_fg } else { &t.text }).bg(&bg).bold(), cw);
+                        cy += 1; used += 1;
+                    }
                 }
-                if let Some(msg) = message { screen.write(cx, y + h - 4, &truncate_width(msg, cw), Style::new().fg(&t.red).bg(&t.overlay_bg), cw); }
-                screen.write(cx, y + h - 2, &truncate_width("↑↓ model · e cycle effort · Enter switch · Esc close", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+                if let Some(msg) = message {
+                    let ml = wrap_popup_lines(&[msg.clone()], cw);
+                    let start_y = (y + h - 3).saturating_sub(ml.len());
+                    for (i, line) in ml.iter().enumerate() { if start_y + i < y + h - 2 { screen.write(cx, start_y + i, line, Style::new().fg(&t.red).bg(&t.overlay_bg), cw); } }
+                }
+                let hint = if entries.len() > 1 { format!("↑↓/jk move · {}/{} · e effort · Enter switch · Esc close", (*index + 1).min(entries.len()), entries.len()) } else { "↑↓/jk move · e cycle effort · Enter switch · Esc close".into() };
+                write_popup_footer(screen, cx, y + h - 2, &hint, Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
             }
             Overlay::Sessions { index, query, mode, entries, message } => {
                 let w = (sw.saturating_sub(6)).min(94).max(52); let h = (sh.saturating_sub(4)).min(26).max(14);
@@ -2333,32 +2370,75 @@ impl TuiApp {
                 screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(title), Style::new().fg(&t.accent).bg(&t.overlay_bg).bold());
                 let cx = x + 3; let cw = w.saturating_sub(6);
                 if let SessionMode::ConfirmDelete { id, title: stitle, choice } = mode {
-                    screen.write(cx, y + 3, &truncate_width(&format!("Delete session \"{stitle}\"?"), cw), Style::new().fg(&t.text_strong).bg(&t.overlay_bg).bold(), cw);
-                    screen.write(cx, y + 4, &truncate_width(&format!("{id} and its transcript will be removed permanently."), cw), Style::new().fg(&t.muted).bg(&t.overlay_bg), cw);
+                    let mut cy = y + 2;
+                    cy += write_wrapped(screen, cx, cy, &format!("Delete session \"{stitle}\"?"), Style::new().fg(&t.text_strong).bg(&t.overlay_bg).bold(), cw, 2);
+                    cy += write_wrapped(screen, cx, cy, &format!("{id} and its transcript will be removed permanently."), Style::new().fg(&t.muted).bg(&t.overlay_bg), cw, 2);
+                    cy += 1;
                     for (i, opt) in ["Cancel".to_string(), format!("Delete {}", id.chars().take(14).collect::<String>())].iter().enumerate() {
                         let selected = *choice == i; let bg = if selected { t.selection_bg.clone() } else { t.overlay_bg.clone() };
-                        if selected { screen.fill_rect(cx - 1, y + 7 + i, cw + 2, 1, Style::new().bg(&bg)); }
-                        screen.write(cx, y + 7 + i, &format!("{} {}", if selected { "›" } else { " " }, opt), Style::new().fg(if selected { &t.selection_fg } else if i == 1 { &t.red } else { &t.text }).bg(&bg).bold(), cw);
+                        let wrapped = wrap_popup_lines(&[format!("{} {}", if selected { "›" } else { " " }, opt)], cw);
+                        for line in wrapped {
+                            if cy >= y + h - 2 { break; }
+                            if selected { screen.fill_rect(cx - 1, cy, cw + 2, 1, Style::new().bg(&bg)); }
+                            screen.write(cx, cy, &line, Style::new().fg(if selected { &t.selection_fg } else if i == 1 { &t.red } else { &t.text }).bg(&bg).bold(), cw);
+                            cy += 1;
+                        }
                     }
-                    screen.write(cx, y + h - 2, &truncate_width("Enter confirm deletion · Esc cancel · ↑↓ choose", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+                    write_popup_footer(screen, cx, y + h - 2, "Enter confirm deletion · Esc cancel · ↑↓ choose", Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
                     return;
                 }
                 let searching = matches!(mode, SessionMode::Search);
                 let search_line = format!("Search: {} {}", query, if searching { "▌" } else { "  (press / to search)" });
-                screen.write(cx, y + 2, &truncate_width(&search_line, cw), Style::new().fg(if searching { &t.accent } else { &t.muted }).bg(&t.overlay_bg), cw);
-                let mut cy = y + 4; let rows = h.saturating_sub(8).max(1); let start = if *index >= rows { *index + 1 - rows } else { 0 };
-                if entries.is_empty() { screen.write(cx, cy, "No sessions in this workspace.", Style::new().fg(&t.muted).bg(&t.overlay_bg), cw); }
-                for (i, m) in entries.iter().enumerate().skip(start).take(rows) {
-                    let selected = i == *index; let bg = if selected { t.selection_bg.clone() } else { t.overlay_bg.clone() };
-                    if selected { screen.fill_rect(cx - 1, cy, cw + 2, 1, Style::new().bg(&bg)); }
+                let search_wrapped = wrap_popup_lines(&[search_line], cw);
+                let search_lines = search_wrapped.len().min(2);
+                for (i, line) in search_wrapped.iter().take(search_lines).enumerate() { screen.write(cx, y + 2 + i, line, Style::new().fg(if searching { &t.accent } else { &t.muted }).bg(&t.overlay_bg), cw); }
+                let entries_y = y + 2 + search_lines + 1;
+                let mut cy = entries_y; let rows = (y + h - 4).saturating_sub(entries_y).max(1);
+                if entries.is_empty() { write_wrapped(screen, cx, cy, "No sessions in this workspace.", Style::new().fg(&t.muted).bg(&t.overlay_bg), cw, 2); }
+                let entry_lines: Vec<Vec<String>> = entries.iter().map(|m| {
                     let current = self.runtime_id.as_deref() == Some(m.id.as_str());
                     let time = m.updated_at.replace('T', " ").chars().take(16).collect::<String>();
                     let line = format!(" {} {} · {} · {}/{} · {}", if current { "●" } else { "○" }, m.id, time, m.provider, m.model, m.title);
-                    screen.write(cx, cy, &truncate_width(&line, cw), Style::new().fg(if selected { &t.selection_fg } else { &t.text }).bg(&bg), cw);
-                    cy += 1;
+                    wrap_popup_lines(&[line], cw)
+                }).collect();
+                let sel = (*index).min(entry_lines.len().saturating_sub(1));
+                let mut start = sel;
+                let mut used = entry_lines.get(start).map(|v| v.len()).unwrap_or(0);
+                while start > 0 { let ph = entry_lines[start - 1].len(); if used + ph > rows { break; } used += ph; start -= 1; }
+                let mut used = 0usize;
+                for (i, wrapped) in entry_lines.iter().enumerate().skip(start) {
+                    if used + wrapped.len() > rows { break; }
+                    let selected = i == *index; let bg = if selected { t.selection_bg.clone() } else { t.overlay_bg.clone() };
+                    for line in wrapped {
+                        if selected { screen.fill_rect(cx - 1, cy, cw + 2, 1, Style::new().bg(&bg)); }
+                        screen.write(cx, cy, line, Style::new().fg(if selected { &t.selection_fg } else { &t.text }).bg(&bg), cw);
+                        cy += 1; used += 1;
+                    }
                 }
-                if let Some(msg) = message { screen.write(cx, y + h - 4, &truncate_width(msg, cw), Style::new().fg(&t.green).bg(&t.overlay_bg), cw); }
-                screen.write(cx, y + h - 2, &truncate_width("↑↓ switch · Enter resume · n new · f fork · a archive · d delete · / search · Esc close", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+                if let Some(msg) = message {
+                    let ml = wrap_popup_lines(&[msg.clone()], cw);
+                    let start_y = (y + h - 3).saturating_sub(ml.len());
+                    for (i, line) in ml.iter().enumerate() { if start_y + i < y + h - 2 { screen.write(cx, start_y + i, line, Style::new().fg(&t.green).bg(&t.overlay_bg), cw); } }
+                }
+                write_popup_footer(screen, cx, y + h - 2, "↑↓ switch · Enter resume · n new · f fork · a archive · d delete · / search · Esc close", Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+            }
+            Overlay::Tree { index, entries } => {
+                let (w, h, x, y, cw) = self.tree_overlay_geom();
+                screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
+                screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(" CONVERSATION TREE "), Style::new().fg(&t.accent).bg(&t.overlay_bg).bold());
+                let cx = x + 3;
+                if entries.is_empty() {
+                    screen.write(cx, y + 2, "No conversation yet — send a prompt first.", Style::new().fg(&t.muted).bg(&t.overlay_bg), cw);
+                } else {
+                    let visible = self.tree_visible_lines(entries, *index);
+                    for (row, (_i, line, selected)) in visible.iter().enumerate() {
+                        let cy = y + 2 + row;
+                        let bg = if *selected { t.selection_bg.clone() } else { t.overlay_bg.clone() };
+                        if *selected { screen.fill_rect(x + 1, cy, w.saturating_sub(2), 1, Style::new().bg(&bg)); }
+                        screen.write(cx, cy, line, Style::new().fg(if *selected { &t.selection_fg } else { &t.text }).bg(&bg), cw);
+                    }
+                }
+                write_popup_footer(screen, cx, y + h - 2, "↑↓/jk move · Enter or click jumps · Esc close", Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
             }
             Overlay::Text { title, lines, scroll } => {
                 let w = (sw.saturating_sub(6)).min(100).max(48); let h = (sh.saturating_sub(4)).min(28).max(12);
@@ -2366,8 +2446,12 @@ impl TuiApp {
                 screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
                 screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(&format!(" {title} ")), Style::new().fg(&t.accent).bg(&t.overlay_bg).bold());
                 let cx = x + 2; let cw = w.saturating_sub(4); let rows = h.saturating_sub(4);
-                for (i, line) in lines.iter().skip(*scroll).take(rows).enumerate() { screen.write(cx, y + 2 + i, &truncate_width(line, cw), Style::new().fg(&t.text).bg(&t.overlay_bg), cw); }
-                screen.write(cx, y + h - 2, &truncate_width("↑↓ scroll · Esc close", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+                let wrapped = wrap_popup_lines(lines, cw);
+                let max_scroll = wrapped.len().saturating_sub(rows);
+                let sc = (*scroll).min(max_scroll);
+                for (i, line) in wrapped.iter().skip(sc).take(rows).enumerate() { screen.write(cx, y + 2 + i, line, Style::new().fg(&t.text).bg(&t.overlay_bg), cw); }
+                let footer = if max_scroll > 0 { format!("↑↓ scroll · {}/{} · Esc close", sc + 1, max_scroll + 1) } else { "↑↓ scroll · Esc close".into() };
+                write_popup_footer(screen, cx, y + h - 2, &footer, Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
             }
             Overlay::Help { scroll } => {
                 let w = (sw.saturating_sub(6)).min(96).max(48); let h = (sh.saturating_sub(4)).min(28).max(12);
@@ -2376,8 +2460,11 @@ impl TuiApp {
                 screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(" HELP "), Style::new().fg(&t.accent).bg(&t.overlay_bg).bold());
                 let lines = help_lines();
                 let cx = x + 2; let cw = w.saturating_sub(4); let rows = h.saturating_sub(4);
-                for (i, line) in lines.iter().skip(*scroll).take(rows).enumerate() { screen.write(cx, y + 2 + i, &truncate_width(line, cw), Style::new().fg(&t.text).bg(&t.overlay_bg), cw); }
-                screen.write(cx, y + h - 2, &truncate_width("↑↓ scroll · Esc close", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+                let wrapped = wrap_popup_lines(&lines, cw);
+                let max_scroll = wrapped.len().saturating_sub(rows);
+                let sc = (*scroll).min(max_scroll);
+                for (i, line) in wrapped.iter().skip(sc).take(rows).enumerate() { screen.write(cx, y + 2 + i, line, Style::new().fg(&t.text).bg(&t.overlay_bg), cw); }
+                write_popup_footer(screen, cx, y + h - 2, "↑↓ scroll · Esc close", Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
             }
         }
     }
@@ -2386,40 +2473,130 @@ impl TuiApp {
 struct Seg { text: String, style: Style, right: bool }
 impl Seg { fn plain(text: String) -> Self { Self { text, style: Style::new(), right: false } }
 }
+#[derive(Clone)]
 struct TLine { segs: Vec<Seg>, bg: Option<String> }
+struct LayoutCache { key: u64, lines: Vec<TLine>, block_starts: Vec<(usize, usize)>, tool_hits: Vec<(usize, String)> }
+fn draw_transcript_line(screen: &mut Screen, line: &TLine, x0: usize, sy: usize, main_w: usize) {
+    let mut cx = x0;
+    if let Some(bg) = &line.bg { screen.fill_rect(x0, sy, main_w, 1, Style::new().bg(bg)); }
+    for seg in &line.segs {
+        if cx >= x0 + main_w { break; }
+        let room = x0 + main_w - cx;
+        if seg.right {
+            let total_right: usize = line.segs.iter().filter(|s| s.right).map(|s| string_width(&s.text)).sum();
+            let target = (x0 + main_w).saturating_sub(total_right);
+            if cx < target { cx = target; }
+        }
+        cx = screen.write(cx, sy, &truncate_width(&seg.text, room), seg.style.clone(), room);
+    }
+}
+fn split_table_row(line: &str) -> Vec<String> {
+    let mut s = line.trim();
+    if let Some(x) = s.strip_prefix('|') { s = x; }
+    if let Some(x) = s.strip_suffix('|') { s = x; }
+    s.split('|').map(|c| strip_inline(c.trim())).collect()
+}
+fn is_table_separator(line: &str) -> bool {
+    let t = line.trim();
+    if !t.contains('|') { return false; }
+    let inner = t.trim_matches('|');
+    let cells: Vec<&str> = inner.split('|').collect();
+    !cells.is_empty() && cells.iter().all(|c| { let c = c.trim(); !c.is_empty() && c.contains('-') && c.chars().all(|ch| ch == '-' || ch == ':') })
+}
+fn render_table_lines(header: &str, rows: &[&str], width: usize, t: &Theme) -> Vec<(Vec<Seg>, Option<String>)> {
+    let mut parsed: Vec<Vec<String>> = vec![split_table_row(header)];
+    for r in rows { parsed.push(split_table_row(r)); }
+    let ncols = parsed.iter().map(|r| r.len()).max().unwrap_or(0);
+    if ncols == 0 { return Vec::new(); }
+    for r in &mut parsed { while r.len() < ncols { r.push(String::new()); } }
+    let mut col_w = vec![3usize; ncols];
+    for r in &parsed { for (i, cell) in r.iter().enumerate() { col_w[i] = col_w[i].max(string_width(cell)); } }
+    let max_total = width.max(12);
+    let total_for = |ws: &[usize]| 1 + ws.iter().map(|w| w + 3).sum::<usize>();
+    while total_for(&col_w) > max_total {
+        let mut idx = 0usize; let mut best = 0usize;
+        for (i, w) in col_w.iter().enumerate() { if *w > best { best = *w; idx = i; } }
+        if best <= 1 { break; }
+        col_w[idx] -= 1;
+    }
+    let box_style = Style::new().fg(&t.border);
+    let border_line = |left: &str, mid: &str, right: &str| -> String {
+        let mut s = left.to_string();
+        for (i, w) in col_w.iter().enumerate() { if i > 0 { s.push_str(mid); } s.push_str(&"─".repeat(w + 2)); }
+        s.push_str(right); s
+    };
+    let mut out: Vec<(Vec<Seg>, Option<String>)> = Vec::new();
+    let mut border = |s: String, out: &mut Vec<(Vec<Seg>, Option<String>)>| out.push((vec![Seg { right: false, text: s, style: box_style.clone() }], None));
+    border(border_line("┌", "┬", "┐"), &mut out);
+    let push_row = |cells: &[String], header_row: bool, out: &mut Vec<(Vec<Seg>, Option<String>)>| {
+        let wrapped: Vec<Vec<String>> = cells.iter().enumerate().map(|(i, c)| wrap_text(c, col_w[i].max(1))).collect();
+        let h = wrapped.iter().map(|v| v.len()).max().unwrap_or(1).max(1);
+        for li in 0..h {
+            let mut segs = vec![Seg { right: false, text: "│".into(), style: box_style.clone() }];
+            for ci in 0..ncols {
+                let txt = wrapped[ci].get(li).cloned().unwrap_or_default();
+                let pad = col_w[ci].saturating_sub(string_width(&txt));
+                let style = if header_row { Style::new().fg(&t.text_strong).bold() } else { Style::new().fg(&t.text) };
+                segs.push(Seg { right: false, text: format!(" {txt}{} ", " ".repeat(pad)), style });
+                segs.push(Seg { right: false, text: "│".into(), style: box_style.clone() });
+            }
+            out.push((segs, None));
+        }
+    };
+    push_row(&parsed[0], true, &mut out);
+    border(border_line("├", "┼", "┤"), &mut out);
+    for r in parsed.iter().skip(1) { push_row(r, false, &mut out); }
+    border(border_line("└", "┴", "┘"), &mut out);
+    out
+}
 fn format_markdown_lines(text: &str, width: usize, t: &Theme) -> Vec<(Vec<Seg>, Option<String>)> {
     let width = width.max(8); let mut out = Vec::new(); let mut in_code = false;
-    for raw in text.split('\n') {
-        let line = raw.trim_end_matches('\r');
-        if line.trim_start().starts_with("```") { in_code = !in_code; continue; }
+    let raw_lines: Vec<&str> = text.split('\n').collect();
+    let mut li = 0usize;
+    while li < raw_lines.len() {
+        let raw = raw_lines[li]; let line = raw.trim_end_matches('\r');
+        if line.trim_start().starts_with("```") { in_code = !in_code; li += 1; continue; }
         if in_code {
-            for chunk in wrap_code_line(line, width.saturating_sub(2)) { out.push((vec![Seg { right: false, text: format!("  {chunk}"), style: Style::new().fg(&t.code_text).bg(&t.code_bg) }], Some(t.code_bg.clone()))); }
+            for chunk in wrap_code_line(line, width.saturating_sub(2)) { out.push((vec![Seg { right: false, text: format!("  {chunk}"), style: Style::new().fg(&t.code_text) }], None)); }
+            li += 1; continue;
+        }
+        // GFM table: header row followed by |---|---| separator row
+        if line.contains('|') && li + 1 < raw_lines.len() && is_table_separator(raw_lines[li + 1]) {
+            let header = line; li += 2;
+            let mut rows: Vec<&str> = Vec::new();
+            while li < raw_lines.len() {
+                let r = raw_lines[li].trim_end_matches('\r');
+                if r.trim().is_empty() || !r.contains('|') || is_table_separator(r) { break; }
+                rows.push(raw_lines[li]); li += 1;
+            }
+            out.extend(render_table_lines(header, &rows, width, t));
             continue;
         }
         let trimmed = line.trim_end();
-        if trimmed.is_empty() { out.push((vec![], None)); continue; }
+        if trimmed.is_empty() { out.push((vec![], None)); li += 1; continue; }
         if let Some(rest) = trimmed.strip_prefix("# ").or_else(|| trimmed.strip_prefix("## ")).or_else(|| trimmed.strip_prefix("### ")) {
             let clean = strip_inline(rest);
             for (i, l) in wrap_text(&clean, width.saturating_sub(2)).iter().enumerate() { out.push((vec![Seg { right: false, text: if i == 0 { format!("▌ {l}") } else { format!("  {l}") }, style: Style::new().fg(&t.text_strong).bold() }], None)); }
-            continue;
+            li += 1; continue;
         }
-        if trimmed == "---" || trimmed == "***" { out.push((vec![Seg { right: false, text: "─".repeat(width), style: Style::new().fg(&t.border) }], None)); continue; }
+        if trimmed == "---" || trimmed == "***" { out.push((vec![Seg { right: false, text: "─".repeat(width), style: Style::new().fg(&t.border) }], None)); li += 1; continue; }
         if let Some(rest) = trimmed.strip_prefix("> ") {
             for l in wrap_text(&strip_inline(rest), width.saturating_sub(2)) { out.push((vec![Seg { right: false, text: format!("▎ {l}"), style: Style::new().fg(&t.muted).italic() }], None)); }
-            continue;
+            li += 1; continue;
         }
         if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
             let clean = strip_inline(rest);
             for (i, l) in wrap_text(&clean, width.saturating_sub(2)).iter().enumerate() { out.push((vec![Seg { right: false, text: if i == 0 { format!("• {l}") } else { format!("  {l}") }, style: Style::new().fg(&t.text) }], None)); }
-            continue;
+            li += 1; continue;
         }
         if let Some((num, rest)) = numbered_prefix(trimmed) {
             let clean = strip_inline(rest);
             for (i, l) in wrap_text(&clean, width.saturating_sub(num.len() + 1)).iter().enumerate() { out.push((vec![Seg { right: false, text: if i == 0 { format!("{num} {l}") } else { format!("{}{l}", " ".repeat(num.len() + 1)) }, style: Style::new().fg(&t.text) }], None)); }
-            continue;
+            li += 1; continue;
         }
         let clean = strip_inline(trimmed);
         for l in wrap_text(&clean, width) { out.push((vec![inline_segments(&l, t)], None)); }
+        li += 1;
     }
     out
 }
@@ -2442,7 +2619,7 @@ fn strip_inline(text: &str) -> String {
 }
 fn inline_segments(line: &str, t: &Theme) -> Seg {
     let mut style = Style::new().fg(&t.text);
-    if line.contains('`') { style = style.fg(&t.code_text).bg(&t.code_bg); }
+    if line.contains('`') { style = style.fg(&t.code_text); }
     Seg { right: false, text: line.to_string(), style }
 }
 fn spinner(tick: u64) -> &'static str { const S: [&str; 4] = ["⠋", "⠙", "⠹", "⠸"]; S[(tick as usize) % S.len()] }
@@ -2456,7 +2633,7 @@ fn compact_cwd(cwd: &str, home: &str, max_width: usize) -> String {
 fn help_lines() -> Vec<String> {
     vec![
         "Keyboard".into(), "  Enter          send prompt / confirm".into(), "  Shift+Tab      cycle approval mode (plan → suggest → auto-edit → full-auto)".into(), "  Tab            completion in popups (never switches mode)".into(), "  Esc            cancel running turn / close popup / clear input".into(), "  Ctrl+N         new session".into(), "  Ctrl+K         session manager (n new · d delete · f fork · / search)".into(), "  Ctrl+P         model deck".into(), "  Ctrl+G         Context Tide ledger".into(), "  Ctrl+O         expand or collapse tool output".into(), "  Ctrl+T         cycle palette".into(), "  Ctrl+C         cancel turn, then quit".into(), "  PgUp/PgDn      scroll transcript".into(), "  Mouse          click + New session · wheel scrolls".into(), String::new(),
-        "Slash commands".into(), "  /model /provider /sessions /new /fork /rename /archive /delete".into(), "  /context /compact /rewind /theme /image /prompt /mcp /ext".into(), "  /memory /remember /tasks /agents /workflows /goal /status".into(), "  /help /trust /update /copy /export /quit".into(), String::new(),
+        "Slash commands".into(), "  /model /provider /sessions /tree /new /fork /rename /archive /delete".into(), "  /context /compact /rewind /theme /image /prompt /mcp /ext".into(), "  /memory /remember /tasks /agents /workflows /goal /status".into(), "  /help /trust /update /copy /export /quit".into(), String::new(),
         "Context Tide tiers".into(), "  frozen spine → reasoning burn → duplicate collapse → evidence capsule".into(), "  → warm-prefix hold → append-only chronicle → consolidation → extractive fallback".into(),
     ]
 }
@@ -2504,9 +2681,10 @@ fn transcript_from_messages(messages: &[Message], stats: &Value) -> Vec<Block> {
             if !text.trim().is_empty() || !reasoning.trim().is_empty() {
                 let stat = stat_list.get(assistant_seq).cloned();
                 assistant_seq += 1;
-                let usage = stat.as_ref().and_then(|s| Some(AssistantUsage { input_tokens: s.get("inputTokens").and_then(Value::as_u64).unwrap_or(0), output_tokens: s.get("outputTokens").and_then(Value::as_u64).unwrap_or(0), cache_hit_rate: s.get("cacheHitRate").and_then(Value::as_f64).unwrap_or(0.0) }));
+                let usage = stat.as_ref().and_then(|s| Some(AssistantUsage { input_tokens: s.get("inputTokens").and_then(Value::as_u64).unwrap_or(0), output_tokens: s.get("outputTokens").and_then(Value::as_u64).unwrap_or(0), reasoning_tokens: s.get("reasoningTokens").and_then(Value::as_u64).unwrap_or(0), cache_hit_rate: s.get("cacheHitRate").and_then(Value::as_f64).unwrap_or(0.0) }));
                 let latency_ms = stat.as_ref().and_then(|s| s.get("latencyMs").and_then(Value::as_u64));
-                blocks.push(Block::Assistant { text, reasoning, latency_ms, ttft_ms: None, usage, resumed: true });
+                let ttft_ms = stat.as_ref().and_then(|s| s.get("ttftMs").and_then(Value::as_u64));
+                blocks.push(Block::Assistant { text, reasoning, latency_ms, ttft_ms, usage, resumed: true });
             } else if has_tools { assistant_seq += 1; }
             i += 1;
             let mut pending: Vec<(String, String, String)> = Vec::new();
@@ -2577,7 +2755,7 @@ impl TerminalGuard {
     fn enter() -> std::io::Result<Self> {
         terminal::enable_raw_mode()?;
         let mut out = std::io::stdout();
-        crossterm::execute!(out, crossterm::terminal::EnterAlternateScreen, event::EnableMouseCapture, event::EnableBracketedPaste)?;
+        crossterm::execute!(out, crossterm::terminal::EnterAlternateScreen, crossterm::cursor::Hide, event::EnableMouseCapture, event::EnableBracketedPaste)?;
         Ok(Self)
     }
 }
@@ -2607,15 +2785,13 @@ pub async fn run_tui(options: HostOptions, launch: TuiLaunchOptions) -> Result<i
         // drain host events
         app.tick().await;
         if let Some((x, y)) = app.pending_mouse_click.take() {
-            // capture button hit region dynamically from current size
-            let w = app.cols; let btn = " + New session "; let bw = string_width(btn);
-            let brand_w = string_width("◉ HAR⋆DEEP") + 2; let target_x = brand_w + 2;
-            let mut bx = w.saturating_sub(2 + bw); if bx < target_x + 4 { bx = target_x + 4; }
-            if app.screen == ScreenKind::Main && y == 0 && x >= bx && x < bx + bw { app.cmd_new().await.ok(); }
-            else { app.handle_mouse_click(x, y).await; }
+            app.handle_mouse_click(x, y).await;
         }
         if app.exited { break; }
-        if event::poll(Duration::from_millis(30)).unwrap_or(false) {
+        let mut drained = 0usize;
+        loop {
+            let wait = if drained == 0 { Duration::from_millis(30) } else { Duration::ZERO };
+            if !event::poll(wait).unwrap_or(false) { break; }
             match event::read() {
                 Ok(Event::Key(ke)) => { if ke.kind == KeyEventKind::Press || ke.kind == KeyEventKind::Repeat { if let Some(k) = map_key(ke) { let _ = app.handle_key(k).await; } } }
                 Ok(Event::Mouse(me)) => app.handle_mouse_event(me),
@@ -2623,6 +2799,8 @@ pub async fn run_tui(options: HostOptions, launch: TuiLaunchOptions) -> Result<i
                 Ok(Event::Resize(c, r)) => { app.cols = c as usize; app.rows = r as usize; app.force_redraw = true; }
                 _ => {}
             }
+            drained += 1;
+            if app.exited || drained >= 64 { break; }
         }
         let (c, r) = terminal::size().unwrap_or((cols, rows));
         if (c as usize, r as usize) != last_size { last_size = (c as usize, r as usize); app.cols = last_size.0; app.rows = last_size.1; app.force_redraw = true; }
@@ -2630,8 +2808,13 @@ pub async fn run_tui(options: HostOptions, launch: TuiLaunchOptions) -> Result<i
             let screen = app.render_screen(app.cols.max(20), app.rows.max(6));
             let frame = screen.to_ansi(&app.color_mode);
             if frame != last_frame {
-                let mut out = std::io::stdout();
-                let _ = write!(out, "\x1b[H{frame}");
+                // Single atomic write with terminal sync and autowrap disabled:
+                // a glyph-width mismatch or a slow terminal can no longer wrap
+                // rows and shift/distort popups or the rest of the frame.
+                let mut out = std::io::stdout().lock();
+                let _ = out.write_all(b"\x1b[?2026h\x1b[?7l\x1b[H");
+                let _ = out.write_all(frame.as_bytes());
+                let _ = out.write_all(b"\x1b[?7h\x1b[?2026l");
                 let _ = out.flush();
                 last_frame = frame;
             }

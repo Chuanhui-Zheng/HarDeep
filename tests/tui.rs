@@ -400,6 +400,26 @@ async fn intermediate_thinking_is_adjacent_to_tool_without_har_header() {
     host.shutdown().await;
 }
 
+#[tokio::test]
+async fn conversation_tree_opens_and_mouse_click_jumps() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
+    app.transcript = vec![
+        Block::User { text: "first prompt".into(), clock: Some("10:00".into()), images: 0 },
+        Block::Assistant { text: "first answer".into(), reasoning: String::new(), latency_ms: None, ttft_ms: None, usage: None, resumed: false },
+        Block::User { text: "second prompt".into(), clock: Some("10:01".into()), images: 0 },
+        Block::Assistant { text: "second answer".into(), reasoning: String::new(), latency_ms: None, ttft_ms: None, usage: None, resumed: false },
+    ];
+    app.insert_input("/tree");
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    assert!(matches!(app.overlay, Some(Overlay::Tree { .. })));
+    let tree_lines = app.snapshot(108, 32);
+    let tree_join = tree_lines.join("\n");
+    assert!(tree_join.contains("CONVERSATION TREE") && tree_join.contains("first prompt") && tree_join.contains("second answer"), "{tree_join}");
+    let row = tree_lines.iter().position(|l| l.contains("second prompt")).unwrap();
+    app.handle_mouse_click(12, row).await;
+    assert!(app.overlay.is_none(), "clicking a tree entry should jump and close the overlay");
+    assert!(app.snapshot(108, 32).join("\n").contains("second prompt"));
+    host.shutdown().await;
 }
 
 #[tokio::test]
@@ -505,7 +525,7 @@ async fn mouse_new_session_click_wheel_scroll_shift_tab_and_update_prompt() {
     let second_id = app.runtime_id.clone().unwrap();
     assert_ne!(first_id, second_id);
     // wheel scroll over a long transcript
-    app.transcript = (0..30).map(|i| Block::Assistant { text: format!("reply number {i}\nsecond line of reply {i}\nthird line of reply {i}"), reasoning: String::new(), latency_ms: Some(1000), ttft_ms: None, usage: Some(AssistantUsage { input_tokens: 10, output_tokens: 5, cache_hit_rate: 0.0 }), resumed: true }).collect();
+    app.transcript = (0..30).map(|i| Block::Assistant { text: format!("reply number {i}\nsecond line of reply {i}\nthird line of reply {i}"), reasoning: String::new(), latency_ms: Some(1000), ttft_ms: None, usage: Some(AssistantUsage { input_tokens: 10, output_tokens: 5, reasoning_tokens: 0, cache_hit_rate: 0.0 }), resumed: true }).collect();
     app.cols = 108; app.rows = 32;
     let before = app.snapshot(108, 32).join("\n");
     app.handle_scroll(3);
@@ -550,9 +570,9 @@ async fn full_tui_api_configuration_flow_and_transcript_reply_stats() {
     assert_eq!(app.screen, ScreenKind::Setup);
     assert_eq!(app.onboarding.setup_step, "models", "{:?}", app.onboarding.error);
     assert_eq!(app.onboarding.resolved_kind.as_deref(), Some("openai-compatible"));
-    assert!(app.onboarding.models.contains(&"deepseek-local".to_string()));
+    assert_eq!(app.onboarding.models, vec!["deepseek-local".to_string()], "only DeepSeek models should be kept");
     assert_eq!(app.onboarding.models[0], "deepseek-local");
-    assert!(app.onboarding.selected.contains("deepseek-local") && !app.onboarding.selected.contains("embedding-model"));
+    assert_eq!(app.onboarding.selected, ["deepseek-local".to_string()].into_iter().collect());
     app.handle_key(TuiKey::enter()).await.unwrap();
     assert_eq!(app.screen, ScreenKind::Ready, "{:?}", app.onboarding.error);
     assert_eq!(host.selection().unwrap().provider_kind, "openai-compatible");
@@ -560,7 +580,15 @@ async fn full_tui_api_configuration_flow_and_transcript_reply_stats() {
     app.handle_key(TuiKey::enter()).await.unwrap(); assert_eq!(app.screen, ScreenKind::Launch);
     app.handle_key(TuiKey::enter()).await.unwrap(); assert_eq!(app.screen, ScreenKind::Main);
     let first_session = app.runtime_id.clone().unwrap();
-    assert_eq!(app.runtime.as_ref().unwrap().lock().await.selection.as_ref().unwrap().base_url, base);
+    assert_eq!(host.selection().unwrap().base_url, base);
+    // provider fetch filters to case-insensitive DeepSeek models and reports the count
+    app.open_provider_overlay();
+    app.handle_key(TuiKey::ch("f")).await.unwrap();
+    let provider_snap = app.snapshot(108, 32).join("\n");
+    let pid = host.selection().unwrap().provider;
+    assert!(provider_snap.contains(&format!("fetched 1 DeepSeek models for {pid}")), "{provider_snap}");
+    assert_eq!(host.config().providers[&pid].models, vec!["deepseek-local".to_string()]);
+    app.handle_key(TuiKey::escape()).await.unwrap();
     // send prompt through real composer and local HTTP provider
     app.handle_key(TuiKey::paste("hello local")).await.unwrap();
     app.handle_key(TuiKey::enter()).await.unwrap();
@@ -576,26 +604,41 @@ async fn full_tui_api_configuration_flow_and_transcript_reply_stats() {
     let ledger = app.ledger.as_ref().unwrap(); assert!(ledger.used_tokens > 0);
     let snap = app.snapshot(108, 32).join("\n");
     assert!(app.snapshot(108, 32)[31].contains("ctx "), "status bar: {}", app.snapshot(108, 32)[31]);
-    // token stats box after assistant reply
-    assert!(snap.contains("input 120 tok · output 6 tok"), "{snap}");
-    assert!(snap.contains("tk/s") && snap.contains('┌') && snap.contains('└'), "{snap}");
-    // user input is right-aligned, AI reply stays on the left
+    // timing/token/tk/s live in the assistant header; the old stats box is gone
+    assert!(snap.contains("120 in / 6 out"), "{snap}");
+    assert!(snap.contains("tk/s"), "{snap}");
+    assert!(!snap.contains("input 120 tok · output 6 tok"), "old stats box should be removed:\n{snap}");
+    // both user and AI messages stay on the left
     let snap_lines = app.snapshot(108, 32);
     assert!(snap_lines.iter().skip(2).any(|l| l.contains("YOU")), "user header missing:\n{}", snap_lines.join("\n"));
     let user_line = snap_lines.iter().skip(2).find(|l| l.contains("hello local")).unwrap_or_else(|| panic!("user text line missing:\n{}", snap_lines.join("\n"))).clone();
     let leading = user_line.chars().take_while(|c| *c == ' ').count();
-    assert!(leading > 30, "user message should be right aligned, got {leading} leading spaces: {user_line:?}");
+    assert!(leading <= 2 && user_line.trim_start().starts_with('▌'), "user bubble bar must be on the left: {user_line:?}");
+    assert!(!user_line.trim_start().trim_start_matches('▌').contains('▌'), "user bubble must not have a right bar: {user_line:?}");
+    let user_header = snap_lines.iter().skip(2).find(|l| l.contains("YOU")).unwrap();
+    assert_eq!(user_header.chars().take_while(|c| *c == ' ').count(), leading, "YOU bar should align with user bubble bar: {user_header:?}");
+    assert!(user_header.trim_start().starts_with('▌'), "YOU bar should be on the left: {user_header:?}");
+    assert!(string_width(&user_line) < 40, "short user bubble should shrink to its text, got width {}", string_width(&user_line));
     let ai_line = app.snapshot(108, 32).into_iter().find(|l| l.contains("hello from local server")).expect("ai line");
     let ai_leading = ai_line.chars().take_while(|c| *c == ' ').count();
     assert!(ai_leading <= 4, "assistant reply should be left aligned: {ai_line:?}");
-    // context bar half teal/half gray at 50% usage
+    let ai_row = app.snapshot(108, 32).iter().position(|l| l.contains("hello from local server")).expect("ai row");
+    let ansi_full = app.snapshot_ansi(108, 32, "truecolor");
+    let ai_ansi_line = ansi_full.split("\r\n").nth(ai_row).expect("ai ansi line");
+    assert!(ai_ansi_line.contains("48;2;5;8;13"), "assistant text should sit on the main background: {ai_ansi_line}");
+    assert!(!ai_ansi_line.contains("48;2;8;16;25") && !ai_ansi_line.contains("48;2;13;34;56"), "assistant text must not have a separate reply/code background: {ai_ansi_line}");
+    // context bar: bracketed block bar with solid fill / dithered remainder and a percentage
     let win = app.current_context_window();
     app.ledger.as_mut().unwrap().used_tokens = (win / 2) as usize;
     let ansi = app.snapshot_ansi(108, 32, "truecolor");
     let last_line = ansi.lines().last().unwrap();
-    let teal_blocks = last_line.matches("38;2;60;230;196;48;2;10;17;26m█").count();
-    let gray_blocks = last_line.matches("38;2;58;69;85;48;2;10;17;26m█").count();
-    assert!(teal_blocks >= 5 && gray_blocks >= 5, "expected half teal half gray context bar, teal={teal_blocks} gray={gray_blocks} line={last_line}");
+    let last_plain = app.snapshot(108, 32)[31].clone();
+    assert!(last_plain.contains(&format!("● model: {pid}/deepseek-local")) && last_plain.contains("high") && last_plain.contains("ctx ["), "model must stay permanently on the right: {last_plain}");
+    assert!(!last_plain.contains("Shift+Tab auto-edit  · "), "left status must not show a model toast: {last_plain}");
+    assert!(last_plain.contains("50.0%"), "context percentage missing: {last_plain}");
+    assert!(last_plain.contains('█') && last_plain.contains('░') && last_plain.contains('[') && last_plain.contains(']'), "block context bar missing: {last_plain}");
+    assert!(last_plain.matches('█').count() >= 3 && last_plain.matches('░').count() >= 3, "expected solid/dithered halves: {last_plain}");
+    assert!(!last_line.contains("48;2;60;230;196;48;2;10;17;26m●"), "old dot bar should be replaced: {last_line}");
     // restart same home/cwd: launch screen -> Enter resumes the same session with transcript + stats box
     host.shutdown().await;
     let host2 = Host::create(HostOptions { cwd: Some(cwd.path().to_path_buf()), home: Some(home.path().to_path_buf()), trusted: Some(true), env: Some(BTreeMap::new()), ..Default::default() }).await.unwrap();
@@ -605,7 +648,8 @@ async fn full_tui_api_configuration_flow_and_transcript_reply_stats() {
     assert_eq!(app2.screen, ScreenKind::Main); assert_eq!(app2.runtime_id.as_deref(), Some(first_session.as_str()));
     let resumed = app2.snapshot(108, 32).join("\n");
     assert!(resumed.contains("hello from local server"), "{resumed}");
-    assert!(resumed.contains("input 120 tok · output 6 tok"), "{resumed}");
+    assert!(resumed.contains("120 in / 6 out"), "{resumed}");
+    assert!(!resumed.contains("input 120 tok · output 6 tok"), "{resumed}");
     app2.open_model_overlay(); assert!(matches!(app2.overlay, Some(Overlay::Model { .. }))); app2.overlay = None;
     app2.handle_key(TuiKey::ctrl("n")).await.unwrap();
     assert_ne!(app2.runtime_id.as_deref(), Some(first_session.as_str()));

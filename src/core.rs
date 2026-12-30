@@ -693,10 +693,22 @@ pub fn normalize_config(raw: &Value) -> Config {
     cfg
 }
 
+pub fn valid_tool_pack(pack: &str) -> bool {
+    let p = pack.trim();
+    if p == "core" || p == "all" { return true; }
+    let Some(rest) = p.strip_prefix("core+") else { return false; };
+    let names: Vec<&str> = rest.split(',').map(str::trim).collect();
+    !names.is_empty() && names.iter().all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+}
+pub fn tool_pack_allows_extra(pack: &str, name: &str) -> bool {
+    let p = pack.trim();
+    p == "all" || p.strip_prefix("core+").map(|rest| rest.split(',').any(|n| n.trim() == name)).unwrap_or(false)
+}
+
 pub fn validate_config(cfg: &Config) -> Result<()> {
     let mut errors = Vec::new();
     if !MODES.contains(&cfg.mode.as_str()) { errors.push(format!("mode must be plan|suggest|auto-edit|full-auto (got {})", cfg.mode)); }
-    if !["core", "all"].contains(&cfg.tool_pack.as_str()) { errors.push(format!("toolPack must be core|all (got {})", cfg.tool_pack)); }
+    if !valid_tool_pack(&cfg.tool_pack) { errors.push(format!("toolPack must be core|all|core+<tool>[,<tool>...] (got {})", cfg.tool_pack)); }
     for (name, v) in [("compactAt", cfg.context.compact_at), ("criticalAt", cfg.context.critical_at), ("target", cfg.context.target), ("deferGrowth", cfg.context.defer_growth), ("preserveRecentRatio", cfg.context.preserve_recent_ratio), ("foldBudgetRatio", cfg.context.fold_budget_ratio)] {
         if !v.is_finite() || v <= 0.0 || v >= 1.0 { errors.push(format!("context.{name} must be between 0 and 1")); }
     }
@@ -717,7 +729,7 @@ pub fn sanitize_project_config(raw: &Value) -> Map<String, Value> {
         if !theme.is_empty() && theme.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') { out.insert("theme".into(), json!(theme)); }
     }
     if let Some(tp) = raw.get("toolPack").and_then(Value::as_str) {
-        if tp == "core" || tp == "all" { out.insert("toolPack".into(), json!(tp)); }
+        if valid_tool_pack(tp) { out.insert("toolPack".into(), json!(tp.trim())); }
     }
     out
 }

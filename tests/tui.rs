@@ -44,7 +44,7 @@ async fn launch_screen_logo_inputs_route_and_enter_to_main() {
     let plain = lines.join("\n");
     assert!(plain.contains("█     █  █████  ██████"), "{plain}");
     let logo_rows = lines.iter().filter(|l| l.contains('█') && string_width(l) > 60).count(); assert!(logo_rows >= 9);
-    assert!(plain.contains("DeepSeek-native terminal harness")); assert!(plain.contains("v0.9.1")); assert!(plain.contains("Ask anything"));
+    assert!(plain.contains("DeepSeek-native terminal harness")); assert!(plain.contains("v0.9.2")); assert!(plain.contains("Ask anything"));
     assert!(plain.contains("Build")); assert!(plain.contains("test/test-model")); assert!(plain.contains("high")); assert!(plain.contains("auto-edit"));
     assert!(plain.contains("Enter") && plain.contains("Shift+Tab") && plain.contains("commands") && plain.contains("⌂"));
     assert!(!plain.contains("SESSION"));
@@ -53,7 +53,39 @@ async fn launch_screen_logo_inputs_route_and_enter_to_main() {
     app.handle_key(TuiKey::enter()).await.unwrap();
     assert_eq!(app.screen, ScreenKind::Main); assert!(app.runtime.is_some()); assert_eq!(host.runtimes.lock().unwrap().len(), 1);
     let main = app.snapshot(108, 32).join("\n");
-    assert!(main.contains("◉ HAR⋆DEEP")); assert!(main.contains("+ New session")); assert!(main.contains("Shift+Tab auto-edit")); assert!(main.contains("ctx 0/1M"));
+    assert!(main.contains("◉ HAR⋆DEEP")); assert!(main.contains("+ New session")); assert!(main.contains("Shift+Tab auto-edit")); assert!(main.contains("ctx [") && main.contains("0.0%"));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn launch_screen_slash_commands_run_without_entering_session() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], false).await;
+    assert_eq!(app.screen, ScreenKind::Launch);
+    assert!(app.runtime_id.is_none());
+    app.handle_key(TuiKey::ch("/")).await.unwrap();
+    let popup = app.popup.as_ref().expect("slash popup should open on the launch screen");
+    assert!(popup.matches.iter().any(|m| m.name == "provider"));
+    for c in ["p", "r", "o", "v"] { app.handle_key(TuiKey::ch(c)).await.unwrap(); }
+    assert_eq!(app.popup.as_ref().unwrap().matches[0].name, "provider");
+    app.handle_key(TuiKey::tab()).await.unwrap();
+    assert_eq!(app.input, "/provider ");
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    assert!(matches!(app.overlay, Some(Overlay::ProviderList { .. })));
+    assert_eq!(app.screen, ScreenKind::Launch);
+    assert!(app.runtime_id.is_none(), "/provider on home must not create a session");
+    assert!(app.transcript.is_empty());
+    let snap = app.snapshot(108, 32).join("\n");
+    assert!(snap.contains("PROVIDER"), "provider overlay must render over the launch screen:\n{snap}");
+    app.handle_key(TuiKey::escape()).await.unwrap();
+    app.insert_input("/theme dawn");
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    assert_eq!(app.theme_name, "dawn");
+    assert_eq!(app.screen, ScreenKind::Launch);
+    assert!(app.runtime_id.is_none());
+    app.insert_input("/help");
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    assert!(matches!(app.overlay, Some(Overlay::Help { .. })));
+    assert_eq!(app.screen, ScreenKind::Launch);
     host.shutdown().await;
 }
 
@@ -67,11 +99,13 @@ async fn main_welcome_layout_status_bar_narrow_and_short_sizes() {
     assert!(lines[0].contains("◉ HAR⋆DEEP") && lines[0].contains("New session") && lines[0].contains("+ New session"));
     assert!(lines[1].chars().all(|c| c == '─'));
     let plain = lines.join("\n");
-    assert!(plain.contains("█     █  █████  ██████")); assert!(plain.contains("v0.9.1"));
+    assert!(plain.contains("█     █  █████  ██████")); assert!(plain.contains("v0.9.2"));
     assert!(plain.contains("test/test-model") && plain.contains("high") && plain.contains("◆ auto-edit"));
     assert!(plain.contains("Ask anything"));
     let status = &lines[31];
-    assert!(status.contains("Shift+Tab auto-edit") && status.contains("test/test-model") && status.contains("high") && status.contains("ctx 0/1M") && status.contains("? help"));
+    assert!(status.contains("Shift+Tab auto-edit") && status.contains("test/test-model") && status.contains("high") && status.contains("ctx [") && status.contains("0.0%"));
+    let wide = app.snapshot(120, 32);
+    assert!(wide[31].contains("? help") && wide[31].contains("● model: test/test-model"), "{}", wide[31]);
     for removed in ["SESSION ", "CONTEXT HORIZON", "CHANGES", "GOAL", "capsules", "dupes", "summaries", "fold 68%"] { assert!(!plain.contains(removed), "main view should not include {removed}"); }
     // welcome moved lower than center-top: giant logo begins at least row 6 (0-based)
     let logo_start = lines.iter().position(|l| l.contains("█     █  █████")).unwrap();

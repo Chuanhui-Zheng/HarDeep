@@ -73,3 +73,10 @@ async fn main() {
     if let Some(Block::Tool { output, status, duration_ms, .. }) = app.transcript.last_mut() { *output = "running 46 tests\ntest fold_cut_respects_tool_pairs ... ok\ntest append_only_chronicles ... ok\n\ntest result: ok. 46 passed; 0 failed\n[exit 0 · 1.4s · sandbox seatbelt · network off]".into(); *status = "done".into(); *duration_ms = Some(1_400); }
     frames.push(app.snapshot_ansi(108, 32, "truecolor"));
     // Final streaming + block
+    let final_text = "The boundary guard now rejects any cut that would leave a tool result at the head of the retained tail:\n\n- `choose_fold_cut` skips candidates whose role is `tool`\n- Added a regression test for split tool pairs\n- `cargo test --test context` passes: 46 tests, 0 failures\n\nFolding only ran once the warm-prefix hold was exceeded, so earlier chronicles stayed byte-identical and the shared prefix remains cached.";
+    app.streaming = Some(Streaming { text: String::new(), reasoning: "The guard passes the focused suite. The cache-aware hold is still intact, so report the change, the verification, and why the shared prefix survived.".into(), started_at: 0 });
+    for i in 1..=16 { app.streaming.as_mut().unwrap().text = final_text.chars().take(final_text.chars().count() * i / 16).collect(); app.tick_count += 1; frames.push(app.snapshot_ansi(108, 32, "truecolor")); }
+    app.streaming = None;
+    app.transcript.push(Block::Assistant { text: final_text.into(), reasoning: "The guard passes the focused suite. The cache-aware hold is still intact, so report the change, the verification, and why the shared prefix survived.".into(), latency_ms: Some(3120), ttft_ms: Some(620), usage: Some(AssistantUsage { input_tokens: 12_600, output_tokens: 288, cache_hit_rate: 0.98 }), resumed: false });
+    for _ in 0..5 { frames.push(app.snapshot_ansi(108, 32, "truecolor")); }
+    // Context overlay

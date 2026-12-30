@@ -30,3 +30,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build native binary and bundle for the tarball
+        run: |
+          cargo build --release --locked
+          mkdir -p npm/bin
+          cp target/release/hardeep npm/bin/hardeep
+      - name: Pack and install the tarball through npm
+        run: |
+          npm pack --pack-destination /tmp
+          npm install -g /tmp/hardeep-0.9.1.tgz

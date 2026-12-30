@@ -63,3 +63,13 @@ async fn main() {
     app.ledger = Some(Ledger { window: 1_000_000, usable: 934_464, reserve: 65_536, system_tokens: 2_100, tool_tokens: 1_400, fold_tokens: 2_100, tail_tokens: 426_300, used_tokens: 431_900, raw_used_tokens: 613_700, saved_tokens: 181_800, ratio: 431_900.0 / 934_464.0, thresholds: LedgerThresholds { compact_at: 0.68, critical_at: 0.86, target: 0.32, defer_growth: 0.08, cache_aware: true }, ..Default::default() });
     for _ in 0..3 { frames.push(app.snapshot_ansi(108, 32, "truecolor")); }
     // Streaming reasoning
+    let reasoning = "I should inspect choose_fold_cut and the boundary assertion first. The warm-prefix hold kept folding cheap; now I need the smallest guard that never splits an assistant tool call from its result.";
+    app.streaming = Some(Streaming { text: String::new(), reasoning: String::new(), started_at: 0 });
+    for i in 1..=12 { app.streaming.as_mut().unwrap().reasoning = reasoning.chars().take(reasoning.chars().count() * i / 12).collect(); app.tick_count += 1; frames.push(app.snapshot_ansi(108, 32, "truecolor")); }
+    app.streaming = None;
+    // Tool running
+    app.transcript.push(Block::Tool { id: "b1".into(), name: "bash".into(), args_summary: "$ cargo test --test context".into(), output: String::new(), status: "running".into(), duration_ms: None, started_at: app.now_ms().saturating_sub(1200), expanded: false });
+    for _ in 0..4 { app.tick_count += 1; frames.push(app.snapshot_ansi(108, 32, "truecolor")); }
+    if let Some(Block::Tool { output, status, duration_ms, .. }) = app.transcript.last_mut() { *output = "running 46 tests\ntest fold_cut_respects_tool_pairs ... ok\ntest append_only_chronicles ... ok\n\ntest result: ok. 46 passed; 0 failed\n[exit 0 · 1.4s · sandbox seatbelt · network off]".into(); *status = "done".into(); *duration_ms = Some(1_400); }
+    frames.push(app.snapshot_ansi(108, 32, "truecolor"));
+    // Final streaming + block

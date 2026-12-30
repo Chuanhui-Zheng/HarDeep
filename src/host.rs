@@ -682,7 +682,9 @@ impl Host {
 
 fn register_mcp_tools(registry: &mut ToolRegistry, mcp: &Arc<McpManager>, extensions: &mut ExtensionManager) {
     let mut warnings = Vec::new();
-    for (server, tools) in mcp.connections_for_tools() {
+    let connections = mcp.connections_for_tools();
+    if !connections.is_empty() { crate::tools::register_mcp_resource_tools(registry); }
+    for (server, tools) in connections {
         let mut names = Vec::new();
         for tool in tools {
             let base = mcp_tool_full_name(&server, &tool.name);
@@ -972,9 +974,9 @@ impl SessionRuntime {
             if !text_part.is_empty() { final_text = text_part.clone(); }
             if !text_part.is_empty() || assistant_message.reasoning_content.as_deref().map(|r| !r.trim().is_empty()).unwrap_or(false) {
                 if let Some(arr) = self.meta.extra.get_mut("assistantStats").and_then(Value::as_array_mut) {
-                    arr.push(json!({"inputTokens": result.usage.as_ref().map(|u| u.input_tokens).unwrap_or(0), "outputTokens": result.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0), "cacheHitRate": result.usage.as_ref().map(|u| u.cache_hit_rate).unwrap_or(0.0), "latencyMs": latency_ms, "ttftMs": result.ttft_ms}));
+                    arr.push(json!({"inputTokens": result.usage.as_ref().map(|u| u.input_tokens).unwrap_or(0), "outputTokens": result.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0), "reasoningTokens": result.usage.as_ref().map(|u| u.reasoning_tokens).unwrap_or(0), "cacheHitRate": result.usage.as_ref().map(|u| u.cache_hit_rate).unwrap_or(0.0), "latencyMs": latency_ms, "ttftMs": result.ttft_ms}));
                 } else {
-                    let entry = json!([{"inputTokens": result.usage.as_ref().map(|u| u.input_tokens).unwrap_or(0), "outputTokens": result.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0), "cacheHitRate": result.usage.as_ref().map(|u| u.cache_hit_rate).unwrap_or(0.0), "latencyMs": latency_ms, "ttftMs": result.ttft_ms}]);
+                    let entry = json!([{"inputTokens": result.usage.as_ref().map(|u| u.input_tokens).unwrap_or(0), "outputTokens": result.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0), "reasoningTokens": result.usage.as_ref().map(|u| u.reasoning_tokens).unwrap_or(0), "cacheHitRate": result.usage.as_ref().map(|u| u.cache_hit_rate).unwrap_or(0.0), "latencyMs": latency_ms, "ttftMs": result.ttft_ms}]);
                     self.meta.extra.insert("assistantStats".into(), entry);
                 }
             }

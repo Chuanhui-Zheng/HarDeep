@@ -43,7 +43,7 @@ TUI options:
   --plan | --yolo          Start in read-only plan mode / Full access
   --model <id> --provider <id> --base-url <url> --kind <auto|openai-compatible|anthropic-compatible|deepseek|gemini> --effort <off|low|high|max>
   --trust | --untrusted    Override workspace trust for this invocation
-  --tool-pack core|all     Tool manifest (default: core)
+  --tool-pack core|all|core+<tool>,...  Tool manifest (default: core)
 
 Examples:
   hardeep
@@ -65,7 +65,7 @@ pub fn command_help(command: &str) -> Option<String> {
     let s = match command {
         "exec" => "Usage: hardeep exec [options] \"<prompt>\" | -\n       hardeep exec resume [--last|<session-id>] [options] \"<prompt>\"\n\nHeadless run. Streams structured events with --jsonl, optionally gates the run\non a verifier command, and can drive a persistent goal with --goal.\n\nOptions:\n  --jsonl, --output-format jsonl   Emit one JSON event per line\n  --verifier \"<command>\"           Run after the turn; on failure the agent is asked to fix it\n  --goal \"<objective>\"             Set a persistent goal and auto-continue until complete/limit\n  --last                           With resume: continue the most recent session in this workspace\n  --trust                          Trust this workspace for this invocation\n  --yolo                           Full access (full-auto mode)\n  --plan                           Read-only plan mode\n  --image <path>                   Attach an image (PNG/JPEG/WebP/GIF) to the prompt\n  --model <id> --provider <id> --base-url <url> --effort <off|low|high|max>\n  -C, --cwd <dir>                  Workspace directory\n",
         "doctor" => "Usage: hardeep doctor [--online] [--json] [--trust]\nChecks Rust runtime, storage, workspace trust, endpoint, API key (masked), model window, sandbox probe, summary cache, workflows, and optionally /models connectivity.\n",
-        "blueprint" => "Usage: hardeep blueprint [--json] [--model id] [--provider id] [--tool-pack core|all]\nDeterministic read-only report of the routed model, input budget, watermarks, hold band, tool packs and schema tokens, approval rules, and sandbox backend.\n",
+        "blueprint" => "Usage: hardeep blueprint [--json] [--model id] [--provider id] [--tool-pack core|all|core+<tool>,...]\nDeterministic read-only report of the routed model, input budget, watermarks, hold band, tool packs and schema tokens, approval rules, and sandbox backend.\n",
         "compact" | "context" => "Usage: hardeep context|compact [--session <id> | --last] [--json]\nShows the context ledger; compact additionally forces an append-only chronicle fold.\n",
         "rewind" => "Usage: hardeep rewind [--session <id> | --last] [--at <user-turn-index>] [--dry-run] [--json]\nWithout --at, lists user turns. With --at, previews or applies file restoration and transcript truncation. Backups are written before applying.\n",
         "sessions" | "session" => "Usage: hardeep sessions [list|show <id>|rename <id> <title>|archive <id>|unarchive <id>|delete <id>|fork <id>] [--all] [--json]\n",
@@ -140,7 +140,7 @@ pub fn parse_argv(argv: &[String]) -> Result<ParsedArgs> {
     if flags.get("jsonl").and_then(Value::as_bool).unwrap_or(false) { flags.insert("output-format".into(), json!("jsonl")); }
     if let Some(f) = flags.get("output-format").and_then(Value::as_str) { if !["text", "jsonl", "json"].contains(&f) { return Err(HarDeepError::usage("--output-format must be text or jsonl")); } }
     if let Some(m) = flags.get("mode").and_then(Value::as_str) { if !MODES.contains(&m) { return Err(HarDeepError::usage("--mode must be plan|suggest|auto-edit|full-auto")); } }
-    if let Some(tp) = flags.get("tool-pack").and_then(Value::as_str) { if !["core", "all"].contains(&tp) { return Err(HarDeepError::usage("--tool-pack must be core|all")); } }
+    if let Some(tp) = flags.get("tool-pack").and_then(Value::as_str) { if !valid_tool_pack(tp) { return Err(HarDeepError::usage("--tool-pack must be core|all or core+<tool>,<tool>")); } }
     Ok(ParsedArgs { flags, positionals, command_index })
 }
 pub fn host_options_from_flags(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> HostOptions {

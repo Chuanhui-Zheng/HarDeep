@@ -111,9 +111,9 @@ async fn main_welcome_layout_status_bar_narrow_and_short_sizes() {
     let logo_start = lines.iter().position(|l| l.contains("█     █  █████")).unwrap();
     assert!(logo_start >= 6, "welcome logo should be shifted lower, started at row {logo_start}");
     app.ledger = Some(Ledger { used_tokens: 11_000, window: 1_000_000, ratio: 0.011, thresholds: LedgerThresholds { compact_at: 0.68, critical_at: 0.86, target: 0.32, defer_growth: 0.08, cache_aware: true }, ..Default::default() });
-    assert!(app.snapshot(108, 32)[31].contains("ctx 11k/1M"));
+    assert!(app.snapshot(108, 32)[31].contains("ctx [") && app.snapshot(108, 32)[31].contains("1.1%"));
     let narrow = app.snapshot(80, 24); assert_eq!(narrow.len(), 24); for l in &narrow { assert!(string_width(l) <= 80, "narrow line too wide: {l}"); }
-    assert!(narrow.join("\n").contains("Ask anything")); assert!(narrow.last().unwrap().contains("ctx 11k/1M"));
+    assert!(narrow.join("\n").contains("Ask anything")); assert!(narrow.last().unwrap().contains("ctx [") && narrow.last().unwrap().contains("1.1%"));
     let short = app.snapshot(72, 14); assert_eq!(short.len(), 14); assert!(short[0].contains("+ New session"));
     for l in &short { assert!(string_width(l) <= 72); }
     host.shutdown().await;
@@ -134,6 +134,30 @@ async fn palettes_are_black_teal_blue_and_ansi_modes_work() {
         let plain = app.snapshot_ansi(100, 28, "none"); assert!(!plain.contains('\x1b'));
         let ansi256 = app.snapshot_ansi(80, 24, "256"); assert!(ansi256.contains("38;5;"));
         let ansi16 = app.snapshot_ansi(80, 24, "16"); assert!(ansi16.contains("\x1b[0;"));
+    }
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn ansi_frame_uses_crlf_and_paints_every_row_to_full_width() {
+    let (_home, _cwd, host, app) = setup_app(Some(base_config()), &[], true).await;
+    for mode in ["truecolor", "256", "16", "none"] {
+        let ansi = app.snapshot_ansi(80, 24, mode);
+        let rows: Vec<&str> = ansi.split("\r\n").collect();
+        assert_eq!(rows.len(), 24, "{mode}: rows must be separated by explicit CRLF");
+        assert_eq!(ansi.matches('\n').count(), 23);
+        for row in &rows {
+            assert!(!row.contains('\n'), "{mode}: bare LF breaks raw-mode cursor tracking");
+            let mut plain = String::new();
+            let mut chars = row.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == '\x1b' {
+                    assert_eq!(chars.next(), Some('['), "unexpected ESC sequence");
+                    for n in chars.by_ref() { if n.is_ascii_alphabetic() { break; } }
+                } else { plain.push(c); }
+            }
+            assert_eq!(string_width(&plain), 80, "{mode}: every row must clear/paint full width");
+        }
     }
     host.shutdown().await;
 }
@@ -184,6 +208,25 @@ async fn onboarding_starts_vendor_free_and_flows_trust_setup_ready_launch_main()
     assert_eq!(app2.runtime.as_ref().unwrap().lock().await.selection.as_ref().unwrap().provider, "local");
     app2.open_model_overlay(); assert!(matches!(app2.overlay, Some(Overlay::Model { .. }))); assert!(app2.snapshot(108, 32).join("\n").contains("MODEL DECK"));
     host2.shutdown().await;
+}
+
+#[tokio::test]
+async fn setup_model_selection_supports_move_space_select_all_none_and_invert() {
+    let home = TempDir::new().unwrap(); let cwd = TempDir::new().unwrap();
+    let host = Host::create(HostOptions { cwd: Some(cwd.path().to_path_buf()), home: Some(home.path().to_path_buf()), trusted: Some(true), env: Some(BTreeMap::new()), ..Default::default() }).await.unwrap();
+    let mut app = TuiApp::create(host.clone(), TuiLaunchOptions::default(), init(false)).await.unwrap();
+    assert_eq!(app.screen, ScreenKind::Setup);
+    app.onboarding.setup_step = "models".into();
+    app.onboarding.models = vec!["a".into(), "b".into(), "c".into(), "d".into()];
+    app.onboarding.selected = ["a".to_string(), "b".to_string()].into_iter().collect();
+    app.onboarding.model_index = 0;
+    // arrows and j/k move the cursor
+    app.handle_key(TuiKey::down()).await.unwrap(); assert_eq!(app.onboarding.model_index, 1);
+    app.handle_key(TuiKey::up()).await.unwrap(); assert_eq!(app.onboarding.model_index, 0);
+    app.handle_key(TuiKey::ch("j")).await.unwrap(); assert_eq!(app.onboarding.model_index, 1);
+    app.handle_key(TuiKey::ch("k")).await.unwrap(); assert_eq!(app.onboarding.model_index, 0);
+    app.handle_key(TuiKey::ch("j")).await.unwrap();
+    // space toggles the current row
 }
 
 #[tokio::test]

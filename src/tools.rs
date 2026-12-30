@@ -721,7 +721,13 @@ impl ToolRegistry {
     }
     pub fn has(&self, name: &str) -> bool { self.tools.contains_key(name) }
     pub fn get(&self, name: &str) -> Option<ToolDef> { self.tools.get(name).cloned() }
-    fn enabled(def: &ToolDef, pack: &str) -> bool { pack == "all" || def.pack == "mcp" || def.pack == "core" }
+    fn enabled(def: &ToolDef, pack: &str) -> bool {
+        let p = pack.trim();
+        if def.pack == "mcp" { return true; }
+        if p == "all" { return true; }
+        if def.pack == "core" { return p == "core" || p.starts_with("core+"); }
+        tool_pack_allows_extra(p, &def.name)
+    }
     pub fn names(&self, pack: &str) -> Vec<String> { self.tools.values().filter(|d| Self::enabled(d, pack)).map(|d| d.name.clone()).collect() }
     pub fn enabled_names(&self, pack: &str) -> HashSet<String> { self.names(pack).into_iter().collect() }
     pub fn describe(&self, pack: &str) -> Vec<Value> { self.tools.values().filter(|d| Self::enabled(d, pack)).map(|d| json!({"name": d.name, "pack": d.pack, "risk": d.risk})).collect() }
@@ -844,7 +850,7 @@ pub fn create_default_registry() -> ToolRegistry {
         let rendered = clean.iter().map(|it| format!("{} {}", match it["status"].as_str().unwrap_or("pending") { "completed" => "[x]", "in_progress" => "[~]", _ => "[ ]" }, it["step"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n");
         Ok(format!("Plan saved ({} items):\n{rendered}", clean.len()))
     }));
-    defs.push(text_tool("memory_write", "core", "write", "Save a durable preference, correction, or project fact for future sessions. Keep it short and self-contained.", schema(json!({"content": {"type": "string"}, "scope": {"type": "string", "enum": ["project", "user"]}, "tags": {"type": "array", "items": {"type": "string"}}}), vec!["content"]), |args, ctx| {
+    defs.push(text_tool("memory_write", "extra", "write", "Save a durable preference, correction, or project fact for future sessions. Keep it short and self-contained.", schema(json!({"content": {"type": "string"}, "scope": {"type": "string", "enum": ["project", "user"]}, "tags": {"type": "array", "items": {"type": "string"}}}), vec!["content"]), |args, ctx| {
         let content = args.get("content").and_then(Value::as_str).unwrap_or("").trim().to_string();
         if content.is_empty() { return Err(HarDeepError::with_code("\"content\" must be a non-empty string", "INVALID_ARGS", 1)); }
         if content.chars().count() > 4000 { return Err(HarDeepError::with_code("Memory entry is too long (max 4000 chars)", "INVALID_ARGS", 1)); }
@@ -881,7 +887,7 @@ pub fn create_default_registry() -> ToolRegistry {
         Ok(format!("[skill {}{}]\n{}", skill.name, if skill.description.is_empty() { String::new() } else { format!(" — {}", skill.description) }, skill.content))
     }));
     defs.push(ToolDef {
-        name: "agent".into(), pack: "core".into(), risk: "agent".into(), description: "Delegate a focused, self-contained investigation to a subagent. Roles: general, explorer (read-only), reviewer. Return a concise final report.".into(),
+        name: "agent".into(), pack: "extra".into(), risk: "agent".into(), description: "Delegate a focused, self-contained investigation to a subagent. Roles: general, explorer (read-only), reviewer. Return a concise final report.".into(),
         parameters: schema(json!({"prompt": {"type": "string"}, "role": {"type": "string", "enum": ["general", "explorer", "reviewer"]}}), vec!["prompt"]),
         execute: Arc::new(|args, ctx| Box::pin(async move {
             let prompt = args.get("prompt").and_then(Value::as_str).unwrap_or("").trim().to_string();
@@ -908,7 +914,7 @@ pub fn create_default_registry() -> ToolRegistry {
         })),
     });
     defs.push(ToolDef {
-        name: "read_image".into(), pack: "core".into(), risk: "read".into(), description: "Load a workspace image (PNG/JPEG/WebP/GIF/BMP/TIFF/HEIC) and attach it to the conversation as a real multimodal image part so a vision-capable model can inspect it. Use this instead of read_file on images; for scanned text documents use ocr_document.".into(),
+        name: "read_image".into(), pack: "extra".into(), risk: "read".into(), description: "Load a workspace image (PNG/JPEG/WebP/GIF/BMP/TIFF/HEIC) and attach it to the conversation as a real multimodal image part so a vision-capable model can inspect it. Use this instead of read_file on images; for scanned text documents use ocr_document.".into(),
         parameters: schema(json!({"path": {"type": "string"}, "question": {"type": "string"}}), vec!["path"]),
         execute: Arc::new(|args, ctx| Box::pin(async move {
             let path = args.get("path").and_then(Value::as_str).unwrap_or("");
@@ -926,19 +932,25 @@ pub fn create_default_registry() -> ToolRegistry {
             Ok(ToolOutput::Multimodal { text, images: vec![data_url], meta: json!({"path": rel, "mimeType": mime, "bytes": meta.len()}) })
         })),
     });
-    defs.push(text_tool("ocr_document", "core", "read", "Extract text from a document or image: UTF-8 text files directly, PDF text layers with pdftotext, and images/scans with macOS Vision or tesseract OCR. Use optional pages like \"1-3,5\" for PDFs.", schema(json!({"path": {"type": "string"}, "pages": {"type": "string"}}), vec!["path"]), |args, ctx| {
+    defs.push(text_tool("ocr_document", "extra", "read", "Extract text from a document or image: UTF-8 text files directly, PDF text layers with pdftotext, and images/scans with macOS Vision or tesseract OCR. Use optional pages like \"1-3,5\" for PDFs.", schema(json!({"path": {"type": "string"}, "pages": {"type": "string"}}), vec!["path"]), |args, ctx| {
         let path = args.get("path").and_then(Value::as_str).unwrap_or("");
         ocr_document(path, ctx)
     }));
     let mut reg = ToolRegistry::new(defs);
-    // mcp resource helpers
+    reg
+}
+
+// MCP resource bridge tools are only registered when at least one MCP server is
+// connected, acting as part of the always-on MCP pack without costing tokens
+// when MCP is unused.
+pub fn register_mcp_resource_tools(reg: &mut ToolRegistry) {
     for (name, desc, props, required) in [
         ("mcp_list_resources", "List resources exposed by configured MCP servers.", json!({"server": {"type": "string"}}), vec![]),
         ("mcp_read_resource", "Read a resource from a configured MCP server by URI.", json!({"uri": {"type": "string"}, "server": {"type": "string"}}), vec!["uri"]),
     ] {
         let n = name.to_string();
         let def = ToolDef {
-            name: name.into(), pack: "core".into(), risk: "read".into(), description: desc.into(), parameters: schema(props, required),
+            name: name.into(), pack: "mcp".into(), risk: "read".into(), description: desc.into(), parameters: schema(props, required),
             execute: Arc::new(move |args, ctx| {
                 let n = n.clone();
                 Box::pin(async move {
@@ -959,5 +971,4 @@ pub fn create_default_registry() -> ToolRegistry {
         };
         let _ = reg.register(def, true);
     }
-    reg
 }

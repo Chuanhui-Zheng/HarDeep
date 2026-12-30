@@ -24,10 +24,10 @@ fn setup() -> (TempDir, TempDir) { (TempDir::new().unwrap(), TempDir::new().unwr
 #[tokio::test]
 async fn cli_version_help_errors_and_non_tty_guidance() {
     let (home, cwd) = setup();
-    let (code, out, _) = run_cli(&["--version"], &home, &cwd, &[], None).await; assert_eq!(code, 0); assert_eq!(out.trim(), "hardeep 0.9.1");
-    let (_, out, _) = run_cli(&["version"], &home, &cwd, &[], None).await; assert_eq!(out.trim(), "hardeep 0.9.1");
+    let (code, out, _) = run_cli(&["--version"], &home, &cwd, &[], None).await; assert_eq!(code, 0); assert_eq!(out.trim(), "hardeep 0.9.2");
+    let (_, out, _) = run_cli(&["version"], &home, &cwd, &[], None).await; assert_eq!(out.trim(), "hardeep 0.9.2");
     let (code, out, _) = run_cli(&["--help"], &home, &cwd, &[], None).await; assert_eq!(code, 0);
-    assert!(out.contains("HarDeep 0.9.1")); assert!(out.contains("hardeep exec [options]")); assert!(out.contains("hardeep rewind")); assert!(out.contains("hardeep mcp")); assert!(out.contains("hardeep extension"));
+    assert!(out.contains("HarDeep 0.9.2")); assert!(out.contains("hardeep exec [options]")); assert!(out.contains("hardeep rewind")); assert!(out.contains("hardeep mcp")); assert!(out.contains("hardeep extension"));
     assert!(out.contains("--kind <auto|openai-compatible|anthropic-compatible|deepseek|gemini>")); assert!(out.contains("Website: https://chuanhui-zheng.github.io/HarDeep/"));
     assert!(out.contains("written in Rust"));
     let (code, out, _) = run_cli(&["exec", "--help"], &home, &cwd, &[], None).await; assert_eq!(code, 0);
@@ -46,7 +46,10 @@ async fn cli_fresh_has_no_provider_and_refuses_honestly() {
     let bp: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(bp["provider"]["configured"], false); assert_eq!(bp["provider"]["id"], Value::Null); assert_eq!(bp["models"].as_array().unwrap().len(), 0);
     let core: Vec<&str> = bp["tools"]["core"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-    for tool in ["read_image", "ocr_document", "mcp_list_resources"] { assert!(core.contains(&tool)); }
+    for tool in ["read_file", "write_file", "edit_file", "glob", "grep", "bash", "task_output", "task_stop", "evidence_recall", "update_plan"] { assert!(core.contains(&tool), "missing core tool {tool}"); }
+    let extended: Vec<&str> = bp["tools"]["extended"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    for tool in ["read_image", "ocr_document", "memory_write", "agent", "list_dir", "memory_read", "web_fetch", "skill_read", "workflow_run"] { assert!(extended.contains(&tool), "missing extended tool {tool}"); assert!(!core.contains(&tool)); }
+    for tool in ["mcp_list_resources", "mcp_read_resource"] { assert!(!core.contains(&tool) && !extended.contains(&tool), "MCP helpers should be absent without MCP servers"); }
     assert!(!core.contains(&"git_diff")); assert!(!bp["tools"]["extended"].as_array().unwrap().iter().any(|v| v == "git_diff"));
     let (_, out, _) = run_cli(&["blueprint"], &home, &cwd, &[], None).await;
     assert!(out.contains("no provider configured")); assert!(!out.to_lowercase().contains("deepseek"));
@@ -247,7 +250,7 @@ async fn cli_update_check_and_confirmed_update_command() {
     let (code, out, err) = run_cli(&["update", "--check", "--json"], &home, &cwd, &[("HARDEEP_UPDATE_CHECK_URL", url.as_str())], None).await;
     assert_eq!(code, 0, "{err}");
     let info: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(info["current"], "0.9.1"); assert_eq!(info["latest"], "9.9.9"); assert_eq!(info["updateAvailable"], true);
+    assert_eq!(info["current"], "0.9.2"); assert_eq!(info["latest"], "9.9.9"); assert_eq!(info["updateAvailable"], true);
     let (code, out, err) = run_cli(&["update"], &home, &cwd, &[("HARDEEP_UPDATE_CHECK_URL", url.as_str()), ("HARDEEP_UPDATE_COMMAND", "printf updated-in-test")], None).await;
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("new version 9.9.9 is available"), "{out}");

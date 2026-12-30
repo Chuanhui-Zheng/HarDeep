@@ -867,11 +867,29 @@ impl TuiApp {
                 _ => {}
             }
         } else {
+            let len = self.onboarding.models.len();
             match key.name.as_str() {
-                "up" => if self.onboarding.model_index > 0 { self.onboarding.model_index -= 1; },
-                "down" => if self.onboarding.model_index + 1 < self.onboarding.models.len() { self.onboarding.model_index += 1; },
-                "char" if key.text.as_deref() == Some(" ") => {
+                "up" => { self.onboarding.model_index = self.onboarding.model_index.saturating_sub(1); }
+                "down" => { if len > 0 { self.onboarding.model_index = (self.onboarding.model_index + 1).min(len - 1); } }
+                "char" if matches!(key.text.as_deref(), Some("k") | Some("K")) => { self.onboarding.model_index = self.onboarding.model_index.saturating_sub(1); }
+                "char" if matches!(key.text.as_deref(), Some("j") | Some("J")) => { if len > 0 { self.onboarding.model_index = (self.onboarding.model_index + 1).min(len - 1); } }
+                "home" => { self.onboarding.model_index = 0; }
+                "end" => { self.onboarding.model_index = len.saturating_sub(1); }
+                "pgup" => { self.onboarding.model_index = self.onboarding.model_index.saturating_sub(8); }
+                "pgdn" => { if len > 0 { self.onboarding.model_index = (self.onboarding.model_index + 8).min(len - 1); } }
+                "char" if matches!(key.text.as_deref(), Some(" ")) || key.name == "space" => {
                     if let Some(m) = self.onboarding.models.get(self.onboarding.model_index).cloned() { if !self.onboarding.selected.remove(&m) { self.onboarding.selected.insert(m); } }
+                }
+                "char" if matches!(key.text.as_deref(), Some("a") | Some("A")) => {
+                    self.onboarding.selected = self.onboarding.models.iter().cloned().collect();
+                }
+                "char" if matches!(key.text.as_deref(), Some("n") | Some("N")) => {
+                    self.onboarding.selected.clear();
+                }
+                "char" if matches!(key.text.as_deref(), Some("i") | Some("I")) => {
+                    let all: BTreeSet<String> = self.onboarding.models.iter().cloned().collect();
+                    let old = self.onboarding.selected.clone();
+                    self.onboarding.selected = all.difference(&old).cloned().collect();
                 }
                 "enter" => { self.submit_setup_models().await?; }
                 "escape" => { self.onboarding.setup_step = "connect".into(); self.onboarding.error = None; }
@@ -919,15 +937,14 @@ impl TuiApp {
                 ob.resolved_kind = Some(disc.kind.clone());
                 ob.provider_id = Some(derive_provider_id(&base, &disc.kind, &self.host.config().providers));
                 ob.base_url = base;
-                let mut ids: Vec<String> = disc.models.clone();
-                ids.sort_by(|a, b| {
-                    let score = |id: &str| if id.to_lowercase().contains("deepseek") { 0 } else if regex::Regex::new(r"(?i)(embedding|embed|whisper|tts|moderation|image)").unwrap().is_match(id) { 2 } else { 1 };
-                    score(a).cmp(&score(b)).then_with(|| a.cmp(b))
-                });
-                ids.dedup();
+                let total = disc.models.len();
+                let ids = deepseek_models(disc.models.clone());
+                if ids.is_empty() {
+                    ob.error = Some(format!("No DeepSeek models found at this endpoint ({total} models returned)"));
+                    return;
+                }
                 ob.models = ids;
-                ob.selected = ob.models.iter().filter(|m| !regex::Regex::new(r"(?i)(embedding|embed|whisper|tts|moderation|image)").unwrap().is_match(m)).cloned().collect();
-                if ob.selected.is_empty() { if let Some(first) = ob.models.first() { ob.selected.insert(first.clone()); } }
+                ob.selected = ob.models.iter().cloned().collect();
                 ob.model_index = 0; ob.setup_step = "models".into(); ob.error = None;
             }
             Err(e) => { ob.error = Some(e.message); }
@@ -949,17 +966,40 @@ impl TuiApp {
         Ok(())
     }
     async fn handle_launch_key(&mut self, key: TuiKey) -> Result<()> {
+        if self.popup.is_some() {
+            match key.name.as_str() {
+                "up" => { if let Some(p) = &mut self.popup { p.index = p.index.saturating_sub(1); } return Ok(()); }
+                "down" => { if let Some(p) = &mut self.popup { p.index = (p.index + 1).min(p.matches.len().saturating_sub(1)); } return Ok(()); }
+                "escape" => { self.popup = None; return Ok(()); }
+                "tab" => { if !key.shift { if let Some(p) = &self.popup { if let Some(m) = p.matches.get(p.index) { self.input = format!("/{} ", m.name); self.cursor = self.input.chars().count(); self.popup = None; } } return Ok(()); } }
+                "enter" => {
+                    if let Some(p) = &self.popup {
+                        if let Some(m) = p.matches.get(p.index).cloned() {
+                            if !self.input.contains(char::is_whitespace) && !self.input.trim().eq_ignore_ascii_case(&format!("/{}", m.name)) {
+                                self.input = format!("/{} ", m.name); self.cursor = self.input.chars().count(); self.popup = None; return Ok(());
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         match key.name.as_str() {
             "char" | "paste" => if let Some(t) = &key.text { self.insert_input(t); },
             "backspace" => self.delete_before_cursor(),
             "delete" => self.delete_at_cursor(),
-            "left" => self.cursor = self.cursor.saturating_sub(1),
-            "right" => self.cursor = (self.cursor + 1).min(self.input.chars().count()),
+            "left" => { self.cursor = self.cursor.saturating_sub(1); self.update_popup(); }
+            "right" => { self.cursor = (self.cursor + 1).min(self.input.chars().count()); self.update_popup(); }
             "home" => self.cursor = 0,
             "end" => self.cursor = self.input.chars().count(),
             "enter" => {
                 let text = self.input.trim().to_string();
-                self.input.clear(); self.cursor = 0;
+                self.input.clear(); self.cursor = 0; self.popup = None; self.history_index = None;
+                if text.starts_with('/') {
+                    self.handle_slash(&text).await?;
+                    self.force_redraw = true;
+                    return Ok(());
+                }
                 self.enter_main().await?;
                 if !text.is_empty() { self.spawn_turn(text); }
             }
@@ -1012,14 +1052,14 @@ impl TuiApp {
             "up" => {
                 if self.input.is_empty() && !self.input_history.is_empty() { let idx = self.history_index.map(|i| i.saturating_sub(1)).unwrap_or(self.input_history.len() - 1); self.history_index = Some(idx); self.input = self.input_history[idx].clone(); self.cursor = self.input.chars().count(); self.update_popup(); }
                 else if self.popup.is_some() { if let Some(p) = &mut self.popup { p.index = p.index.saturating_sub(1); } }
-                else { self.scroll = (self.scroll + 1).min(self.max_scroll); }
+                else { let m = self.measured_max_scroll.get().max(self.max_scroll); self.scroll = (self.scroll + 1).min(m); }
             }
             "down" => {
                 if let Some(idx) = self.history_index { if idx + 1 < self.input_history.len() { self.history_index = Some(idx + 1); self.input = self.input_history[idx + 1].clone(); self.cursor = self.input.chars().count(); } else { self.history_index = None; self.input.clear(); self.cursor = 0; } self.update_popup(); }
                 else if self.popup.is_some() { if let Some(p) = &mut self.popup { p.index = (p.index + 1).min(p.matches.len().saturating_sub(1)); } }
                 else { self.scroll = self.scroll.saturating_sub(1); }
             }
-            "pgup" => self.scroll = (self.scroll + 10).min(self.max_scroll),
+            "pgup" => { let m = self.measured_max_scroll.get().max(self.max_scroll); self.scroll = (self.scroll + 10).min(m); }
             "pgdn" => self.scroll = self.scroll.saturating_sub(10),
             "tab" => {
                 if key.shift {
@@ -1055,13 +1095,26 @@ impl TuiApp {
             if delta > 0 { *index = index.saturating_sub(1); } else { *index = (*index + 1).min(entries.len().saturating_sub(1)); }
             self.force_redraw = true; return;
         }
-        if let Some(Overlay::Text { scroll, .. } | Overlay::Help { scroll }) = &mut self.overlay {
-            if delta > 0 { *scroll = scroll.saturating_sub(delta as usize); } else { *scroll = scroll.saturating_add((-delta) as usize); }
+        if let Some(Overlay::Tree { index, entries }) = &mut self.overlay {
+            if delta > 0 { *index = index.saturating_sub(1); } else { *index = (*index + 1).min(entries.len().saturating_sub(1)); }
+            self.force_redraw = true; return;
+        }
+        let cols = self.cols; let rows = self.rows;
+        if let Some(Overlay::Text { lines, scroll, .. }) = &mut self.overlay {
+            let wrapped = wrap_popup_lines(lines, popup_text_width(cols, 100));
+            let max = wrapped.len().saturating_sub(popup_text_rows(rows));
+            if delta > 0 { *scroll = scroll.saturating_sub(delta as usize); } else { *scroll = (*scroll + (-delta) as usize).min(max); }
+            self.force_redraw = true; return;
+        }
+        if let Some(Overlay::Help { scroll }) = &mut self.overlay {
+            let help = help_lines();
+            let wrapped = wrap_popup_lines(&help, popup_text_width(cols, 96));
+            let max = wrapped.len().saturating_sub(popup_text_rows(rows));
+            if delta > 0 { *scroll = scroll.saturating_sub(delta as usize); } else { *scroll = (*scroll + (-delta) as usize).min(max); }
             self.force_redraw = true; return;
         }
         let step = 3usize;
-        let trans_h = self.estimated_transcript_height();
-        let max_scroll = self.build_transcript_lines(self.cols.saturating_sub(4).max(20)).len().saturating_sub(trans_h);
+        let max_scroll = self.measured_max_scroll.get().max(self.max_scroll);
         self.max_scroll = max_scroll;
         if delta > 0 { self.scroll = (self.scroll + step).min(max_scroll); } else { self.scroll = self.scroll.saturating_sub((-delta) as usize * step); }
         self.force_redraw = true;
@@ -1079,12 +1132,41 @@ impl TuiApp {
         let mut bx = width.saturating_sub(2 + btn_w); if bx < target_x + 4 { bx = target_x + 4; }
         bx
     }
+    pub fn tree_button_x(&self, width: usize) -> usize {
+        let tree_w = string_width(" ☰ Tree ");
+        self.new_session_button_x(width).saturating_sub(tree_w + 1).max(string_width("◉ HAR⋆DEEP") + 6)
+    }
     pub async fn handle_mouse_click(&mut self, x: usize, y: usize) {
-        if self.overlay.is_some() || self.update_prompt.is_some() { return; }
+        if self.update_prompt.is_some() { return; }
+        if self.overlay.is_some() {
+            if let Some(idx) = self.tree_click_entry(x, y) {
+                if let Some(Overlay::Tree { entries, .. }) = self.overlay.clone() {
+                    if let Some(e) = entries.get(idx) { self.jump_to_block(e.block_index); }
+                }
+            }
+            return;
+        }
         if self.screen == ScreenKind::Main {
-            let button = " + New session "; let bw = string_width(button); let bx = self.new_session_button_x(self.cols);
-            if y == 0 && x >= bx && x < bx + bw { self.cmd_new().await.ok(); return; }
-            if let Some((bx, by, bw, bh)) = self.new_session_hit { if x >= bx && x < bx + bw && y >= by && y < by + bh { self.cmd_new().await.ok(); return; } }
+            if y == 0 {
+                let tree_b = " ☰ Tree "; let tw = string_width(tree_b); let tx = self.tree_button_x(self.cols);
+                if x >= tx && x < tx + tw { self.open_tree_overlay(); return; }
+                let button = " + New session "; let bw = string_width(button); let bx = self.new_session_button_x(self.cols);
+                if x >= bx && x < bx + bw { self.cmd_new().await.ok(); return; }
+                if let Some((bx, by, bw, bh)) = self.new_session_hit { if x >= bx && x < bx + bw && y >= by && y < by + bh { self.cmd_new().await.ok(); return; } }
+            }
+            let (x0, main_w, trans_top, trans_h, _) = self.transcript_metrics();
+            if x >= x0 && x < x0 + main_w && y >= trans_top && y < trans_top + trans_h {
+                let (lines, _starts, tool_hits) = self.build_transcript_layout(main_w);
+                let total = lines.len(); let max_scroll = total.saturating_sub(trans_h);
+                let scroll = self.scroll.min(max_scroll);
+                let end = total.saturating_sub(scroll);
+                let start = end.saturating_sub(trans_h);
+                let line_idx = start + (y - trans_top);
+                if let Some((_, id)) = tool_hits.iter().find(|(l, _)| *l == line_idx).cloned() {
+                    if self.expanded_tools.contains(&id) { self.expanded_tools.remove(&id); } else { self.expanded_tools.insert(id); }
+                    self.force_redraw = true;
+                }
+            }
         }
     }
     pub fn handle_mouse_event(&mut self, ev: MouseEvent) {
@@ -1101,10 +1183,98 @@ impl TuiApp {
         if self.running { self.toast("Finish or cancel the current turn before creating a new session", "warning"); return Ok(()); }
         if self.host.selection().is_none() { self.toast("No provider/model configured — open /provider", "error"); return Ok(()); }
         match self.host.new_session(None).await {
-            Ok(rt) => { self.attach_runtime(rt).await?; self.overlay = None; self.toast("New session", "success"); }
+            Ok(rt) => { self.attach_runtime(rt).await?; self.overlay = None; if self.screen == ScreenKind::Launch { self.screen = ScreenKind::Main; } self.toast("New session", "success"); }
             Err(e) => self.toast(&e.message, "error"),
         }
         Ok(())
+    }
+    pub fn open_tree_overlay(&mut self) {
+        let flat = |s: &str| -> String { s.split_whitespace().collect::<Vec<_>>().join(" ") };
+        let mut entries = Vec::new();
+        for (bi, b) in self.transcript.iter().enumerate() {
+            match b {
+                Block::User { text, clock, images } => {
+                    let meta = format!("{}{}", clock.as_ref().map(|c| format!(" · {c}")).unwrap_or_default(), if *images > 0 { format!(" · {images} image(s)") } else { String::new() });
+                    entries.push(TreeEntry { block_index: bi, depth: 0, label: "YOU".into(), preview: flat(text), meta });
+                }
+                Block::Assistant { text, reasoning, .. } => {
+                    let base = if text.trim().is_empty() { reasoning.as_str() } else { text.as_str() };
+                    entries.push(TreeEntry { block_index: bi, depth: 1, label: "HAR".into(), preview: flat(base), meta: String::new() });
+                }
+                Block::Tool { name, args_summary, status, .. } => {
+                    let glyph = if status == "done" { "✓" } else { "•" };
+                    entries.push(TreeEntry { block_index: bi, depth: 1, label: format!("{glyph} {name}"), preview: flat(args_summary), meta: String::new() });
+                }
+                Block::Notice { text, .. } => entries.push(TreeEntry { block_index: bi, depth: 1, label: "NOTE".into(), preview: flat(text), meta: String::new() }),
+                Block::Error { message } => entries.push(TreeEntry { block_index: bi, depth: 1, label: "ERROR".into(), preview: flat(message), meta: String::new() }),
+            }
+        }
+        self.overlay = Some(Overlay::Tree { index: 0, entries });
+        self.force_redraw = true;
+    }
+    fn tree_overlay_geom(&self) -> (usize, usize, usize, usize, usize) {
+        let w = (self.cols.saturating_sub(6)).min(100).max(52);
+        let h = (self.rows.saturating_sub(4)).min(28).max(14);
+        let x = (self.cols.saturating_sub(w)) / 2; let y = (self.rows.saturating_sub(h)) / 2;
+        (w, h, x, y, w.saturating_sub(6))
+    }
+    fn tree_visible_lines(&self, entries: &[TreeEntry], index: usize) -> Vec<(usize, String, bool)> {
+        let (_w, h, _x, _y, cw) = self.tree_overlay_geom();
+        let wrapped: Vec<Vec<String>> = entries.iter().map(|e| {
+            let text = if e.depth == 0 {
+                format!("● {}{}", e.label, if e.meta.is_empty() { format!("  {}", e.preview) } else { format!("{}{}  {}", e.meta, if e.preview.is_empty() { "" } else { " —" }, e.preview) })
+            } else {
+                format!("├─ {}{}", e.label, if e.preview.is_empty() { String::new() } else { format!("  {}", e.preview) })
+            };
+            // keep the tree rail visible on wrapped continuation lines
+            let lines = wrap_popup_lines(&[text], cw.saturating_sub(2));
+            lines.into_iter().enumerate().map(|(i, l)| if i == 0 { format!("{l}") } else { format!("   {l}") }).collect()
+        }).collect();
+        let rows = h.saturating_sub(7).max(1);
+        if wrapped.is_empty() { return Vec::new(); }
+        let sel = index.min(wrapped.len().saturating_sub(1));
+        let mut start = sel;
+        let mut used = wrapped[start].len();
+        while start > 0 { let ph = wrapped[start - 1].len(); if used + ph > rows { break; } used += ph; start -= 1; }
+        let mut out = Vec::new(); let mut used = 0usize;
+        for (i, lines) in wrapped.iter().enumerate().skip(start) {
+            if used + lines.len() > rows { break; }
+            for line in lines { out.push((i, line.clone(), i == index)); used += 1; }
+        }
+        out
+    }
+    pub fn tree_click_entry(&self, x: usize, y: usize) -> Option<usize> {
+        let Some(Overlay::Tree { index, entries }) = &self.overlay else { return None; };
+        let (_w, _h, ox, oy, _cw) = self.tree_overlay_geom();
+        let cx = ox + 3; let cw = _w.saturating_sub(6);
+        if x < cx.saturating_sub(1) || x > cx + cw + 1 { return None; }
+        let visible = self.tree_visible_lines(entries, *index);
+        let row = y.checked_sub(oy + 2)?;
+        visible.get(row).map(|(i, _, _)| *i)
+    }
+    pub fn jump_to_block(&mut self, block_index: usize) {
+        let (_, main_w, _trans_top, trans_h, _) = self.transcript_metrics();
+        let (lines, starts, _) = self.build_transcript_layout(main_w);
+        let total = lines.len();
+        let max_scroll = total.saturating_sub(trans_h);
+        let target = starts.iter().find(|(bi, _)| *bi == block_index).map(|(_, l)| *l).unwrap_or(0);
+        let end = (target.saturating_add(trans_h)).min(total).max(1);
+        self.max_scroll = max_scroll;
+        self.scroll = total.saturating_sub(end).min(max_scroll);
+        self.overlay = None;
+        self.force_redraw = true;
+    }
+    fn transcript_metrics(&self) -> (usize, usize, usize, usize, usize) {
+        let h = self.rows.max(6); let w = self.cols.max(20);
+        let x0 = 2usize; let main_w = w.saturating_sub(4).max(20);
+        let input_display = self.input.replace('\t', "  ");
+        let input_lines = if input_display.is_empty() { vec![String::new()] } else { wrap_text(&input_display, main_w.saturating_sub(4)) };
+        let vis_count = input_lines.len().clamp(1, 4);
+        let comp_top = h.saturating_sub(2 + vis_count);
+        let popup_h = if self.popup.is_some() { self.popup.as_ref().map(|p| p.matches.len().min(6) + 2).unwrap_or(0) } else { 0 };
+        let trans_top = 2usize;
+        let trans_h = comp_top.saturating_sub(popup_h + 2).saturating_sub(trans_top).max(1);
+        (x0, main_w, trans_top, trans_h, comp_top)
     }
     pub fn open_sessions_overlay(&mut self) {
         let entries = self.host.store.list(false, Some(&self.host.cwd), None).unwrap_or_default();
@@ -1120,7 +1290,11 @@ impl TuiApp {
     }
     pub fn open_model_overlay(&mut self) {
         let cfg = self.host.config();
-        let entries: Vec<(String, String)> = enabled_model_entries(&cfg).into_iter().map(|(p, m, _)| (p, m)).collect();
+        let all = enabled_model_entries(&cfg);
+        let has_ds = all.iter().any(|(_, m, _)| m.to_lowercase().contains("deepseek"));
+        let entries: Vec<(String, String)> = all.into_iter()
+            .filter(|(_, m, _)| !has_ds || m.to_lowercase().contains("deepseek"))
+            .map(|(p, m, _)| (p, m)).collect();
         let current = self.selection.as_ref().map(|s| (s.provider.clone(), s.model.clone()));
         let index = current.as_ref().and_then(|(p, m)| entries.iter().position(|e| e.0 == *p && e.1 == *m)).unwrap_or(0);
         let effort = self.selection.as_ref().map(|s| s.effort.clone()).unwrap_or_else(|| "off".into());
@@ -1160,7 +1334,12 @@ impl TuiApp {
             let key = if edit.api_key.is_empty() { self.host.resolve_key(&id) } else { edit.api_key.clone() };
             let disc = self.host.discover_provider_connection(&edit.kind, &base, &key).await;
             match disc {
-                Ok(d) => { resolved_kind = d.kind; models = d.models; if models.is_empty() { if let Some(Overlay::ProviderEdit { edit, .. }) = &mut self.overlay { edit.message = Some("Endpoint returned no models".into()); } return Ok(()); } }
+                Ok(d) => {
+                    resolved_kind = d.kind;
+                    let total = d.models.len();
+                    models = deepseek_models(d.models);
+                    if models.is_empty() { if let Some(Overlay::ProviderEdit { edit, .. }) = &mut self.overlay { edit.message = Some(format!("No DeepSeek models fetched ({total} models returned)")); } return Ok(()); }
+                }
                 Err(e) => { if existing.is_some() { models = existing.as_ref().unwrap().models.clone(); } else { if let Some(Overlay::ProviderEdit { edit, .. }) = &mut self.overlay { edit.message = Some(format!("Fetch models failed: {}", e.message)); } return Ok(()); } }
             }
         }
@@ -1191,7 +1370,12 @@ impl TuiApp {
                         Some("d") => { if let Some(id) = ids.get(index) { let id = id.clone(); self.overlay = Some(Overlay::ProviderConfirmDelete { id, index: 0 }); } }
                         Some("f") => {
                             if let Some(id) = ids.get(index) { let id = id.clone(); match self.host.fetch_provider_models(Some(&id), None, None, None).await {
-                                Ok(models) => { let _ = self.host.update_provider(&id, None, None, None, None, false, None, Some(models), None).await; if let Some(Overlay::ProviderList { message, .. }) = &mut self.overlay { *message = Some(format!("fetched models for {id}")); } }
+                                Ok(all) => {
+                                    let models = deepseek_models(all);
+                                    let n = models.len();
+                                    if n > 0 { let _ = self.host.update_provider(&id, None, None, None, None, false, None, Some(models), None).await; }
+                                    if let Some(Overlay::ProviderList { message, .. }) = &mut self.overlay { *message = Some(format!("fetched {n} DeepSeek models for {id}")); }
+                                }
                                 Err(e) => { if let Some(Overlay::ProviderList { message, .. }) = &mut self.overlay { *message = Some(format!("fetch failed: {}", e.message)); } }
                             } }
                         }
@@ -1201,22 +1385,18 @@ impl TuiApp {
                 }
             }
             Overlay::ProviderEdit { mut edit, .. } => {
+                if key.name == "escape" { self.overlay = None; return Ok(()); }
                 match key.name.as_str() {
-                    "escape" => self.open_provider_overlay(),
                     "up" => edit.field = edit.field.saturating_sub(1),
                     "down" => edit.field = (edit.field + 1).min(2),
                     "left" | "right" => { if edit.field == 0 { let idx = PROVIDER_KINDS.iter().position(|k| *k == edit.kind).unwrap_or(0) as i32; let len = PROVIDER_KINDS.len() as i32; let next = ((idx + if key.name == "right" { 1 } else { -1 } + len) % len) as usize; edit.kind = PROVIDER_KINDS[next].into(); } }
                     "char" | "paste" => {
                         if edit.field == 1 { if let Some(t) = &key.text { edit.base_url.push_str(t); } }
                         else if edit.field == 2 { if let Some(t) = &key.text { edit.api_key.push_str(t); } }
-                        else if edit.field == 0 && key.text.as_deref() == Some("f") { /* fallthrough f key below? */ }
                     }
                     "backspace" => { if edit.field == 1 { edit.base_url.pop(); } else if edit.field == 2 { edit.api_key.pop(); } }
                     "enter" => { self.overlay = Some(Overlay::ProviderEdit { edit: edit.clone(), message: None }); self.save_provider_edit(&edit).await?; return Ok(()); }
                     _ => {}
-                }
-                if key.name == "char" && key.text.as_deref() == Some("f") && edit.field == 0 {
-                    // trigger fetch preview
                 }
                 self.overlay = Some(Overlay::ProviderEdit { edit, message: None });
             }
@@ -1237,29 +1417,39 @@ impl TuiApp {
                     _ => { self.overlay = Some(Overlay::ProviderConfirmDelete { id, index }); }
                 }
             }
-            Overlay::Model { mut index, entries, mut effort, mut effort_index, .. } => {
+            Overlay::Model { mut index, entries, mut effort, mut effort_index, mut message } => {
+                if key.name == "escape" { self.overlay = None; return Ok(()); }
                 let entry = entries.get(index).cloned();
                 let info = entry.as_ref().map(|(p, m)| infer_model_info(p, m, Some(&self.host.config())));
                 match key.name.as_str() {
-                    "escape" => self.overlay = None,
-                    "up" => index = index.saturating_sub(1),
-                    "down" => index = (index + 1).min(entries.len().saturating_sub(1)),
-                    "char" if key.text.as_deref() == Some("e") => { if let Some(inf) = &info { if !inf.efforts.is_empty() { effort_index = (effort_index + 1) % inf.efforts.len(); effort = inf.efforts[effort_index].clone(); } } }
+                    "up" => { index = index.saturating_sub(1); message = None; }
+                    "down" => { index = (index + 1).min(entries.len().saturating_sub(1)); message = None; }
+                    "home" => { index = 0; message = None; }
+                    "end" => { index = entries.len().saturating_sub(1); message = None; }
+                    "pgup" => { index = index.saturating_sub(8); message = None; }
+                    "pgdn" => { index = (index + 8).min(entries.len().saturating_sub(1)); message = None; }
+                    "char" if matches!(key.text.as_deref(), Some("k") | Some("K")) => { index = index.saturating_sub(1); message = None; }
+                    "char" if matches!(key.text.as_deref(), Some("j") | Some("J")) => { index = (index + 1).min(entries.len().saturating_sub(1)); message = None; }
+                    "char" if matches!(key.text.as_deref(), Some("e") | Some("E")) => {
+                        if let Some(inf) = &info { if !inf.efforts.is_empty() { effort_index = (effort_index + 1) % inf.efforts.len(); effort = inf.efforts[effort_index].clone(); } }
+                    }
                     "enter" => {
                         if let Some((provider, model)) = entry {
-                            if let Some(inf) = &info { if !inf.efforts.contains(&effort) { effort = inf.default_effort.clone(); } }
-                            match self.host.set_model_config(&provider, &model, &effort) {
+                            let chosen_effort = if let Some(inf) = &info { if inf.efforts.contains(&effort) { effort.clone() } else { inf.default_effort.clone() } } else { effort.clone() };
+                            match self.host.set_model_config(&provider, &model, &chosen_effort) {
                                 Ok(sel) => {
                                     self.selection = Some(sel.clone());
-                                    if let Some(rt) = self.runtime.clone() { let mut r = rt.lock().await; let _ = r.set_model(Some(&provider), Some(&model), Some(&effort)).await; self.selection = r.selection.clone(); self.mode = r.mode.clone(); }
-                                    self.overlay = None; self.toast(&format!("model: {provider}/{model} · {effort}"), "success");
+                                    if let Some(rt) = self.runtime.clone() { let mut r = rt.lock().await; let _ = r.set_model(Some(&provider), Some(&model), Some(&chosen_effort)).await; self.selection = r.selection.clone(); self.mode = r.mode.clone(); }
+                                    self.overlay = None; self.force_redraw = true;
+                                    return Ok(());
                                 }
-                                Err(e) => { if let Some(Overlay::Model { message, .. }) = &mut self.overlay { *message = Some(e.message); } }
+                                Err(e) => { message = Some(e.message); }
                             }
                         }
                     }
-                    _ => { self.overlay = Some(Overlay::Model { index, entries, effort, effort_index, message: None }); }
+                    _ => {}
                 }
+                self.overlay = Some(Overlay::Model { index, entries, effort, effort_index, message });
             }
             Overlay::Sessions { mut index, mut query, mode, mut entries, message } => {
                 match mode {
@@ -1299,22 +1489,39 @@ impl TuiApp {
                     SessionMode::List => {}
                 }
                 let selected = entries.get(index).cloned();
+                if key.name == "escape" { self.overlay = None; return Ok(()); }
                 match key.name.as_str() {
-                    "escape" => { self.overlay = None; }
                     "up" => index = index.saturating_sub(1),
                     "down" => index = (index + 1).min(entries.len().saturating_sub(1)),
-                    "enter" => { if let Some(s) = selected { match self.host.resume_session(Some(&s.id), false).await { Ok(rt) => { self.attach_runtime(rt).await?; self.overlay = None; self.toast(&format!("resumed {}", s.title), "success"); }, Err(e) => self.toast(&e.message, "error") } } }
+                    "enter" => { if let Some(s) = selected { match self.host.resume_session(Some(&s.id), false).await { Ok(rt) => { self.attach_runtime(rt).await?; if self.screen == ScreenKind::Launch { self.screen = ScreenKind::Main; } self.overlay = None; self.toast(&format!("resumed {}", s.title), "success"); return Ok(()); }, Err(e) => self.toast(&e.message, "error") } } }
                     "char" => match key.text.as_deref() {
-                        Some("/") => { if let Some(Overlay::Sessions { mode, .. }) = &mut self.overlay { *mode = SessionMode::Search; } }
-                        Some("n") => { self.overlay = None; self.cmd_new().await?; }
-                        Some("d") => { if let Some(s) = selected { self.overlay = Some(Overlay::Sessions { index, query, mode: SessionMode::ConfirmDelete { id: s.id, title: s.title, choice: 0 }, entries, message }); } }
-                        Some("f") => { if let Some(s) = selected { match self.host.fork_runtime(&s.id).await { Ok(rt) => { self.attach_runtime(rt).await?; self.overlay = None; self.toast("Forked session", "success"); }, Err(e) => self.toast(&e.message, "error") } } }
-                        Some("a") => { if let Some(s) = selected { if let Ok(mut full) = self.host.store.load(&s.id) { let _ = self.host.store.set_archived(&mut full, !s.archived); self.refresh_sessions_overlay(&query); } } }
+                        Some("/") => { self.overlay = Some(Overlay::Sessions { index, query, mode: SessionMode::Search, entries, message }); return Ok(()); }
+                        Some("n") => { self.overlay = None; self.cmd_new().await?; return Ok(()); }
+                        Some("d") => { if let Some(s) = selected { self.overlay = Some(Overlay::Sessions { index, query, mode: SessionMode::ConfirmDelete { id: s.id, title: s.title, choice: 0 }, entries, message }); return Ok(()); } }
+                        Some("f") => { if let Some(s) = selected { match self.host.fork_runtime(&s.id).await { Ok(rt) => { self.attach_runtime(rt).await?; if self.screen == ScreenKind::Launch { self.screen = ScreenKind::Main; } self.overlay = None; self.toast("Forked session", "success"); return Ok(()); }, Err(e) => self.toast(&e.message, "error") } } }
+                        Some("a") => { if let Some(s) = selected { if let Ok(mut full) = self.host.store.load(&s.id) { let _ = self.host.store.set_archived(&mut full, !s.archived); self.refresh_sessions_overlay(&query); return Ok(()); } } }
+                        Some("k") => index = index.saturating_sub(1),
+                        Some("j") => index = (index + 1).min(entries.len().saturating_sub(1)),
                         _ => {}
                     },
-                    _ => { self.overlay = Some(Overlay::Sessions { index, query, mode: SessionMode::List, entries, message }); }
+                    _ => {}
+                }
+                if matches!(self.overlay, Some(Overlay::Sessions { .. })) {
+                    self.overlay = Some(Overlay::Sessions { index, query, mode: SessionMode::List, entries, message });
                 }
             }
+            Overlay::Tree { mut index, entries } => {
+                if key.name == "escape" { self.overlay = None; return Ok(()); }
+                let max = entries.len().saturating_sub(1);
+                match key.name.as_str() {
+                    "up" => index = index.saturating_sub(1),
+                    "down" => index = (index + 1).min(max),
+                    "home" => index = 0,
+                    "end" => index = max,
+                    "pgup" => index = index.saturating_sub(8),
+                    "pgdn" => index = (index + 8).min(max),
+                    "char" if matches!(key.text.as_deref(), Some("k") | Some("K")) => index = index.saturating_sub(1),
+                    "char" if matches!(key.text.as_deref(), Some("j") | Some("J")) => index = (index + 1).min(max),
             Overlay::Text { title, lines, mut scroll } => {
                 match key.name.as_str() {
                     "escape" | "enter" => self.overlay = None,

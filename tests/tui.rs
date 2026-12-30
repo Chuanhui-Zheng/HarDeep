@@ -227,6 +227,86 @@ async fn setup_model_selection_supports_move_space_select_all_none_and_invert() 
     app.handle_key(TuiKey::ch("k")).await.unwrap(); assert_eq!(app.onboarding.model_index, 0);
     app.handle_key(TuiKey::ch("j")).await.unwrap();
     // space toggles the current row
+    app.handle_key(TuiKey::ch(" ")).await.unwrap();
+    assert!(!app.onboarding.selected.contains("b"));
+    app.handle_key(TuiKey::ch(" ")).await.unwrap();
+    assert!(app.onboarding.selected.contains("b"));
+    // a selects all, n clears all, i inverts
+    app.handle_key(TuiKey::ch("a")).await.unwrap();
+    assert_eq!(app.onboarding.selected.len(), 4);
+    let snap = app.snapshot(108, 32).join("\n");
+    assert!(snap.contains("4 models found · 4 selected") && snap.contains("a select all") && snap.contains("n none"), "{snap}");
+    app.handle_key(TuiKey::ch("n")).await.unwrap();
+    assert!(app.onboarding.selected.is_empty());
+    app.handle_key(TuiKey::ch("i")).await.unwrap();
+    assert_eq!(app.onboarding.selected.len(), 4);
+    app.handle_key(TuiKey::ch("n")).await.unwrap();
+    app.handle_key(TuiKey::home()).await.unwrap(); assert_eq!(app.onboarding.model_index, 0);
+    app.handle_key(TuiKey::end()).await.unwrap(); assert_eq!(app.onboarding.model_index, 3);
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn overlay_navigation_select_and_escape_write_back_to_state() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
+    // MODEL DECK: up/down/j/k/e/enter/esc must actually update the overlay/state
+    app.open_model_overlay();
+    assert!(matches!(app.overlay, Some(Overlay::Model { .. })));
+    app.handle_key(TuiKey::down()).await.unwrap();
+    match &app.overlay { Some(Overlay::Model { index, .. }) => assert_eq!(*index, 1, "down must move model selection"), other => panic!("{other:?}") }
+    app.handle_key(TuiKey::up()).await.unwrap();
+    match &app.overlay { Some(Overlay::Model { index, .. }) => assert_eq!(*index, 0), other => panic!("{other:?}") }
+    app.handle_key(TuiKey::ch("j")).await.unwrap();
+    match &app.overlay { Some(Overlay::Model { index, .. }) => assert_eq!(*index, 1), other => panic!("{other:?}") }
+    app.handle_key(TuiKey::ch("k")).await.unwrap();
+    match &app.overlay { Some(Overlay::Model { index, .. }) => assert_eq!(*index, 0), other => panic!("{other:?}") }
+    app.overlay = Some(Overlay::Model { index: 0, entries: vec![("test".into(), "deepseek-flash".into()), ("test".into(), "deepseek-v4-pro".into())], effort: "low".into(), effort_index: 0, message: None });
+    app.handle_key(TuiKey::ch("e")).await.unwrap();
+    match &app.overlay { Some(Overlay::Model { effort, .. }) => assert_eq!(effort, "high", "e must cycle effort in the overlay"), _ => unreachable!() }
+    app.handle_key(TuiKey::escape()).await.unwrap();
+    assert!(app.overlay.is_none());
+    app.open_model_overlay();
+    app.handle_key(TuiKey::down()).await.unwrap();
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    assert!(app.overlay.is_none());
+    assert_eq!(app.selection.as_ref().unwrap().model, "test-model-2");
+    // PROVIDER panel: enter edit, up/down field, Esc closes the whole provider overlay
+    app.open_provider_overlay();
+    assert!(matches!(app.overlay, Some(Overlay::ProviderList { .. })));
+    app.handle_key(TuiKey::up()).await.unwrap();
+    app.handle_key(TuiKey::down()).await.unwrap();
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    assert!(matches!(app.overlay, Some(Overlay::ProviderEdit { .. })));
+    app.handle_key(TuiKey::down()).await.unwrap();
+    match &app.overlay { Some(Overlay::ProviderEdit { edit, .. }) => assert_eq!(edit.field, 1), other => panic!("{other:?}") }
+    app.handle_key(TuiKey::up()).await.unwrap();
+    match &app.overlay { Some(Overlay::ProviderEdit { edit, .. }) => assert_eq!(edit.field, 0), other => panic!("{other:?}") }
+    app.handle_key(TuiKey::escape()).await.unwrap();
+    assert!(app.overlay.is_none(), "Esc in provider edit must close the panel");
+    app.open_provider_overlay();
+    app.handle_key(TuiKey::escape()).await.unwrap();
+    assert!(app.overlay.is_none(), "Esc in provider list must close the panel");
+    // HELP and TEXT overlays: scrolling must write back to state (use a short terminal so content overflows)
+    app.cols = 108; app.rows = 16;
+    app.overlay = Some(Overlay::Help { scroll: 0 });
+    app.handle_key(TuiKey::down()).await.unwrap();
+    assert!(matches!(app.overlay, Some(Overlay::Help { scroll: 1 })));
+    app.handle_key(TuiKey::ch("k")).await.unwrap();
+    assert!(matches!(app.overlay, Some(Overlay::Help { scroll: 0 })));
+    app.handle_key(TuiKey::page_down()).await.unwrap();
+    assert!(matches!(app.overlay, Some(Overlay::Help { scroll: 8 })));
+    app.handle_key(TuiKey::escape()).await.unwrap();
+    assert!(app.overlay.is_none());
+    app.overlay = Some(Overlay::Text { title: "TEST".into(), lines: (0..20).map(|i| format!("line {i}")).collect(), scroll: 0 });
+    app.handle_key(TuiKey::down()).await.unwrap();
+    assert!(matches!(app.overlay, Some(Overlay::Text { scroll: 1, .. })));
+    app.handle_key(TuiKey::ch("j")).await.unwrap();
+    assert!(matches!(app.overlay, Some(Overlay::Text { scroll: 2, .. })));
+    app.handle_key(TuiKey::end()).await.unwrap();
+    assert!(matches!(app.overlay, Some(Overlay::Text { scroll: 12, .. })), "{:?}", app.overlay);
+    app.handle_key(TuiKey::escape()).await.unwrap();
+    assert!(app.overlay.is_none());
+    app.cols = 108; app.rows = 32;
 }
 
 #[tokio::test]

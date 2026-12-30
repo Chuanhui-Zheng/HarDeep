@@ -9,7 +9,9 @@ use crate::update::UpdateInfo;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use crossterm::terminal;
 use serde_json::{json, Value};
+use std::cell::{Cell as StdCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{Hash, Hasher};
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -87,13 +89,22 @@ pub fn resolve_color_mode(env: &BTreeMap<String, String>) -> String {
         if v == "16" { return "16".into(); }
         if v == "none" || v == "0" { return "none".into(); }
     }
-    if env.get("NO_COLOR").map(|v| !v.is_empty()).unwrap_or(false) { return "none".into(); }
     let ct = env.get("COLORTERM").map(|s| s.to_lowercase()).unwrap_or_default();
     if ct.contains("truecolor") || ct.contains("24bit") { return "truecolor".into(); }
     let term = env.get("TERM").map(|s| s.to_lowercase()).unwrap_or_default();
-    if term == "dumb" { return "none".into(); }
     if term.contains("256") || term.contains("kitty") || term.contains("wezterm") || term.contains("ghostty") { return "256".into(); }
-    "16".into()
+    // A full-screen TUI always needs explicit theme backgrounds. NO_COLOR and
+    // dumb terminals otherwise render the whole launch/home screen in the
+    // terminal's default white; only HARDEEP_COLOR=none disables color now.
+    "256".into()
+}
+
+pub fn deepseek_models(models: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = models.into_iter().filter(|m| m.to_lowercase().contains("deepseek")).collect();
+    out.sort_by_key(|m| m.to_lowercase());
+    let mut dedup = Vec::new();
+    for m in out { if !dedup.iter().any(|x: &String| x.eq_ignore_ascii_case(&m)) { dedup.push(m); } }
+    dedup
 }
 
 // ── screen buffer ───────────────────────────────────────────────────────
@@ -167,6 +178,18 @@ impl Screen {
     pub fn fill_rect(&mut self, x: usize, y: usize, w: usize, h: usize, style: Style) {
         for yy in y..(y + h).min(self.height) { for xx in x..(x + w).min(self.width) { if let Some(i) = self.idx(xx, yy) { self.cells[i] = Cell { ch: " ".into(), style: style.clone(), skip: false }; } } }
     }
+    pub fn dim_backdrop(&mut self) {
+        if self.width * self.height > 4_000_000 { return; }
+        let (br, bg, bb) = parse_hex(&self.theme.bg);
+        let (fr, fg, fb) = parse_hex(&self.theme.faint);
+        let mix = |a: u8, b: u8| ((a as u16 * 3 + b as u16 * 2) / 5) as u8;
+        let dim_fg = format!("#{:02x}{:02x}{:02x}", mix(br, fr), mix(bg, fg), mix(bb, fb));
+        let base_bg = self.theme.bg.clone();
+        for c in &mut self.cells {
+            let visible = !c.skip && c.ch != " ";
+            c.style = Style { fg: if visible { Some(dim_fg.clone()) } else { None }, bg: Some(base_bg.clone()), bold: false, dim: false, italic: false, underline: false, inverse: false };
+        }
+    }
     fn clear_wide_overlap(&mut self, x: usize, y: usize) {
         if let Some(i) = self.idx(x, y) {
             if self.cells[i].skip { if x > 0 { if let Some(pi) = self.idx(x - 1, y) { if self.cells[pi].ch.width() == 2 { self.cells[pi].ch = " ".into(); self.cells[pi].skip = false; } } } }
@@ -183,8 +206,12 @@ impl Screen {
             if w == 0 { continue; }
             if cx + w > limit { break; }
             self.clear_wide_overlap(cx, y);
+            let mut style = style.clone();
+            if style.bg.is_none() {
+                if let Some(i) = self.idx(cx, y) { style.bg = self.cells[i].style.bg.clone(); }
+            }
             if let Some(i) = self.idx(cx, y) { self.cells[i] = Cell { ch: ch.to_string(), style: style.clone(), skip: false }; }
-            if w == 2 { if let Some(i) = self.idx(cx + 1, y) { self.cells[i] = Cell { ch: String::new(), style: style.clone(), skip: true }; } }
+            if w == 2 { if let Some(i) = self.idx(cx + 1, y) { self.cells[i] = Cell { ch: String::new(), style, skip: true }; } }
             cx += w;
         }
         cx
@@ -208,28 +235,33 @@ impl Screen {
         out
     }
     pub fn to_ansi(&self, mode: &str) -> String {
-        if mode == "none" { return self.to_lines().join("\n"); }
-        let mut out = String::new();
+        // Raw mode disables ONLCR, so a bare '\n' only moves down and keeps the
+        // column — every row must end with an explicit '\r\n'. We also paint
+        // the full row width so stale cells and panel backgrounds are correct.
+        if mode == "none" {
+            let mut out = String::new();
+            for (y, line) in self.to_lines().into_iter().enumerate() {
+                if y > 0 { out.push_str("\r\n"); }
+                let w = string_width(&line);
+                out.push_str(&line);
+                if w < self.width { out.push_str(&" ".repeat(self.width - w)); }
+            }
+            return out;
+        }
+        let mut out = String::with_capacity(self.width * self.height * 16);
         for y in 0..self.height {
-            let mut current = Style::default(); let mut current_code = String::new();
-            let mut row = String::new();
-            let mut last_non_space = 0usize;
-            let mut temp: Vec<(String, String)> = Vec::new();
+            if y > 0 { out.push_str("\r\n"); }
             for x in 0..self.width {
                 let c = &self.cells[y * self.width + x];
                 if c.skip { continue; }
-                let code = sgr_style(&c.style, mode);
-                let col = if code.is_empty() { format!("\x1b[0m") } else { format!("\x1b[0;{code}m") };
-                temp.push((col, c.ch.clone()));
-                if !c.ch.trim().is_empty() { last_non_space = temp.len(); }
-                current = c.style.clone();
-                current_code = code;
+                let mut style = c.style.clone();
+                if style.bg.is_none() { style.bg = Some(self.theme.bg.clone()); }
+                let code = sgr_style(&style, mode);
+                if code.is_empty() { out.push_str("\x1b[0m"); }
+                else { out.push_str("\x1b[0;"); out.push_str(&code); out.push('m'); }
+                out.push_str(&c.ch);
             }
-            let _ = (current, current_code);
-            for (col, ch) in temp.into_iter().take(last_non_space.max(1)) { row.push_str(&col); row.push_str(&ch); }
-            row.push_str("\x1b[0m");
-            out.push_str(&row);
-            if y + 1 < self.height { out.push('\n'); }
+            out.push_str("\x1b[0m");
         }
         out
     }
@@ -314,6 +346,49 @@ pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
     out
 }
 
+// Wrap overlay text to the popup inner width, preserving leading indentation.
+fn wrap_popup_lines(lines: &[String], width: usize) -> Vec<String> {
+    let width = width.max(4);
+    let mut out = Vec::new();
+    for raw in lines {
+        for sub in raw.split('\n') {
+            if sub.trim().is_empty() { out.push(String::new()); continue; }
+            let lead: String = sub.chars().take_while(|c| *c == ' ').collect();
+            let body = &sub[lead.len()..];
+            let avail = width.saturating_sub(string_width(&lead)).max(4);
+            for part in wrap_text(body, avail) { out.push(format!("{lead}{part}")); }
+        }
+    }
+    if out.is_empty() { out.push(String::new()); }
+    out
+}
+fn popup_text_width(cols: usize, max_box_w: usize) -> usize {
+    let w = (cols.saturating_sub(6)).min(max_box_w).max(48);
+    w.saturating_sub(4)
+}
+fn write_wrapped(screen: &mut Screen, x: usize, y: usize, text: &str, style: Style, width: usize, max_lines: usize) -> usize {
+    let wrapped = wrap_popup_lines(&[text.to_string()], width);
+    let mut n = 0usize;
+    for line in wrapped.iter().take(max_lines) {
+        if y + n >= screen.height { break; }
+        screen.write(x, y + n, line, style.clone(), width);
+        n += 1;
+    }
+    n.max(1)
+}
+fn write_popup_footer(screen: &mut Screen, x: usize, bottom_y: usize, text: &str, style: Style, width: usize) {
+    let wrapped = wrap_popup_lines(&[text.to_string()], width);
+    let start = bottom_y.saturating_sub(wrapped.len().saturating_sub(1));
+    for (i, line) in wrapped.iter().enumerate() {
+        if start + i >= screen.height { break; }
+        screen.write(x, start + i, line, style.clone(), width);
+    }
+}
+fn popup_text_rows(rows: usize) -> usize {
+    let h = (rows.saturating_sub(4)).min(28).max(12);
+    h.saturating_sub(4)
+}
+
 // ── key types ───────────────────────────────────────────────────────────
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TuiKey { pub name: String, pub text: Option<String>, pub ctrl: bool, pub shift: bool, pub alt: bool }
@@ -391,12 +466,15 @@ pub enum SessionMode {
     ConfirmDelete { id: String, title: String, choice: usize },
 }
 #[derive(Clone, Debug)]
+pub struct TreeEntry { pub block_index: usize, pub depth: usize, pub label: String, pub preview: String, pub meta: String }
+#[derive(Clone, Debug)]
 pub enum Overlay {
     ProviderList { index: usize, message: Option<String> },
     ProviderEdit { edit: ProviderEdit, message: Option<String> },
     ProviderConfirmDelete { id: String, index: usize },
     Model { index: usize, entries: Vec<(String, String)>, effort: String, effort_index: usize, message: Option<String> },
     Sessions { index: usize, query: String, mode: SessionMode, entries: Vec<SessionMeta>, message: Option<String> },
+    Tree { index: usize, entries: Vec<TreeEntry> },
     Text { title: String, lines: Vec<String>, scroll: usize },
     Help { scroll: usize },
 }
@@ -406,7 +484,17 @@ pub struct PopupMatch { pub name: String, pub args: String, pub description: Str
 pub struct Popup { pub kind: String, pub matches: Vec<PopupMatch>, pub index: usize }
 
 #[derive(Clone, Debug)]
-pub struct AssistantUsage { pub input_tokens: u64, pub output_tokens: u64, pub cache_hit_rate: f64 }
+pub struct AssistantUsage { pub input_tokens: u64, pub output_tokens: u64, pub reasoning_tokens: u64, pub cache_hit_rate: f64 }
+pub fn token_speed(usage: &AssistantUsage, latency_ms: Option<u64>, ttft_ms: Option<u64>) -> Option<f64> {
+    // Match OpenCode: generated = output + reasoning tokens, divided by the decode window
+    // (stream end - first token), so TTFT/prefill is excluded from the denominator.
+    let tokens = usage.output_tokens.saturating_add(usage.reasoning_tokens);
+    if tokens == 0 { return None; }
+    let latency = latency_ms?;
+    let decode_ms = match ttft_ms { Some(ttft) => latency.saturating_sub(ttft), None => latency };
+    if decode_ms == 0 { return None; }
+    Some(tokens as f64 / (decode_ms as f64 / 1000.0))
+}
 #[derive(Clone, Debug)]
 pub enum Block {
     User { text: String, clock: Option<String>, images: usize },
@@ -446,7 +534,10 @@ pub struct TuiApp {
     pub queue: Vec<String>,
     pub scroll: usize,
     pub max_scroll: usize,
+    pub measured_max_scroll: StdCell<usize>,
+    pub layout_cache: RefCell<Option<LayoutCache>>,
     pub expand_all: bool,
+    pub expanded_tools: BTreeSet<String>,
     pub tick_count: u64,
     pub toast: Option<(String, String, u64)>,
     pub update_prompt: Option<UpdateInfo>,
@@ -479,9 +570,9 @@ impl TuiApp {
             host: host.clone(), launch_options: launch_options.clone(), init_opts: init.clone(), cols: init.cols, rows: init.rows, screen: ScreenKind::Launch,
             onboarding: Onboarding::default(), input: String::new(), cursor: 0, input_history: vec![], history_index: None, attachments: vec![], overlay: None, popup: None,
             runtime: None, runtime_id: None, title: "New session".into(), title_auto: true, mode: if host.trusted() { host.effective_mode() } else { "plan".into() },
-            selection: host.selection(), transcript: vec![], streaming: None, ledger: None, running: false, queue: vec![], scroll: 0, max_scroll: 0, expand_all: false, tick_count: 0,
+            selection: host.selection(), transcript: vec![], streaming: None, ledger: None, running: false, queue: vec![], scroll: 0, max_scroll: 0, measured_max_scroll: StdCell::new(0), layout_cache: RefCell::new(None), expand_all: false, tick_count: 0,
             toast: None, update_prompt: None, exited: false, exit_code: 0, theme_name, themes, color_mode, clock_text: init.clock_text.clone(), now_ms_override: init.now_ms,
-            event_rx: rx, cancel_flag: None, new_session_hit: None, force_redraw: true, launch_update_notice: None, pending_mouse_click: None,
+            event_rx: rx, cancel_flag: None, new_session_hit: None, expanded_tools: BTreeSet::new(), force_redraw: true, launch_update_notice: None, pending_mouse_click: None,
         };
         if let Some(screen) = init.initial_screen { app.screen = screen; if screen == ScreenKind::Setup { app.prepare_setup_from_config(); } }
         else if !host.trusted() { app.screen = ScreenKind::Trust; }
@@ -564,7 +655,7 @@ impl TuiApp {
         self.update_popup();
     }
     pub fn update_popup(&mut self) {
-        if !self.input.starts_with('/') || self.overlay.is_some() || self.screen != ScreenKind::Main || self.input.contains('\n') { self.popup = None; return; }
+        if !self.input.starts_with('/') || self.overlay.is_some() || !matches!(self.screen, ScreenKind::Main | ScreenKind::Launch) || self.input.contains('\n') { self.popup = None; return; }
         let first = self.input.split_whitespace().next().unwrap_or("/");
         if self.input.contains(' ') && self.input.ends_with(' ') { self.popup = None; return; }
         let query = first.trim_start_matches('/').to_lowercase();
@@ -593,6 +684,7 @@ impl TuiApp {
             ("agents", "", "", "subagent conversations and reports"),
             ("workflows", "", "", "workflow definitions and runs"),
             ("sessions", "resume", "", "search and resume sessions; d deletes"),
+            ("tree", "", "", "conversation tree: jump to any turn/message/tool"),
             ("new", "", "", "start a new session"),
             ("fork", "", "", "fork the current session"),
             ("rename", "", "[title]", "rename this session"),
@@ -649,7 +741,7 @@ impl TuiApp {
                 let text = msg.text();
                 let reasoning = msg.reasoning_content.clone().unwrap_or_default();
                 let has_tools = msg.tool_calls.as_ref().map(|c| !c.is_empty()).unwrap_or(false);
-                let usage = ev.get("usage").and_then(|u| serde_json::from_value::<Usage>(u.clone()).ok()).map(|u| AssistantUsage { input_tokens: u.input_tokens, output_tokens: u.output_tokens, cache_hit_rate: u.cache_hit_rate });
+                let usage = ev.get("usage").and_then(|u| serde_json::from_value::<Usage>(u.clone()).ok()).map(|u| AssistantUsage { input_tokens: u.input_tokens, output_tokens: u.output_tokens, reasoning_tokens: u.reasoning_tokens, cache_hit_rate: u.cache_hit_rate });
                 if !text.trim().is_empty() || !reasoning.trim().is_empty() {
                     self.transcript.push(Block::Assistant { text, reasoning, latency_ms: ev.get("latencyMs").and_then(Value::as_u64), ttft_ms: ev.get("ttftMs").and_then(Value::as_u64), usage: usage.clone(), resumed: false });
                 }

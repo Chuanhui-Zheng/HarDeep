@@ -307,6 +307,99 @@ async fn overlay_navigation_select_and_escape_write_back_to_state() {
     app.handle_key(TuiKey::escape()).await.unwrap();
     assert!(app.overlay.is_none());
     app.cols = 108; app.rows = 32;
+    // long popup text must wrap to the next line instead of ending with "..."
+    let long = format!("{}TAIL_MARKER", "deepseek ".repeat(30));
+    app.overlay = Some(Overlay::Text { title: "WRAP".into(), lines: vec![long], scroll: 0 });
+    let wrapped_snap = app.snapshot(108, 32).join("\n");
+    assert!(wrapped_snap.contains("TAIL_MARKER"), "wrapped tail missing:\n{wrapped_snap}");
+    assert!(!wrapped_snap.contains("deepseek…"), "popup text should wrap, not truncate:\n{wrapped_snap}");
+    // SESSIONS list: up/down must move the overlay cursor; Esc closes
+    app.open_sessions_overlay();
+    let n = match &app.overlay { Some(Overlay::Sessions { entries, index, .. }) => { assert!(*index < entries.len()); entries.len() }, other => panic!("{other:?}") };
+    if n > 1 {
+        let start = match &app.overlay { Some(Overlay::Sessions { index, .. }) => *index, _ => 0 };
+        app.handle_key(TuiKey::up()).await.unwrap();
+        assert!(matches!(app.overlay, Some(Overlay::Sessions { index, .. }) if index == start.saturating_sub(1)));
+        app.handle_key(TuiKey::down()).await.unwrap();
+        assert!(matches!(app.overlay, Some(Overlay::Sessions { index, .. }) if index == start.min(n - 1)));
+    }
+    app.handle_key(TuiKey::escape()).await.unwrap();
+    assert!(app.overlay.is_none());
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn token_speed_excludes_ttft_and_counts_reasoning_tokens() {
+    let usage = AssistantUsage { input_tokens: 1000, output_tokens: 100, reasoning_tokens: 20, cache_hit_rate: 0.0 };
+    let tps = token_speed(&usage, Some(2000), Some(500)).expect("tps");
+    assert!((tps - 80.0).abs() < 1e-9, "expected (100 output + 20 reasoning) / (2.0s - 0.5s TTFT) = 80 tk/s, got {tps}");
+    assert!((token_speed(&usage, Some(2000), None).unwrap() - 60.0).abs() < 1e-9, "without TTFT fall back to full latency");
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
+    app.transcript = vec![Block::Assistant { text: "answer".into(), reasoning: "thought".into(), latency_ms: Some(2000), ttft_ms: Some(500), usage: Some(usage), resumed: false }];
+    let snap = app.snapshot(108, 32).join("\n");
+    assert!(snap.contains("80.0 tk/s"), "header should use decode-only tk/s:\n{snap}");
+    assert!(!snap.contains("60.0 tk/s"), "TTFT must not be in the denominator:\n{snap}");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn markdown_tables_render_with_box_drawing() {
+    let (_home, _cwd, host, app) = setup_app(Some(base_config()), &[], true).await;
+    let mut app = app;
+    app.transcript = vec![Block::Assistant { text: "评分\n\n| 维度 | 分 | 依据 |\n|---|---|---|\n| 上下文 | 8.5/10 | append-only fold |\n| 工具 | 8/10 | sandbox |".into(), reasoning: String::new(), latency_ms: Some(1000), ttft_ms: Some(500), usage: None, resumed: false }];
+    let joined = app.snapshot(108, 32).join("\n");
+    assert!(joined.contains('┌') && joined.contains('┬') && joined.contains('└') && joined.contains('┴'), "{joined}");
+    assert!(joined.contains("维度") && joined.contains("8.5/10") && joined.contains("append-only fold"), "{joined}");
+    assert!(!joined.contains("|---|"), "raw table separator leaked:\n{joined}");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn tools_collapse_to_one_line_click_expands_and_intermediate_stats_hidden() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
+    app.transcript = vec![
+        Block::User { text: "run command".into(), clock: Some("10:00".into()), images: 0 },
+        Block::Assistant { text: "calling tool".into(), reasoning: "need output".into(), latency_ms: Some(1000), ttft_ms: Some(500), usage: Some(AssistantUsage { input_tokens: 100, output_tokens: 10, reasoning_tokens: 0, cache_hit_rate: 0.0 }), resumed: false },
+        Block::Tool { id: "t1".into(), name: "bash".into(), args_summary: "$ echo hi".into(), output: "line-one\nline-two\nline-three\nline-four\nline-five".into(), status: "done".into(), duration_ms: Some(120), started_at: 0, expanded: false },
+        Block::Tool { id: "t2".into(), name: "bash".into(), args_summary: "$ pwd".into(), output: "/tmp".into(), status: "done".into(), duration_ms: Some(40), started_at: 0, expanded: false },
+        Block::Assistant { text: "done".into(), reasoning: String::new(), latency_ms: Some(2000), ttft_ms: Some(800), usage: Some(AssistantUsage { input_tokens: 200, output_tokens: 20, reasoning_tokens: 0, cache_hit_rate: 0.0 }), resumed: false },
+    ];
+    let snap = app.snapshot(108, 32).join("\n");
+    assert!(!snap.contains("line-one"), "collapsed tool output should be hidden:\n{snap}");
+    assert!(snap.contains('▸') && snap.contains("bash"), "{snap}");
+    let har_lines: Vec<String> = app.snapshot(108, 32).into_iter().filter(|l| l.contains("● HAR")).collect();
+    assert_eq!(har_lines.len(), 1, "intermediate assistant step must not render a HAR header:\n{snap}");
+    assert!(har_lines[0].contains("tk/s"), "final assistant step should show stats: {}", har_lines[0]);
+    let bash_rows: Vec<usize> = app.snapshot(108, 32).iter().enumerate().filter(|(_, l)| l.contains("bash")).map(|(i, _)| i).collect();
+    assert!(!bash_rows.windows(2).any(|w| w[1] == w[0] + 2), "tool rows must not be separated by blank lines:\n{snap}");
+    let row = app.snapshot(108, 32).iter().position(|l| l.contains("bash")).unwrap();
+    app.handle_mouse_click(5, row).await;
+    let expanded = app.snapshot(108, 32).join("\n");
+    assert!(expanded.contains("line-one") && expanded.contains("line-five") && expanded.contains('▾'), "click must expand tool output:\n{expanded}");
+    app.handle_mouse_click(5, row).await;
+    let collapsed = app.snapshot(108, 32).join("\n");
+    assert!(!collapsed.contains("line-one"), "second click must collapse tool output:\n{collapsed}");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn intermediate_thinking_is_adjacent_to_tool_without_har_header() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
+    app.transcript = vec![
+        Block::User { text: "run command".into(), clock: Some("10:00".into()), images: 0 },
+        Block::Assistant { text: String::new(), reasoning: "need shell output".into(), latency_ms: Some(1000), ttft_ms: Some(400), usage: Some(AssistantUsage { input_tokens: 100, output_tokens: 10, reasoning_tokens: 5, cache_hit_rate: 0.0 }), resumed: false },
+        Block::Tool { id: "t1".into(), name: "bash".into(), args_summary: "$ echo hi".into(), output: "hi".into(), status: "done".into(), duration_ms: Some(120), started_at: 0, expanded: false },
+        Block::Assistant { text: "done".into(), reasoning: String::new(), latency_ms: Some(2000), ttft_ms: Some(800), usage: Some(AssistantUsage { input_tokens: 200, output_tokens: 20, reasoning_tokens: 0, cache_hit_rate: 0.0 }), resumed: false },
+    ];
+    let lines = app.snapshot(108, 32);
+    let think = lines.iter().position(|l| l.contains("⋯ thinking")).unwrap_or_else(|| panic!("thinking line missing:\n{}", lines.join("\n")));
+    assert!(lines[think + 1].contains("bash"), "bash tool should immediately follow thinking with no blank line or HAR header:\n{}", lines.join("\n"));
+    assert!(!lines[think + 1].contains("● HAR"));
+    let har_count = lines.iter().filter(|l| l.contains("● HAR")).count();
+    assert_eq!(har_count, 1, "only the final assistant reply should have a HAR header:\n{}", lines.join("\n"));
+    host.shutdown().await;
+}
+
 }
 
 #[tokio::test]

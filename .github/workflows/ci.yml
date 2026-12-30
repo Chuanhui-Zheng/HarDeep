@@ -18,3 +18,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Cargo test (offline fixtures, no external network)
+        run: cargo test --locked
+      - name: Cargo release build
+        run: cargo build --release --locked
+      - name: Demo frame example compiles
+        run: cargo build --example demo_frames --locked
+  package:
+    name: npm installer smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable

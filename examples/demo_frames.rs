@@ -80,3 +80,10 @@ async fn main() {
     app.transcript.push(Block::Assistant { text: final_text.into(), reasoning: "The guard passes the focused suite. The cache-aware hold is still intact, so report the change, the verification, and why the shared prefix survived.".into(), latency_ms: Some(3120), ttft_ms: Some(620), usage: Some(AssistantUsage { input_tokens: 12_600, output_tokens: 288, cache_hit_rate: 0.98 }), resumed: false });
     for _ in 0..5 { frames.push(app.snapshot_ansi(108, 32, "truecolor")); }
     // Context overlay
+    let overlay_lines = hardeep::commands::format_ledger_public(app.ledger.as_ref().unwrap()).lines().map(String::from).collect();
+    app.overlay = Some(Overlay::Text { title: "CONTEXT TIDE".into(), lines: overlay_lines, scroll: 0 });
+    for _ in 0..10 { frames.push(app.snapshot_ansi(108, 32, "truecolor")); }
+    println!("{}", serde_json::to_string(&frames).unwrap());
+    host.shutdown().await; host2.shutdown().await;
+    let _ = fs::remove_dir_all(&home); let _ = fs::remove_dir_all(&cwd);
+}

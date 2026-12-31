@@ -21,7 +21,7 @@
       <a class="brand" href="index.html" aria-label="HarDeep home">
         <img src="assets/icon.png" alt="" width="34" height="34">
         <span>HAR<span class="star">✦</span>DEEP</span>
-        <small>v0.9.1</small>
+        <small>v0.9.2</small>
       </a>
       <button class="nav-toggle" id="navToggle" aria-expanded="false" aria-controls="navLinks">menu</button>
       <nav class="nav-links" id="navLinks" aria-label="Primary">
@@ -51,7 +51,7 @@
           <div class="hero-copy">
             <div class="mark-row">
               <img src="assets/icon.png" alt="HarDeep mark" width="84" height="84">
-              <div class="mark-text"><strong>HarDeep 0.9.1</strong>pure Rust · terminal harness · MIT</div>
+              <div class="mark-text"><strong>HarDeep 0.9.2</strong>pure Rust · terminal harness · MIT</div>
             </div>
             <div class="eyebrow">DeepSeek-native · written in Rust from zero</div>
             <h1>DeepSeek, without the <span class="grad">long-context tax.</span></h1>
@@ -143,15 +143,15 @@
           <div class="list-card">
             <h3>Core tools <small>default pack</small></h3>
             <div class="chips">
-              <code>read_file</code><code>write_file</code><code>edit_file</code><code>glob</code><code>grep</code><code>bash</code><code>task_output</code><code>task_stop</code><code>evidence_recall</code><code>update_plan</code><code>memory_write</code><code>read_image</code><code>ocr_document</code><code>agent</code>
+              <code>read_file</code><code>write_file</code><code>edit_file</code><code>glob</code><code>grep</code><code>bash</code><code>task_output</code><code>task_stop</code><code>evidence_recall</code><code>update_plan</code>
             </div>
           </div>
           <div class="list-card">
             <h3>Extended &amp; dynamic <small>all pack / discovered</small></h3>
             <div class="chips">
-              <code>list_dir</code><code>memory_read</code><code>web_fetch</code><code>skill_read</code><code>workflow_run</code><code>mcp_list_resources</code><code>mcp_read_resource</code><code>mcp__&lt;server&gt;__&lt;tool&gt;</code>
+              <code>list_dir</code><code>memory_read</code><code>memory_write</code><code>web_fetch</code><code>skill_read</code><code>workflow_run</code><code>agent</code><code>read_image</code><code>ocr_document</code><code>mcp_list_resources</code><code>mcp_read_resource</code><code>mcp__&lt;server&gt;__&lt;tool&gt;</code>
             </div>
-            <p class="mini-note">MCP tools and resources are discovered from configured stdio or streamable HTTP servers and registered automatically.</p>
+            <p class="mini-note">MCP tools and resource helpers are discovered from configured stdio or streamable HTTP servers and registered automatically; with no MCP servers they cost 0 tokens. Use <code>--tool-pack core+ocr_document</code> to add individual extended tools.</p>
           </div>
         </div>
         <div class="feature-strip">
@@ -198,8 +198,8 @@
             <p>Starting <code>hardeep</code> opens a focused launch screen with a huge <code>HAR⋆DEEP</code> block logo, input box, route line and shortcut hints. <kbd>Enter</kbd> resumes the <strong>last session</strong> in this workspace; typing a prompt continues there. The main view is a full-width transcript with modal popups — every surface uses the black, teal-green and blue palette.</p>
             <ul class="check-list">
               <li><b>Session bar (top)</b> — conversation title on the left and a clickable <code>+ New session</code> button on the right. <kbd>Ctrl+N</kbd> creates a session; <kbd>Ctrl+K</kbd> opens the session manager where <code>d</code> deletes a session after confirmation.</li>
-              <li><b>Transcript</b> — your questions are right-aligned; AI replies stay on the left. Each reply ends with a visible token box: <code>input N tok · output N tok · N tk/s</code>. The mouse wheel scrolls the conversation.</li>
-              <li><b>Context in the bottom bar</b> — provider/model, effort and compact usage such as <code>ctx 11k/1M</code> sit beside a 10-cell bar that turns teal for used context and grey for free context.</li>
+              <li><b>Transcript</b> — your questions and AI replies are both left-aligned. Each assistant reply header shows time, <code>ttft</code>, <code>N in / N out</code> tokens and <code>N tk/s</code>. The mouse wheel scrolls the conversation.</li>
+              <li><b>Context in the bottom bar</b> — provider/model, effort and a bracketed block usage bar such as <code>ctx [████▒▒▒▒] 50.0%</code> (solid teal/red █ blocks for used context, dithered grey ░ blocks for free context, plus the percentage).</li>
               <li><b>Shift+Tab cycles mode</b> — spelled out in English on the left of the status bar: <code>Shift+Tab auto-edit</code>; <code>plan → suggest → auto-edit → full-auto</code>. Tab never switches modes.</li>
               <li><b>Updates ask first</b> — each launch checks for a newer release and shows a modal asking whether to update the terminal now or later.</li>
               <li><b>Modal popups stay modal</b> — <code>/provider</code>, <code>/model</code>, sessions, memory, goals, rewind, tasks, agents, workflows, MCP, extensions and prompt templates open as centered panels over the main view.</li>
@@ -230,7 +230,7 @@
             <span class="rev-link">Read the review ↗</span>
           </a>
           <a class="review-card" href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/kernel-reviews/06-tui.md" target="_blank" rel="noopener">
-            <div class="rev-k">Review 06 · TUI</div><h3>Pure-Rust interface, clear layout</h3><p>Original cell-buffer renderer: a launch screen with a giant HAR⋆DEEP block logo, full-width main view, clickable New session, mouse-wheel scrolling, right-aligned user messages, per-reply token boxes, context bar and black/teal/blue palette.</p><div class="rev-tags"><span>token stats box</span><span>context bar</span><span>mouse + sessions</span></div>
+            <div class="rev-k">Review 06 · TUI</div><h3>Pure-Rust interface, clear layout</h3><p>Original cell-buffer renderer: a launch screen with a giant HAR⋆DEEP block logo, full-width main view, clickable New session, mouse-wheel scrolling, left-aligned user messages, assistant-header timing and <code>tk/s</code> stats, bracketed block context bar with percentage and black/teal/blue palette.</p><div class="rev-tags"><span>header stats</span><span>context bar</span><span>mouse + sessions</span></div>
             <span class="rev-link">Read the review ↗</span>
           </a>
         </div>
@@ -243,7 +243,7 @@
         <div class="section-head center compact-head">
           <div class="eyebrow">Three ways in · pure Rust native binary</div>
           <h2>Install HarDeep. No runtime dependencies.</h2>
-          <p>The core is one Rust binary. The npm installer shows a styled progress UI and fetches or builds that native binary for your platform; Cargo users can install the same v0.9.1 release directly.</p>
+          <p>The core is one Rust binary. The npm installer shows a styled progress UI and fetches or builds that native binary for your platform; Cargo users can install the same v0.9.2 release directly.</p>
         </div>
         <div class="install-grid">
           <div class="install-card">
@@ -260,13 +260,13 @@
           </div>
           <div class="steps">
             <div class="step"><div><h3>Start inside a project</h3><p><code>cd ~/src/your-app &amp;&amp; hardeep</code>. Trust the workspace, then connect any endpoint with kind <code>auto</code> (or pick a protocol explicitly) and fetch models.</p></div></div>
-            <div class="step"><div><h3>Ask for work, watch the bars</h3><p>Your prompt appears on the right, the reply on the left with an input/output/tk·s box. Approve risky tool calls. The bottom bar shows <code>Shift+Tab &lt;mode&gt;</code> and <code>ctx used/window</code> with a teal/grey bar.</p></div></div>
+            <div class="step"><div><h3>Ask for work, watch the bars</h3><p>Your prompt appears on the right, the reply on the left with an input/output/tk·s box. Approve risky tool calls. The bottom bar shows <code>Shift+Tab &lt;mode&gt;</code> and a bracketed <code>ctx [████▒▒▒▒] 50.0%</code> block bar.</p></div></div>
             <div class="step"><div><h3>Verify before you trust</h3><p><code>hardeep doctor --online</code> checks the route, key, sandbox and model list. <code>hardeep blueprint --json</code> prints the exact context policy and tool set.</p></div></div>
             <div class="step"><div><h3>Bring packages or go headless</h3><p><code>hardeep extension install &lt;npm|git|dir&gt;</code>, <code>hardeep mcp add …</code>, or <code>hardeep exec --jsonl "…"</code> for CI.</p></div></div>
           </div>
         </div>
         <div class="cta-band compact-cta">
-          <div><div class="eyebrow">HarDeep v0.9.1</div><h2>Give DeepSeek less to re-read.</h2><p>MIT licensed. Pure Rust from first commit to v0.9.1. Compare with DeepSeek Harness, break it with real traces, and send the evidence.</p></div>
+          <div><div class="eyebrow">HarDeep v0.9.2</div><h2>Give DeepSeek less to re-read.</h2><p>MIT licensed. Pure Rust from first commit to v0.9.2. Compare with DeepSeek Harness, break it with real traces, and send the evidence.</p></div>
           <div class="cta-actions"><a class="btn btn-primary" href="docs.html#quickstart">Quickstart</a><a class="btn btn-amber" href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">View source ↗</a></div>
         </div>
       </div>

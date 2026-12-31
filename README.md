@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Chuanhui-Zheng/HarDeep/releases/latest"><img alt="Latest release" src="https://img.shields.io/badge/release-v0.9.3-5de4d0"></a>
+  <a href="https://github.com/Chuanhui-Zheng/HarDeep/releases/latest"><img alt="Latest release" src="https://img.shields.io/badge/release-v0.9.4-5de4d0"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ffb454"></a>
   <a href="#install"><img alt="written in Rust" src="https://img.shields.io/badge/core-pure%20Rust-b7410e"></a>
   <a href="#install"><img alt="install with npm" src="https://img.shields.io/badge/install-npm%20installer-cb3837"></a>
@@ -29,8 +29,8 @@
 | --- | --- |
 | **Pure Rust core** | CLI, TUI renderer, provider client, Context Tide, tools, runtime, MCP and tests are Rust crates under `src/` (Cargo package `hardeep`). The only JavaScript in the repository is the thin npm installer/launcher and the static website script. |
 | **TUI** | Original Rust cell-buffer renderer. Launch screen with a giant `HAR⋆DEEP` block logo, input box, route line and shortcut hints. Main view is full-width with modal popups: top session bar (title + clickable **+ New session**), left-aligned user messages and AI replies, mouse-wheel scrolling, per-reply timing and token stats in the assistant header (`total · ttft · in/out · tk/s`), and bottom status bar with English `Shift+Tab <mode>` and a bracketed block context bar with percentage (`ctx [████▒▒▒▒] 50.0%`). Shift+Tab cycles modes; Tab never changes mode. Every launch checks for updates and asks whether to update now or later. |
-| **Context Tide** | Frozen spine, reasoning burn, duplicate collapse, evidence capsules + content-addressed vault (`evidence_recall`), warm-prefix hold, append-only chronicle folds, rare consolidation, persistent disk summary cache, deterministic extractive fallback. |
-| **Providers** | `auto` (default, probes the URL), `openai-compatible`, `anthropic-compatible`, `deepseek` official protocol, `gemini`. **No provider or model is created by default**; add DeepSeek yourself if you want it. OpenCode gateway URLs automatically receive `x-opencode-session`; stale saved session routes automatically rebind to the configured route. |
+| **Context Tide** | Frozen spine, model-aware reasoning burn, duplicate collapse, evidence capsules + content-addressed vault (`evidence_recall`), pricing-aware warm-prefix hold, append-only chronicle folds, rare consolidation, persistent disk summary cache, deterministic extractive fallback, and real cache-hit/USD cost reporting (off-peak and peak DeepSeek pricing). |
+| **Providers** | `auto` (default, probes the URL), `openai-compatible`, `anthropic-compatible`, `deepseek` official protocol, `gemini`. **No provider or model is created by default**; add DeepSeek yourself if you want it. DeepSeek requests get explicit thinking on/off, non-thinking summaries/subagents, `reasoning_content` replay whenever tools are present, `length`/`insufficient_system_resource` retry and beta prefix continuation, strict tools, native web search/read-URL tools, stable parent/subagent prompt prefixes and true peak/off-peak USD cost telemetry. OpenCode gateway URLs automatically receive `x-opencode-session`; stale saved session routes automatically rebind to the configured route. |
 | **Tools** | All 19 built-in tools are enabled by default (10 core + 9 extended such as `web_fetch`, `agent`, OCR and image reading) so the model calls them whenever needed. `--tool-pack core` keeps a minimal 10-tool pack; `core+<tool>,<tool>` adds selected extended tools. MCP tools/helpers register only when servers are configured. Sandbox, approvals, skills retained. `git_diff`/`git_status` and redundant batch wrappers removed. |
 | **Senses** | Image attachments via `/image` or `exec --image`; `read_image` sends real vision parts to all supported protocols. `ocr_document` extracts PDFs/scans via text layer, tesseract or macOS Vision. |
 | **MCP** | Stdio and streamable HTTP servers; tools discovered as `mcp__<server>__<tool>`; resources via `mcp_list_resources` / `mcp_read_resource`; `/mcp` panel and CLI. |
@@ -45,13 +45,13 @@
 npm install -g github:Chuanhui-Zheng/HarDeep
 
 # or pure Cargo
-cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.3 --locked
+cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.4 --locked
 
 # or the shell installer (prebuilt binary, Cargo fallback)
 curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh
 
 # or from the GitHub release asset
-npm install -g ./hardeep-0.9.3.tgz
+npm install -g ./hardeep-0.9.4.tgz
 ```
 
 The npm installer shows its own HarDeep banner, progress steps and coloured status panel (similar in spirit to Pi's installer, with an original black/teal/blue design). The Git install avoids npm lifecycle-script races: on the first `hardeep` launch it fetches the release binary or builds it with Cargo, then caches it in the installed package. It is only a launcher/installer; after installation `hardeep` is a single native binary. Start inside a project:
@@ -80,7 +80,7 @@ First run: **trust gate → connect (kind `auto`, fetch detected models) → cho
 | `auto` | probes candidates | Default. Tries URL-hinted protocols, then OpenAI-compatible, Anthropic-compatible and Gemini model-list endpoints; saves the first valid answer. |
 | `openai-compatible` | Chat Completions | Streaming deltas, tool calls, usage; optional `stream_options` fallback. |
 | `anthropic-compatible` | Messages API | `/v1/messages`, `x-api-key`, `anthropic-version`, content blocks, tool_use/tool_result, thinking and cache usage. |
-| `deepseek` | DeepSeek official | Chat Completions with `reasoning_content`, tool deltas and cache telemetry. Appears only after you add it. |
+| `deepseek` | DeepSeek official | Chat Completions with explicit thinking toggle, tool-loop `reasoning_content` replay, length/capacity prefix continuation, strict and native web tools, tool deltas, cache hit/miss telemetry and real peak/off-peak USD cost. Appears only after you add it. |
 | `gemini` | generateContent | `:generateContent` / `:streamGenerateContent?alt=sse`, inline images, function declarations, usage metadata. |
 
 Add connections with `/provider` in the TUI, onboarding, or `hardeep config`; `hardeep doctor --online` tests the configured route. Onboarding sorts DeepSeek models first and skips embedding/media models by default. Endpoints on `opencode.ai` automatically send `x-opencode-session` from the session id. Resumed sessions whose saved provider/model was removed automatically rebind to the current configured route instead of leaving `/model` or sending broken.
@@ -127,6 +127,7 @@ hardeep mcp resources
 - No simulated benchmark numbers, tables or mock-API end-to-end fixtures are shipped.
 - `cargo test --locked` runs the Rust unit, integration and wire tests entirely offline against real code paths: context folds/cache/fallback, protocol conversions + local HTTP provider fixtures, tools/sandbox/tasks, runtime stores/approvals/MCP stdio+HTTP, CLI integration, and full TUI API-configuration flows (auto-detect → fetch models → save → send → persist → resume).
 - Real OpenCode Go API was verified during development with the configured key: streaming `deepseek-v4.1-flash` returned `OK` through the Anthropic-compatible adapter with session affinity. No key is stored in this repository.
+- DeepSeek-specific optimizations are covered by offline local-HTTP wire tests (`tests/deepseek.rs`): thinking toggles and summary routing, tool-loop `reasoning_content` replay, length continuation on `/beta` with `prefix: true`, capacity retries, incomplete/error finish states, strict/native tools, non-thinking subagents, pricing/cache cost fields and shared stable prefix hashes.
 - Real **DeepSeek Harness** comparison runs are still pending the harness being supplied; HarDeep compares itself with DeepSeek Harness only.
 
 ## Docs and reviews
@@ -134,7 +135,7 @@ hardeep mcp resources
 - Website: https://chuanhui-zheng.github.io/HarDeep/
 - Docs: https://chuanhui-zheng.github.io/HarDeep/docs.html
 - Changelog: https://chuanhui-zheng.github.io/HarDeep/changelog.html
-- Architecture: `docs/ARCHITECTURE.md` · Context engine: `docs/CONTEXT-ENGINE.md` · TUI: `docs/TUI.md` · Harness contract: `docs/HARNESS-CONTRACT.md`
+- Architecture: `docs/ARCHITECTURE.md` · DeepSeek optimizations: `docs/DEEPSEEK.md` · Context engine: `docs/CONTEXT-ENGINE.md` · TUI: `docs/TUI.md` · Harness contract: `docs/HARNESS-CONTRACT.md`
 - Six dated kernel reviews against DeepSeek Harness: `docs/KERNEL-REVIEWS.md`
 
 ## Known limitations

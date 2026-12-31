@@ -25,7 +25,7 @@
   <main id="main">
     <section class="page-hero">
       <div class="container">
-        <div class="eyebrow">HarDeep v0.9.3 · documentation</div>
+        <div class="eyebrow">HarDeep v0.9.4 · documentation</div>
         <h1>Everything the agent knows,<br>and everything it refuses to guess.</h1>
         <p>HarDeep is an original, pure-Rust, DeepSeek-native terminal coding harness: a full-screen TUI, a scriptable <code>exec</code> runner, a tide-staged context engine, curated tools with sandbox and approvals, multimodal vision, document OCR, MCP tools/resources and Pi-compatible packages. The core has zero npm runtime dependencies and needs no Node.js runtime.</p>
       </div>
@@ -69,7 +69,7 @@
 npm install -g github:Chuanhui-Zheng/HarDeep
 
 # or install directly with Cargo
-cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.3 --locked
+cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.4 --locked
 
 # or use the shell installer
 curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh
@@ -92,9 +92,9 @@ printf '%s' "$PROMPT" | hardeep exec --trust -</code></pre></div>
             <thead><tr><th>Method</th><th>Command</th><th>Notes</th></tr></thead>
             <tbody>
               <tr><td>npm (GitHub)</td><td><code>npm install -g github:Chuanhui-Zheng/HarDeep</code></td><td>Shows a styled terminal installer UI, downloads a release binary for your platform or builds it with Cargo, and installs <code>hardeep</code>/<code>hd</code>. The native binary is prepared on first launch (or during install when lifecycle scripts run). No npm runtime dependencies.</td></tr>
-              <tr><td>Release asset</td><td><code>npm install -g hardeep-0.9.3.tgz</code></td><td>Attached to the GitHub Release together with <code>SHA256SUMS</code>; includes the Rust source and npm installer.</td></tr>
-              <tr><td>Cargo</td><td><code>cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.3 --locked</code></td><td>Builds the pure-Rust binary directly. Rust 1.85 or newer.</td></tr>
-              <tr><td>Shell installer</td><td><code>curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh</code></td><td>Downloads the platform binary from the v0.9.3 release, or falls back to Cargo.</td></tr>
+              <tr><td>Release asset</td><td><code>npm install -g hardeep-0.9.4.tgz</code></td><td>Attached to the GitHub Release together with <code>SHA256SUMS</code>; includes the Rust source and npm installer.</td></tr>
+              <tr><td>Cargo</td><td><code>cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.4 --locked</code></td><td>Builds the pure-Rust binary directly. Rust 1.85 or newer.</td></tr>
+              <tr><td>Shell installer</td><td><code>curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh</code></td><td>Downloads the platform binary from the v0.9.4 release, or falls back to Cargo.</td></tr>
             </tbody>
           </table>
           <p><strong>Platforms:</strong> macOS, Linux and Windows shells. OS-enforced shell sandboxing uses Seatbelt on macOS and bubblewrap (<code>bwrap</code>) on Linux when present. Without either backend, commands run unsandboxed and still require approval outside full-auto; <code>hardeep doctor</code> reports the real backend. Document OCR uses the PDF text layer, <code>tesseract</code>, or native macOS Vision via the Swift toolchain when available.</p>
@@ -121,11 +121,12 @@ printf '%s' "$PROMPT" | hardeep exec --trust -</code></pre></div>
               <tr><td><code>auto</code></td><td>probes candidates</td><td>yours</td><td>Default. Traverses candidate protocols through each protocol's real model-list endpoint; saves the first protocol that answers with a valid model list.</td></tr>
               <tr><td><code>openai-compatible</code></td><td>Chat Completions</td><td><code>https://host/v1</code></td><td>SSE deltas, tool calls, usage. Base URL keeps its path; <code>/chat/completions</code> and <code>/models</code> are appended.</td></tr>
               <tr><td><code>anthropic-compatible</code></td><td>Messages API</td><td><code>https://api.anthropic.com</code></td><td><code>/v1/messages</code> and <code>/v1/models</code>; <code>x-api-key</code>, <code>anthropic-version</code>; text/thinking/tool_use blocks, tool_result blocks, cache usage.</td></tr>
-              <tr><td><code>deepseek</code></td><td>DeepSeek official</td><td><code>https://api.deepseek.com</code></td><td>Chat Completions with <code>reasoning_content</code> replay, tool-call deltas, cache hit/miss telemetry. Appears only after you add it.</td></tr>
+              <tr><td><code>deepseek</code></td><td>DeepSeek official</td><td><code>https://api.deepseek.com</code></td><td>Chat Completions with explicit thinking on/off, non-thinking summaries/subagents, tool-request <code>reasoning_content</code> replay, length/capacity retry and beta prefix continuation, strict/server tools, cache hit/miss telemetry and real peak/off-peak USD cost. Appears only after you add it.</td></tr>
               <tr><td><code>gemini</code></td><td>Gemini API</td><td><code>https://generativelanguage.googleapis.com</code></td><td><code>:generateContent</code> / <code>:streamGenerateContent?alt=sse</code>; inline images, function declarations, usage metadata.</td></tr>
             </tbody>
           </table>
-          <p>Model windows/effort defaults come from presets (DeepSeek Flash/V4, Claude Sonnet, Gemini 2.5) or conservative inference for unknown models; override fields under <code>models.&lt;id&gt;</code> in config. <code>/model</code> (<kbd>Ctrl+P</kbd>) switches only among enabled models from configured providers.</p>
+          <p>Model windows/effort defaults come from presets (DeepSeek Flash/V4 with 1M context, 384K output, thinking toggles and tool capabilities; Claude Sonnet; Gemini 2.5) or conservative inference for unknown models; override fields under <code>models.&lt;id&gt;</code> or <code>providers.&lt;id&gt;.modelMeta.&lt;id&gt;</code> in config. <code>/model</code> (<kbd>Ctrl+P</kbd>) switches only among enabled models from configured providers.</p>
+          <p><strong>DeepSeek optimizations:</strong> chat bodies send <code>thinking: {"type":"enabled"|"disabled"}</code> and map effort <code>off</code> to disabled thinking; folds and configured non-thinking subagent roles use the same model with thinking off. Requests that carry tools echo all historical assistant <code>reasoning_content</code>, while tool-free requests drop it. <code>length</code> and <code>insufficient_system_resource</code> get bounded retry/prefix continuation on the beta endpoint and finish as <code>incomplete</code> when exhausted. Optional <code>strictTools</code> and <code>deepseekServerTools</code> enable strict function schemas and native <code>deepseek_web_search</code>/<code>deepseek_read_url</code> tools. Stable instructions/memory/skills lead the system prompt so parent and subagent requests share a cache prefix, and every response is priced with DeepSeek's off-peak/peak table into USD cost and cache savings.</p>
           <p><strong>Transport reliability:</strong> exponential backoff with ±10% jitter, <code>Retry-After</code> seconds or HTTP-date, retries only before any output delta reaches the caller, missing-key errors before network calls, and an idle watchdog. <code>stream_options</code> is dropped after a one-time gateway rejection on OpenAI-compatible protocols.</p>
           <div class="callout"><b>OpenCode gateway &amp; stale sessions:</b> endpoints on <code>opencode.ai</code> automatically send <code>x-opencode-session</code> with the session id. A resumed session whose saved provider/model was removed automatically rebinds to the current configured route, so <code>/model</code> and sending never crash with a null selection. <code>/provider</code> supports add, edit, fetch models and delete with a fully visible confirmation panel.</div>
         </section>
@@ -175,7 +176,7 @@ hardeep prompt review src/lib.rs</code></pre></div>
 
         <section class="doc-section" id="context">
           <h2>Context tide</h2>
-          <p>Context Tide stages work in a fixed order: <strong>frozen spine → reasoning burn → duplicate collapse → evidence capsule → warm-prefix hold → append-only chronicle</strong>, plus fold consolidation and deterministic extractive fallback. Defaults: <code>compactAt 0.68</code>, warm hold to <code>0.76</code>, <code>criticalAt 0.86</code>, target <code>0.32</code>, capsule 2,600 chars, duplicate threshold 160 chars, max 24 folds. The status bar renders the context bar and percentage (e.g. <code>ctx [████▒▒▒▒] 50.0%</code>) at the bottom right.</p>
+          <p>Context Tide stages work in a fixed order: <strong>frozen spine → model-aware reasoning burn → duplicate collapse → evidence capsule → warm-prefix hold → append-only chronicle</strong>, plus fold consolidation and deterministic extractive fallback. Defaults: <code>compactAt 0.68</code>, warm hold to <code>0.76</code>, <code>criticalAt 0.86</code>, target <code>0.32</code>, capsule 2,600 chars, duplicate threshold 160 chars, max 24 folds. DeepSeek V4 keeps historical reasoning whenever tools are present; the warm-hold gate uses a price-derived <code>foldBreakevenHit</code> instead of the legacy 0.35 constant for priced models. Ledgers include <code>prefixHash</code>, <code>stablePrefixHash</code>, <code>lastRequestCostUsd</code>, <code>lastCacheSavedUsd</code> and <code>pricingPeriod</code>. The status bar renders the context bar and percentage (e.g. <code>ctx [████▒▒▒▒] 50.0%</code>) at the bottom right.</p>
           <p>The evidence vault is content-addressed (<code>ev_&lt;16 hex&gt;</code>) and stored per session; oversized tool output is replaced by key lines plus an evidence id that <code>evidence_recall</code> can page or regex-search. Fold summaries are cached on disk by content hash, model and prompt version; an extractive fold covers summarizer failures.</p>
         </section>
 
@@ -208,7 +209,7 @@ hardeep prompt review src/lib.rs</code></pre></div>
 
         <section class="doc-section" id="evaluation">
           <h2>Testing &amp; evaluation</h2>
-          <p><strong>No simulated benchmark numbers</strong> or synthetic comparison tables are shipped. The Rust test suite runs offline real-code-path tests: context engine folds/cache/fallback, provider protocol conversions and local HTTP wire tests, tool/sandbox/task tests, runtime stores/approvals/MCP stdio+HTTP, CLI integration, and full TUI API-configuration flows (auto-detect → fetch models → save → send → persist → resume). A real OpenCode Go API request with the configured key was verified during development; no key is stored in the repository.</p>
+          <p><strong>No simulated benchmark numbers</strong> or synthetic comparison tables are shipped. The Rust test suite runs offline real-code-path tests: context engine folds/cache/fallback, provider protocol conversions and local HTTP wire tests (including DeepSeek thinking toggles, reasoning replay with tools, prefix continuation, capacity retries, strict/server tools and pricing/cost accounting), tool/sandbox/task tests, runtime stores/approvals/MCP stdio+HTTP, CLI integration, and full TUI API-configuration flows (auto-detect → fetch models → save → send → persist → resume). A real OpenCode Go API request with the configured key was verified during development; no key is stored in the repository.</p>
           <p>Real <strong>DeepSeek Harness</strong> comparison runs remain pending until the external harness is supplied. HarDeep compares itself with DeepSeek Harness only.</p>
         </section>
 
@@ -235,7 +236,7 @@ hardeep prompt review src/lib.rs</code></pre></div>
   <footer class="site-footer">
     <div class="container">
       <div class="footer-bottom" style="margin-top:0;border-top:0;padding-top:0">
-        <span>© 2026 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.9.3 · pure Rust</span>
+        <span>© 2026 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.9.4 · pure Rust</span>
         <span><a href="index.html">Home</a> · <a href="changelog.html">Changelog</a> · <a href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">GitHub ↗</a></span>
       </div>
     </div>

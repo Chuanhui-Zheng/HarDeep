@@ -1,12 +1,51 @@
 # Changelog
 
 All notable changes to HarDeep. Dates follow the repository timeline
-(2026-09-12 → 2026-12-31). Releases v0.1.0 through v0.9.2 are milestones; the
-current release is **v0.9.3**.
+(2026-09-12 → 2027-01-01). Releases v0.1.0 through v0.9.3 are milestones; the
+current release is **v0.9.4**.
+
+## v0.9.4 — 2027-01-01
+
+Current release. DeepSeek-native transport, reasoning, continuation, prefix
+caching and cost telemetry improvements. No TUI rendering code changed.
+
+- **DeepSeek capabilities:** `deepseek-flash`, `deepseek-v4.1-flash` and
+  `deepseek-v4-pro` now advertise 1M context, 384K output, thinking toggles,
+  tool-request reasoning echo, strict/server tools and beta prefix continuation;
+  legacy `deepseek-chat`/`deepseek-reasoner` are marked deprecated. Capability
+  fields and pricing can be overridden in `modelMeta` or the new `pricing`
+  config section.
+- **Thinking mode:** DeepSeek chat requests now send explicit
+  `thinking: {"type":"enabled"|"disabled"}` and map effort `off`/`none` to
+  disabled thinking. Fold summaries, consolidations and configured non-thinking
+  subagent roles (default `explorer`, `reviewer`) disable thinking on the same
+  model instead of relying on legacy aliases.
+- **Reasoning replay & finish states:** with `reasoningEcho: "tool-request"`,
+  every historical assistant `reasoning_content` is preserved whenever the
+  request carries tools (preventing DeepSeek 400s); no-tool requests still drop
+  it. `length` and `insufficient_system_resource` trigger empty-response retries
+  and bounded prefix continuation through the beta endpoint; exhausted or
+  filtered responses finish as `incomplete`/error instead of silently
+  `completed`.
+- **Prefix caching & cost:** the system prompt is reordered into a stable prefix
+  (contract, context rules, instructions, memory, skills) with workspace, mode
+  and role at the tail, shared by parent and subagent sessions; request events
+  and ledgers expose full/stable prefix hashes. Real DeepSeek peak/off-peak
+  pricing computes per-request, per-turn and cumulative USD cost plus cache
+  savings, and the warm-hold break-even hit rate is derived from pricing instead
+  of a fixed 0.35 constant.
+- **Native DeepSeek tools:** configurable `strictTools` enables strict function
+  schemas and automatic beta routing; `deepseekServerTools` adds native
+  `deepseek_web_search` and `deepseek_read_url` server tools to chat requests.
+- **Tests:** new offline local-HTTP DeepSeek suite covers length/capacity
+  continuation, reasoning replay with tools, thinking-disabled summaries,
+  non-thinking explorer subagents, strict/server-tool routing, pricing windows
+  and cost accounting. TUI source files are unchanged; only version snapshot
+  expectations were refreshed.
 
 ## v0.9.3 — 2026-12-31
 
-Current release. Approval prompts, all built-in tools enabled by default and
+Previous release. Approval prompts, all built-in tools enabled by default and
 precision TUI fixes.
 
 - **Approval & TUI:** TUI registers the approval handler so `auto-edit` `bash`

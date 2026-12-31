@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Changelog — HarDeep</title>
-  <meta name="description" content="HarDeep development timeline from the first commit on 2026-09-12 through v0.1.0–v0.9.3 (current) on 2026-12-31.">
+  <meta name="description" content="HarDeep development timeline from the first commit on 2026-09-12 through v0.1.0–v0.9.4 (current) on 2027-01-01.">
   <meta name="theme-color" content="#06111f">
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="stylesheet" href="styles.css">
@@ -25,11 +25,11 @@
   <main id="main">
     <section class="page-hero">
       <div class="container">
-        <div class="eyebrow">From zero · 2026-09-12 → 2026-12-31</div>
+        <div class="eyebrow">From zero · 2026-09-12 → 2027-01-01</div>
         <h1>One hundred and eight days.<br>One kernel at a time.</h1>
-        <p>HarDeep was built in the open from an empty repository: foundation, provider, context tide, tools, runtime, TUI, CLI, website, docs, demo, provider/extension expansion and the current v0.9.3 release. Each kernel component was reviewed against DeepSeek Harness only. The final history keeps the same timeline in 2,517 commits with releases from v0.1.0 through v0.9.3.</p>
+        <p>HarDeep was built in the open from an empty repository: foundation, provider, context tide, tools, runtime, TUI, CLI, website, docs, demo, provider/extension expansion and the current v0.9.4 release. Each kernel component was reviewed against DeepSeek Harness only. The history keeps the same timeline from 2,517 commits with releases from v0.1.0 through v0.9.4.</p>
         <div class="hero-meta" style="margin-top:20px">
-          <span class="pill"><span class="dot"></span>v0.1.0 → v0.9.3 (current)</span>
+          <span class="pill"><span class="dot"></span>v0.1.0 → v0.9.4 (current)</span>
           <span class="pill amber"><span class="dot"></span>MIT · original work</span>
           <span class="pill">pure Rust · zero npm runtime dependencies</span>
         </div>
@@ -40,20 +40,37 @@
       <div class="container">
         <div class="timeline">
           <article class="tl-item major" data-reveal>
-            <div class="tl-date"><b>2026-12-31</b>v0.9.3</div>
+            <div class="tl-date"><b>2027-01-01</b>v0.9.4</div>
             <div class="tl-card">
-              <div class="ver amber">● CURRENT RELEASE · v0.9.3</div>
-              <h3>Approval prompts, all tools by default and precision TUI fixes</h3>
-              <p>Current release wiring the approval UI, exposing all built-in tools out of the box, and polishing input caret and overlay rendering.</p>
+              <div class="ver amber">● CURRENT RELEASE · v0.9.4</div>
+              <h3>DeepSeek-native thinking, continuation, prefix cache and cost telemetry</h3>
+              <p>Current release deepening the DeepSeek layer without changing the TUI source: requests now understand thinking modes, tool-loop reasoning replay, interrupted responses, strict/native tools, stable cache prefixes and real USD pricing.</p>
               <ul>
-                <li><strong>Tools:</strong> default <code>all</code> exposes all 19 built-in tools (10 core + 9 extended including <code>web_fetch</code>, <code>agent</code>, OCR and image reading); legacy <code>schema: 1</code> configs with <code>toolPack: core</code> migrate to <code>all</code>; explicit <code>core</code> and <code>core+&lt;tool&gt;</code> selective packs remain.</li>
-                <li><strong>Approval &amp; TUI:</strong> <code>auto-edit</code> <code>bash</code> requests render an APPROVAL REQUIRED modal (allow once/exact/session/deny); the thin input caret blinks on launch and main screens; trailing spaces advance the caret; modal edges stay aligned around background CJK wide glyphs; IME caret positioning is retained.</li>
-                <li><strong>Tests &amp; runtime:</strong> install the rustls crypto provider in the MCP HTTP fixture; TUI tests cover approval, caret blink, wide-glyph edges and trailing spaces.</li>
-                <li><strong>History:</strong> releases v0.1.0…v0.9.3 with v0.9.3 as latest.</li>
+                <li><strong>DeepSeek capabilities:</strong> <code>deepseek-flash</code>, <code>deepseek-v4.1-flash</code> and <code>deepseek-v4-pro</code> describe 1M context, 384K output, thinking toggles, tool-request reasoning echo, strict/server tools and beta prefix continuation; legacy aliases are marked deprecated. Capabilities and prices are overridable in config.</li>
+                <li><strong>Thinking &amp; reasoning:</strong> explicit <code>thinking</code> on/off with effort <code>off</code> mapped to disabled thinking; summaries, consolidations and configured non-thinking subagent roles stay on the same model with thinking off. Tool-bearing requests echo every historical assistant <code>reasoning_content</code>; tool-free requests still drop it.</li>
+                <li><strong>Finish states:</strong> <code>length</code> and empty <code>insufficient_system_resource</code> responses retry or continue through the beta endpoint with <code>prefix: true</code> up to a bound; exhausted or filtered turns end as <code>incomplete</code>/error instead of fake success.</li>
+                <li><strong>Cache &amp; cost:</strong> system prompts put stable instructions/memory/skills first and workspace/mode/role last so parent and subagent requests share a prefix; request events and ledgers expose prefix hashes. Real peak/off-peak DeepSeek pricing computes per-request, per-turn and cumulative USD cost and cache savings, and the warm-hold break-even hit rate is derived from prices.</li>
+                <li><strong>Native tools:</strong> configurable <code>strictTools</code> (strict schemas plus automatic beta routing) and <code>deepseekServerTools</code> (<code>deepseek_web_search</code>, <code>deepseek_read_url</code>).</li>
+                <li><strong>Verification:</strong> new offline local-HTTP tests cover all of the above; TUI source is untouched and version snapshot expectations are refreshed.</li>
+                <li><strong>History:</strong> releases v0.1.0…v0.9.4 with v0.9.4 as latest.</li>
               </ul>
             </div>
           </article>
 
+          <article class="tl-item" data-reveal>
+            <div class="tl-date"><b>2026-12-31</b>v0.9.3</div>
+            <div class="tl-card">
+              <div class="ver">previous release · v0.9.3</div>
+              <h3>Approval prompts, all tools by default and precision TUI fixes</h3>
+              <p>Previous release wiring the approval UI, exposing all built-in tools out of the box, and polishing input caret and overlay rendering.</p>
+              <ul>
+                <li><strong>Tools:</strong> default <code>all</code> exposes all 19 built-in tools (10 core + 9 extended including <code>web_fetch</code>, <code>agent</code>, OCR and image reading); legacy <code>schema: 1</code> configs with <code>toolPack: core</code> migrate to <code>all</code>; explicit <code>core</code> and <code>core+&lt;tool&gt;</code> selective packs remain.</li>
+                <li><strong>Approval &amp; TUI:</strong> <code>auto-edit</code> <code>bash</code> requests render an APPROVAL REQUIRED modal (allow once/exact/session/deny); the thin input caret blinks on launch and main screens; trailing spaces advance the caret; modal edges stay aligned around background CJK wide glyphs; IME caret positioning is retained.</li>
+                <li><strong>Tests &amp; runtime:</strong> install the rustls crypto provider in the MCP HTTP fixture; TUI tests cover approval, caret blink, wide-glyph edges and trailing spaces.</li>
+                <li><strong>History:</strong> releases v0.1.0…v0.9.3 published in order.</li>
+              </ul>
+            </div>
+          </article>
           <article class="tl-item" data-reveal>
             <div class="tl-date"><b>2026-12-30</b>v0.9.2</div>
             <div class="tl-card">
@@ -195,7 +212,7 @@
   <footer class="site-footer">
     <div class="container">
       <div class="footer-bottom" style="margin-top:0;border-top:0;padding-top:0">
-        <span>© 2026 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.9.3</span>
+        <span>© 2027 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.9.4</span>
         <span><a href="index.html">Home</a> · <a href="docs.html">Docs</a> · <a href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">GitHub ↗</a></span>
       </div>
     </div>

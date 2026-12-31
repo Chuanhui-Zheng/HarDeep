@@ -1,0 +1,4 @@
+# Keep GitHub's language bar focused on the Rust implementation.
+site/** linguist-documentation
+docs/** linguist-documentation
+npm/** linguist-vendored

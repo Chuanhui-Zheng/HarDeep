@@ -768,13 +768,16 @@ fn provider_server_tool_specs(cfg: &Config, provider_id: &str) -> Vec<Value> {
     out
 }
 fn request_profile(cfg: &Config, selection: &Selection, client_kind: &str, summary: bool) -> RequestProfile {
-    let deepseek = client_kind == "deepseek";
     let provider = cfg.providers.get(&selection.provider);
     let explicit_strict = provider.and_then(|p| p.extra.get("strictTools").or_else(|| p.extra.get("deepseekStrictTools"))).and_then(Value::as_bool).unwrap_or(false);
     let beta_base = selection.base_url.trim_end_matches('/').ends_with("/beta");
     let strict = selection.info.supports_strict_tools && (explicit_strict || beta_base);
-    let extra_tools = if deepseek && selection.info.supports_server_tools { provider_server_tool_specs(cfg, &selection.provider) } else { vec![] };
-    let profile = RequestProfile::for_model(&selection.info, deepseek, strict, extra_tools);
+    // Model capabilities drive the request shape. Wire protocols decide how the
+    // fields are encoded, not whether DeepSeek thinking/server tools exist.
+    let extra_tools = if client_kind != "gemini" && selection.info.supports_server_tools {
+        provider_server_tool_specs(cfg, &selection.provider)
+    } else { vec![] };
+    let profile = RequestProfile::for_model(&selection.info, strict, extra_tools);
     if summary { profile.summary() } else { profile }
 }
 fn usage_from_meta(meta: &SessionMeta) -> Option<Usage> {
@@ -785,7 +788,8 @@ fn annotate_ledger(ledger: &mut Ledger, selection: Option<&Selection>, usage: Op
     ledger.stable_prefix_hash = Some(stable_prefix_hash(system, tools));
     if let Some(sel) = selection {
         if ledger.fold_breakeven_hit.is_none() {
-            ledger.fold_breakeven_hit = Some(warm_hold_threshold(&sel.info, ctx, ledger.ratio));
+            let fixed = ledger.system_tokens + ledger.tool_tokens + ledger.fold_tokens;
+            ledger.fold_breakeven_hit = Some(warm_hold_threshold(&sel.info, ctx, ledger.ratio, fixed));
         }
         if let Some(c) = cost {
             ledger.last_request_cost_usd = Some(c.total_usd);
@@ -1007,6 +1011,8 @@ impl SessionRuntime {
             };
             let usage_for_ledger = self.last_usage.clone();
             annotate_ledger(&mut assembled.ledger, Some(&selection), usage_for_ledger.as_ref(), &self.spine_system, &tool_pack_tools, &self.host.config().context, None);
+            let request_max_tokens = safe_max_tokens(selection.info.context_window, selection.info.max_output, assembled.ledger.used_tokens);
+            assembled.ledger.request_max_tokens = Some(request_max_tokens);
             let ledger = assembled.ledger.clone();
             self.ledger = Some(ledger.clone());
             self.engine.state.last_ledger = Some(serde_json::to_value(&ledger).unwrap_or(Value::Null));
@@ -1014,18 +1020,25 @@ impl SessionRuntime {
             emit(json!({"type": "context", "sessionId": self.id, "turnId": turn_id, "step": steps, "ledger": serde_json::to_value(&ledger)?}));
             let cfg_now = self.host.config();
             let profile = request_profile(&cfg_now, &selection, &client.kind, false);
-            let base_body = build_chat_body_with(&selection.model, &assembled.messages, Some(&tool_pack_tools), Some(selection.info.max_output), None, &selection.effort, selection.info.reasoning, selection.info.supports_effort, true, &profile);
+            let base_body = build_chat_body_with(&selection.model, &assembled.messages, Some(&tool_pack_tools), Some(request_max_tokens), None, &selection.effort, selection.info.reasoning, selection.info.supports_effort, true, &profile);
             emit(json!({
                 "type": "request_start", "sessionId": self.id, "turnId": turn_id, "step": steps,
                 "messageCount": assembled.messages.len(), "toolCount": tool_pack_tools.len(),
-                "estimate": ledger.used_tokens, "ratio": ledger.ratio,
+                "estimate": ledger.used_tokens, "ratio": ledger.ratio, "maxTokens": request_max_tokens,
                 "prefixHash": ledger.prefix_hash, "stablePrefixHash": ledger.stable_prefix_hash,
-                "thinking": !(profile.force_thinking_off || selection.effort == "off" || selection.effort == "none") && selection.info.reasoning && profile.deepseek && profile.supports_thinking_toggle,
+                "thinking": !(profile.force_thinking_off || selection.effort == "off" || selection.effort == "none") && selection.info.reasoning && profile.supports_thinking_toggle,
                 "strictTools": profile.strict_tools, "serverTools": profile.extra_tools.len(),
             }));
             let req_started = now_ms();
             let sid = self.id.clone(); let tid = turn_id.clone(); let host_emit = self.host.clone();
-            let mut on_event = |ev: StreamEvent| {
+            let partial: Arc<Mutex<(String, String)>> = Arc::new(Mutex::new((String::new(), String::new())));
+            let partial_ev = partial.clone();
+            let mut on_event = move |ev: StreamEvent| {
+                match &ev {
+                    StreamEvent::Reasoning(delta) => partial_ev.lock().unwrap().1.push_str(delta),
+                    StreamEvent::Text(delta) => partial_ev.lock().unwrap().0.push_str(delta),
+                    _ => {}
+                }
                 match ev {
                     StreamEvent::Reasoning(delta) => host_emit.emit(json!({"type": "reasoning_delta", "sessionId": sid, "turnId": tid, "step": steps, "delta": delta})),
                     StreamEvent::Text(delta) => host_emit.emit(json!({"type": "text_delta", "sessionId": sid, "turnId": tid, "step": steps, "delta": delta})),
@@ -1049,12 +1062,32 @@ impl SessionRuntime {
             let mut forced: Option<(String, String)> = None;
             let mut aborted = false;
             loop {
+                { let mut p = partial.lock().unwrap(); p.0.clear(); p.1.clear(); }
                 let attempt = client.stream_completion(&round_body, &mut on_event, &mut on_retry).await;
                 let mut result = match attempt {
                     Ok(r) => r,
                     Err(e) => {
-                        if e.code == "ABORTED" || self.cancel_flag.load(Ordering::SeqCst) { aborted = true; }
-                        else { forced = Some(("error".into(), e.message)); }
+                        if e.code == "ABORTED" || self.cancel_flag.load(Ordering::SeqCst) { aborted = true; break; }
+                        let (partial_text, partial_reasoning) = { let p = partial.lock().unwrap(); (p.0.clone(), p.1.clone()) };
+                        let combined_text = format!("{}{}", accumulated_text, partial_text);
+                        let combined_reasoning = format!("{}{}", accumulated_reasoning, partial_reasoning);
+                        let resumable = matches!(e.code.as_str(), "STREAM_IDLE" | "STREAM_INTERRUPTED" | "NETWORK" | "EMPTY_RESPONSE" | "STREAM_MALFORMED");
+                        if resumable && (!combined_text.is_empty() || !combined_reasoning.is_empty()) && continuations < max_continuations && !self.cancel_flag.load(Ordering::SeqCst) {
+                            continuations += 1;
+                            accumulated_text = combined_text;
+                            accumulated_reasoning = combined_reasoning;
+                            let pr = if accumulated_reasoning.is_empty() { None } else { Some(accumulated_reasoning.as_str()) };
+                            let use_prefix = selection.info.supports_prefix_continuation && client.kind != "anthropic-compatible" && client.kind != "gemini";
+                            round_body = build_prefix_continuation_body(&base_body, &accumulated_text, pr, use_prefix);
+                            emit(json!({"type": "provider_continue", "sessionId": self.id, "turnId": turn_id, "step": steps, "finishReason": e.code.clone(), "continuation": continuations, "prefix": use_prefix, "chars": accumulated_text.chars().count()}));
+                            continue;
+                        }
+                        if !combined_text.is_empty() || !combined_reasoning.is_empty() {
+                            let mut msg = Message::new("assistant", json!(combined_text));
+                            if !combined_reasoning.is_empty() { msg.reasoning_content = Some(combined_reasoning); }
+                            final_result = Some(CompletionResult { message: msg, finish_reason: Some(e.code.to_lowercase()), usage: None, ttft_ms: None, request_started_at: req_started as u64 });
+                        }
+                        forced = Some(("error".into(), e.message));
                         break;
                     }
                 };
@@ -1088,7 +1121,7 @@ impl SessionRuntime {
                     accumulated_text = merged_text;
                     accumulated_reasoning = merged_reasoning;
                     let partial_reasoning = if accumulated_reasoning.is_empty() { None } else { Some(accumulated_reasoning.as_str()) };
-                    let use_prefix = selection.info.supports_prefix_continuation && client.kind == "deepseek";
+                    let use_prefix = selection.info.supports_prefix_continuation && client.kind != "anthropic-compatible" && client.kind != "gemini";
                     round_body = build_prefix_continuation_body(&base_body, &accumulated_text, partial_reasoning, use_prefix);
                     emit(json!({"type": "provider_continue", "sessionId": self.id, "turnId": turn_id, "step": steps, "finishReason": finish, "continuation": continuations, "prefix": use_prefix, "chars": accumulated_text.chars().count()}));
                     continue;
@@ -1134,10 +1167,22 @@ impl SessionRuntime {
             self.session.meta = self.meta.clone();
             let msg = result.message.clone();
             let text_part = msg.text();
-            let has_tools = msg.tool_calls.as_ref().map(|c| !c.is_empty()).unwrap_or(false);
-            let assistant_message = Message { role: "assistant".into(), content: if text_part.is_empty() && has_tools { json!("") } else { json!(text_part) }, reasoning_content: if msg.reasoning_content.as_deref().unwrap_or("").is_empty() { None } else { msg.reasoning_content.clone() }, tool_calls: msg.tool_calls.clone(), tool_call_id: None, name: None };
-            let _ = self.host.store.append_message(&mut self.session, assistant_message.clone(), Some(&turn_id));
-            self.meta = self.session.meta.clone();
+            let raw_has_tools = msg.tool_calls.as_ref().map(|c| !c.is_empty()).unwrap_or(false);
+            let forced_pending = forced.is_some();
+            let dropped_tool_calls = if raw_has_tools && forced_pending { msg.tool_calls.as_ref().map(|c| c.len()).unwrap_or(0) } else { 0 };
+            let has_tools = raw_has_tools && !forced_pending;
+            let assistant_message = Message {
+                role: "assistant".into(),
+                content: if text_part.is_empty() && has_tools { json!("") } else { json!(text_part) },
+                reasoning_content: if msg.reasoning_content.as_deref().unwrap_or("").is_empty() { None } else { msg.reasoning_content.clone() },
+                tool_calls: if has_tools { msg.tool_calls.clone() } else { None },
+                tool_call_id: None, name: None,
+            };
+            let has_assistant_payload = !text_part.is_empty() || assistant_message.reasoning_content.as_deref().unwrap_or("").trim().len() > 0 || has_tools;
+            if has_assistant_payload {
+                let _ = self.host.store.append_message(&mut self.session, assistant_message.clone(), Some(&turn_id));
+                self.meta = self.session.meta.clone();
+            }
             if !text_part.is_empty() { final_text = text_part.clone(); }
             if !text_part.is_empty() || assistant_message.reasoning_content.as_deref().map(|r| !r.trim().is_empty()).unwrap_or(false) {
                 if let Some(arr) = self.meta.extra.get_mut("assistantStats").and_then(Value::as_array_mut) {
@@ -1147,7 +1192,7 @@ impl SessionRuntime {
                     self.meta.extra.insert("assistantStats".into(), entry);
                 }
             }
-            emit(json!({"type": "assistant_message", "sessionId": self.id, "turnId": turn_id, "step": steps, "message": serde_json::to_value(&assistant_message)?, "usage": result.usage, "ttftMs": result.ttft_ms, "latencyMs": latency_ms, "finishReason": result.finish_reason, "cost": last_cost.as_ref().map(|c| c.to_json()), "continuations": continuations}));
+            emit(json!({"type": "assistant_message", "sessionId": self.id, "turnId": turn_id, "step": steps, "message": serde_json::to_value(&assistant_message)?, "usage": result.usage, "ttftMs": result.ttft_ms, "latencyMs": latency_ms, "finishReason": result.finish_reason, "cost": last_cost.as_ref().map(|c| c.to_json()), "continuations": continuations, "droppedToolCalls": dropped_tool_calls}));
             if let Some((st, msg)) = forced { status = st; error = Some(msg); break 'outer; }
             // update goal turn tracking once per turn (after first assistant response)
             if steps == 1 {

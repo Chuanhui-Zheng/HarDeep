@@ -397,6 +397,7 @@ fn parse_args_object(raw: &Value) -> Value {
 
 pub fn to_anthropic_request(body: &Value) -> Value {
     let messages = body.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
+    let include_reasoning = body.get("model").and_then(Value::as_str).map(|m| m.to_lowercase().contains("deepseek")).unwrap_or(false);
     let mut system_chunks = Vec::new();
     let mut converted: Vec<(String, Vec<Value>)> = Vec::new();
     for msg in &messages {
@@ -411,6 +412,11 @@ pub fn to_anthropic_request(body: &Value) -> Value {
             }
             "assistant" => {
                 let mut blocks = Vec::new();
+                if include_reasoning {
+                    if let Some(r) = msg.get("reasoning_content").and_then(Value::as_str) {
+                        if !r.is_empty() { blocks.push(json!({"type": "thinking", "thinking": r})); }
+                    }
+                }
                 for p in content_parts(msg.get("content").unwrap_or(&Value::Null)) {
                     if p.kind == "text" { if let Some(t) = p.text { if !t.is_empty() { blocks.push(json!({"type": "text", "text": t})); } } }
                 }
@@ -458,6 +464,11 @@ pub fn to_anthropic_request(body: &Value) -> Value {
     if let Some(tools) = body.get("tools").and_then(Value::as_array) {
         if !tools.is_empty() {
             let mapped: Vec<Value> = tools.iter().map(|t| {
+                if let Some(typ) = t.get("type").and_then(Value::as_str) {
+                    if typ == "deepseek_web_search" || typ == "deepseek_read_url" {
+                        return json!({"type": typ, "name": typ});
+                    }
+                }
                 let f = t.get("function").unwrap_or(t);
                 json!({"name": f.get("name").cloned().unwrap_or(json!("")), "description": f.get("description").cloned().unwrap_or(json!("")), "input_schema": f.get("parameters").cloned().unwrap_or(json!({"type": "object", "properties": {}}))})
             }).collect();
@@ -465,6 +476,7 @@ pub fn to_anthropic_request(body: &Value) -> Value {
         }
     }
     if let Some(t) = body.get("temperature").filter(|v| !v.is_null()) { req.insert("temperature".into(), t.clone()); }
+    if let Some(t) = body.get("thinking").filter(|v| v.is_object()) { req.insert("thinking".into(), t.clone()); }
     Value::Object(req)
 }
 
@@ -544,6 +556,7 @@ fn gemini_parts(content: &Value) -> Vec<Value> {
 }
 pub fn to_gemini_request(body: &Value) -> Value {
     let messages = body.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
+    let include_reasoning = body.get("model").and_then(Value::as_str).map(|m| m.to_lowercase().contains("deepseek")).unwrap_or(false);
     let mut system_chunks = Vec::new();
     let mut contents: Vec<(String, Vec<Value>)> = Vec::new();
     let mut tool_names: HashMap<String, String> = HashMap::new();
@@ -755,8 +768,18 @@ impl ChatClient {
         if path == "/models" || path == "models" { return protocol_endpoint(&self.kind, &self.base_url, "models", ""); }
         format!("{}{}", self.base_url, if path.starts_with('/') { path.to_string() } else { format!("/{path}") })
     }
+    pub fn supports_beta_features(&self, body: &Value) -> bool {
+        if self.kind == "deepseek" { return true; }
+        if self.kind == "openai-compatible" {
+            let host = url::Url::parse(&self.base_url).ok().and_then(|u| u.host_str().map(|h| h.to_lowercase())).unwrap_or_default();
+            let is_ds_host = host == "api.deepseek.com" || host.ends_with(".deepseek.com");
+            let is_ds_model = model_of(body).to_lowercase().contains("deepseek");
+            return is_ds_host && is_ds_model;
+        }
+        false
+    }
     pub fn chat_endpoint(&self, body: &Value) -> String {
-        if self.kind == "deepseek" && needs_beta_endpoint(body) {
+        if needs_beta_endpoint(body) && self.supports_beta_features(body) {
             let base = normalize_base_for_kind(&self.kind, &self.base_url);
             if !base.ends_with("/beta") {
                 return protocol_endpoint(&self.kind, &format!("{base}/beta"), "chat", model_of(body));
@@ -1168,7 +1191,6 @@ fn parse_openai_response(json_val: &Value, started: u128) -> CompletionResult {
 
 #[derive(Debug, Clone)]
 pub struct RequestProfile {
-    pub deepseek: bool,
     pub supports_thinking_toggle: bool,
     pub supports_tool_choice: bool,
     pub strict_tools: bool,
@@ -1177,13 +1199,12 @@ pub struct RequestProfile {
 }
 impl Default for RequestProfile {
     fn default() -> Self {
-        Self { deepseek: false, supports_thinking_toggle: false, supports_tool_choice: true, strict_tools: false, extra_tools: vec![], force_thinking_off: false }
+        Self { supports_thinking_toggle: false, supports_tool_choice: true, strict_tools: false, extra_tools: vec![], force_thinking_off: false }
     }
 }
 impl RequestProfile {
-    pub fn for_model(info: &ModelInfo, deepseek_kind: bool, strict_tools: bool, extra_tools: Vec<Value>) -> Self {
+    pub fn for_model(info: &ModelInfo, strict_tools: bool, extra_tools: Vec<Value>) -> Self {
         Self {
-            deepseek: deepseek_kind,
             supports_thinking_toggle: info.supports_thinking_toggle,
             supports_tool_choice: info.supports_tool_choice,
             strict_tools: strict_tools && info.supports_strict_tools,
@@ -1241,7 +1262,7 @@ pub fn build_chat_body_with(model: &str, messages: &[Message], tools: Option<&[V
     body.insert("stream".into(), json!(stream));
     if stream { body.insert("stream_options".into(), json!({"include_usage": true})); }
     let mut merged_tools: Vec<Value> = tools.map(|t| t.to_vec()).unwrap_or_default();
-    if profile.deepseek { merged_tools.extend(profile.extra_tools.iter().cloned()); }
+    if !profile.extra_tools.is_empty() { merged_tools.extend(profile.extra_tools.iter().cloned()); }
     if !merged_tools.is_empty() {
         if profile.strict_tools { merged_tools = merged_tools.iter().map(strictify_tool).collect(); }
         body.insert("tools".into(), Value::Array(merged_tools));
@@ -1250,7 +1271,7 @@ pub fn build_chat_body_with(model: &str, messages: &[Message], tools: Option<&[V
     if let Some(m) = max_tokens { if m > 0 { body.insert("max_tokens".into(), json!(m)); } }
     if let Some(temp) = temperature { body.insert("temperature".into(), json!(temp)); }
     let effort_off = effort.is_empty() || effort == "off" || effort == "none";
-    if profile.deepseek && profile.supports_thinking_toggle {
+    if profile.supports_thinking_toggle {
         let thinking_on = reasoning && !profile.force_thinking_off && !effort_off;
         body.insert("thinking".into(), if thinking_on { json!({"type": "enabled"}) } else { json!({"type": "disabled"}) });
         if thinking_on && supports_effort && !effort_off { body.insert("reasoning_effort".into(), json!(effort)); }

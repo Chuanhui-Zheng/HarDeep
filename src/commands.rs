@@ -497,6 +497,8 @@ fn format_ledger(ledger: &Ledger) -> String {
     for fold in &ledger.folds { lines.push(format!("  chronicle {} · raw {}-{} · {} tok · {} · {}{}", fold.id, fold.from + 1, fold.to, format_tokens(fold.tokens as f64), fold.kind, fold.mode, if fold.cache_hit { " · cache hit" } else { "" })); }
     if let Some(s) = &ledger.summary { lines.push(format!("  summary work: {} model call(s) · {} cache hit(s) · {} extractive fallback(s) · {} fold(s) · {} consolidation(s)", s.calls, s.cache_hits, s.extractive, s.compactions, s.consolidations)); }
     if let Some(hit) = ledger.cache_hit_rate { lines.push(format!("  previous request cache hit: {}", pct(hit))); }
+    if ledger.outbound_reasoning_tokens > 0 { lines.push(format!("  reasoning replay: {} tokens ({}) of outbound prompt", format_tokens(ledger.outbound_reasoning_tokens as f64), pct(ledger.reasoning_ratio))); }
+    if let Some(max) = ledger.request_max_tokens { lines.push(format!("  request max_tokens: {}", format_tokens(max as f64))); }
     if let Some(threshold) = ledger.fold_breakeven_hit { lines.push(format!("  warm-hold break-even cache hit: {}", pct(threshold))); }
     if let Some(cost) = ledger.last_request_cost_usd {
         lines.push(format!("  previous request cost: ${:.6}{}{}", cost,

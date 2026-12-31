@@ -346,3 +346,192 @@ async fn deepseek_explorer_subagent_uses_non_thinking_route() {
     assert!(body.get("reasoning_effort").is_none());
     host.shutdown().await;
 }
+
+async fn start_stall_server(first_partial: &'static str) -> Server {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen: Arc<Mutex<Vec<Seen>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_clone = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else { break; };
+            let seen = seen_clone.clone();
+            tokio::spawn(async move {
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 8192];
+                loop {
+                    match stream.read(&mut buf).await {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            raw.extend_from_slice(&buf[..n]);
+                            if let Some(hdr_end) = find_bytes(&raw, b"\r\n\r\n") {
+                                let headers_text = String::from_utf8_lossy(&raw[..hdr_end]).to_string();
+                                let mut content_length = 0usize;
+                                for line in headers_text.lines().skip(1) {
+                                    if let Some((k, v)) = line.split_once(':') {
+                                        if k.eq_ignore_ascii_case("content-length") { content_length = v.trim().parse().unwrap_or(0); }
+                                    }
+                                }
+                                if raw.len() >= hdr_end + 4 + content_length { break; }
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let Some(hdr_end) = find_bytes(&raw, b"\r\n\r\n") else { return; };
+                let head = String::from_utf8_lossy(&raw[..hdr_end]).to_string();
+                let url = head.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("").to_string();
+                let body: Value = serde_json::from_slice(raw.get(hdr_end + 4..).unwrap_or(&[])).unwrap_or_else(|_| json!({}));
+                seen.lock().unwrap().push(Seen { url, body: Some(body.clone()) });
+                let is_continuation = body["messages"].as_array().map(|a| a.iter().any(|m| m["role"] == "assistant" && m["prefix"] == true)).unwrap_or(false);
+                if !is_continuation {
+                    let partial = format!("data: {}\n\n", json!({"choices":[{"delta":{"content": first_partial}}]}));
+                    let header = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: 1000000\r\nconnection: close\r\n\r\n";
+                    let _ = stream.write_all(header.as_bytes()).await;
+                    let _ = stream.write_all(partial.as_bytes()).await;
+                    let _ = stream.flush().await;
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                } else {
+                    let (ct, response_body) = sse(vec![
+                        json!({"choices":[{"delta":{"content":" rest"}}]}),
+                        json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":2}}),
+                    ]);
+                    let resp = format!("HTTP/1.1 200 OK\r\ncontent-type: {ct}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", response_body.len(), response_body);
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                    let _ = stream.flush().await;
+                }
+            });
+        }
+    });
+    Server { base: format!("http://127.0.0.1:{}", addr.port()), seen }
+}
+
+#[tokio::test]
+async fn deepseek_capabilities_work_through_openai_compatible_gateway() {
+    let server = start_server(Arc::new(|_url, body| {
+        let is_cont = body["messages"].as_array().map(|a| a.iter().any(|m| m["role"] == "assistant" && m["prefix"] == true)).unwrap_or(false);
+        if is_cont {
+            sse(vec![
+                json!({"choices":[{"delta":{"content":" there"}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":2}}),
+            ])
+        } else {
+            sse(vec![
+                json!({"choices":[{"delta":{"content":"hi"}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":20,"completion_tokens":2}}),
+            ])
+        }
+    })).await;
+    let extra = json!({"providers": {"deepseek": {"kind": "openai-compatible", "strictTools": true, "deepseekServerTools": true}}});
+    let (host, _home, _cwd) = deepseek_host(&server, extra, &[]).await;
+    let rt = host.new_session(None).await.unwrap();
+    let result = { let mut r = rt.lock().await; r.send_message("hello", vec![], None).await.unwrap() };
+    assert_eq!(result.status, "completed");
+    assert_eq!(result.text, "hi there");
+    let reqs = server.seen.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0].url, "/deepseek/chat/completions");
+    let first = reqs[0].body.as_ref().unwrap();
+    assert_eq!(first["thinking"], json!({"type":"enabled"}));
+    let tools = first["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|t| t["type"] == "deepseek_web_search"));
+    assert!(tools.iter().any(|t| t["type"] == "deepseek_read_url"));
+    let func = tools.iter().find(|t| t["type"] == "function").unwrap();
+    assert_eq!(func["function"]["strict"], true);
+    let second = reqs[1].body.as_ref().unwrap();
+    assert_eq!(second["messages"].as_array().unwrap().last().unwrap()["prefix"], true);
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn deepseek_summary_disables_thinking_on_openai_compatible_gateway() {
+    let server = start_server(Arc::new(|_url, body| {
+        if body["stream"] == false {
+            json_resp(json!({
+                "choices":[{"message":{"role":"assistant","content":"Objective: gateway summary of the investigation with enough length."},"finish_reason":"stop"}],
+                "usage":{"prompt_tokens":100,"completion_tokens":10}
+            }))
+        } else { sse(vec![json!({"choices":[{"delta":{"content":"ok"}}]})]) }
+    })).await;
+    let extra = json!({
+        "providers": {"deepseek": {"kind": "openai-compatible", "modelMeta": {"deepseek-flash": {"contextWindow": 4000, "maxOutput": 500}}}},
+        "context": {"compactAt": 0.68, "criticalAt": 0.86, "target": 0.32, "foldMinMessages": 4, "summaryMaxTokens": 220}
+    });
+    let (host, _home, _cwd) = deepseek_host(&server, extra, &[]).await;
+    let rt = host.new_session(None).await.unwrap();
+    {
+        let mut r = rt.lock().await;
+        for i in 0..8 {
+            let label = if i % 2 == 0 { "user" } else { "assistant" };
+            let text = format!("Turn {i}: {}", "investigate the failing boundary check and record paths and decisions. ".repeat(12));
+            host.store.append_message(&mut r.session, Message::new(label, json!(text)), Some("turn_fold")).unwrap();
+            r.meta = r.session.meta.clone();
+        }
+    }
+    let ledger = host.compact(&rt).await.unwrap();
+    assert!(ledger.compacted);
+    let reqs = server.seen.lock().unwrap().clone();
+    let summary = reqs.iter().find(|r| r.body.as_ref().and_then(|b| b.get("stream")).and_then(Value::as_bool) == Some(false)).unwrap();
+    assert_eq!(summary.body.as_ref().unwrap()["thinking"], json!({"type":"disabled"}));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn incomplete_length_with_tool_calls_drops_unexecuted_calls_from_history() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let calls2 = calls.clone();
+    let server = start_server(Arc::new(move |_url, _body| {
+        let mut n = calls2.lock().unwrap();
+        *n += 1;
+        if *n == 1 {
+            sse(vec![
+                json!({"choices":[{"delta":{"content":"partial "}}]}),
+                json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_cut","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"trunc"}}]}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":30,"completion_tokens":8}}),
+            ])
+        } else {
+            sse(vec![
+                json!({"choices":[{"delta":{"content":"next ok"}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":30,"completion_tokens":3}}),
+            ])
+        }
+    })).await;
+    let (host, _home, _cwd) = deepseek_host(&server, json!({"providerRuntime":{"maxRetries":0,"baseDelayMs":1,"maxDelayMs":5}}), &[]).await;
+    let rt = host.new_session(None).await.unwrap();
+    let first = { let mut r = rt.lock().await; r.send_message("read", vec![], None).await.unwrap() };
+    assert_eq!(first.status, "incomplete");
+    let messages = rt.lock().await.messages();
+    let assistant = messages.iter().rev().find(|m| m.role == "assistant").unwrap();
+    assert_eq!(assistant.text(), "partial ");
+    assert!(assistant.tool_calls.is_none(), "unexecuted truncated tool calls must not be persisted");
+    let second = { let mut r = rt.lock().await; r.send_message("continue", vec![], None).await.unwrap() };
+    assert_eq!(second.status, "completed");
+    assert_eq!(second.text, "next ok");
+    let reqs = server.seen.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 2);
+    assert!(reqs[1].body.as_ref().unwrap()["messages"].as_array().unwrap().iter().all(|m| m.get("tool_calls").is_none()));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn stream_interruption_continues_from_emitted_partial_text() {
+    let server = start_stall_server("partial").await;
+    let extra = json!({"providerRuntime":{"streamIdleMs":80,"maxRetries":0,"baseDelayMs":1,"maxDelayMs":5}});
+    let (host, _home, _cwd) = deepseek_host(&server, extra, &[]).await;
+    let rt = host.new_session(None).await.unwrap();
+    let result = { let mut r = rt.lock().await; r.send_message("hello", vec![], None).await.unwrap() };
+    assert_eq!(result.status, "completed");
+    assert_eq!(result.text, "partial rest");
+    let messages = rt.lock().await.messages();
+    let assistant = messages.iter().rev().find(|m| m.role == "assistant").unwrap();
+    assert_eq!(assistant.text(), "partial rest");
+    let events = host.events();
+    assert!(events.iter().any(|e| e["type"] == "provider_continue"));
+    let reqs = server.seen.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 2);
+    let last = reqs[1].body.as_ref().unwrap()["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["role"], "assistant");
+    assert_eq!(last["content"], "partial");
+    assert_eq!(last["prefix"], true);
+    host.shutdown().await;
+}

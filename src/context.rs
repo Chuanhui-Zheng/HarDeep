@@ -59,6 +59,16 @@ pub fn input_budget(context_window: u64, max_output: u64) -> InputBudget {
     InputBudget { window, reserve, usable: (window - reserve).max(1024) }
 }
 pub fn output_request_tokens(max_output: u64) -> u64 { max_output.max(512) }
+/// Clamp the per-request output budget so `prompt + max_tokens` stays inside
+/// the model window with a small safety margin for estimator drift.
+pub fn safe_max_tokens(window: u64, max_output: u64, input_tokens: usize) -> u64 {
+    let window = window.max(2048);
+    let margin = ((window as f64) * 0.01).ceil() as u64;
+    let margin = margin.max(1024);
+    let available = window.saturating_sub(input_tokens as u64).saturating_sub(margin);
+    let cap = max_output.min(available);
+    cap.max(64.min(max_output)).max(1)
+}
 
 // ── evidence store ──────────────────────────────────────────────────────
 #[derive(Debug, Clone)]
@@ -406,6 +416,9 @@ pub struct Ledger {
     #[serde(default, skip_serializing_if = "Option::is_none")] pub pricing_period: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub prefix_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub stable_prefix_hash: Option<String>,
+    #[serde(default)] pub outbound_reasoning_tokens: usize,
+    #[serde(default)] pub reasoning_ratio: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub request_max_tokens: Option<u64>,
 }
 #[derive(Debug, Clone)]
 pub struct Assembled { pub messages: Vec<Message>, pub ledger: Ledger }
@@ -531,6 +544,7 @@ impl ContextEngine {
         let outbound_tail: Vec<Message> = transform.entries.iter().map(|e| e.message.clone()).collect();
         let mut outbound = fold_msgs.clone();
         outbound.extend(outbound_tail.clone());
+        let outbound_reasoning_tokens: usize = outbound.iter().filter_map(|m| m.reasoning_content.as_deref()).map(|r| estimate_tokens(r) + 4).sum();
         let mut wire = Vec::new();
         if !system.is_empty() { wire.push(Message::system(system)); }
         wire.extend(outbound);
@@ -559,7 +573,9 @@ impl ContextEngine {
             folds: self.state.folds.iter().map(|f| FoldInfo { id: f.id.clone(), kind: f.kind.clone(), from: f.from, to: f.to, cache_hit: f.cache_hit, mode: f.mode.clone(), tokens: estimate_message_tokens(&fold_message(f)) }).collect(),
             compacted: false, deferred: false, defer_reason: None, cache_hit_rate: None, summary: None,
             fold_breakeven_hit: None, last_request_cost_usd: None, last_cache_saved_usd: None, pricing_period: None,
-            prefix_hash: None, stable_prefix_hash: None,
+            prefix_hash: None, stable_prefix_hash: None, outbound_reasoning_tokens,
+            reasoning_ratio: if used_tokens > 0 { outbound_reasoning_tokens as f64 / used_tokens as f64 } else { 0.0 },
+            request_max_tokens: None,
         };
         Assembled { messages: wire, ledger }
     }
@@ -674,7 +690,8 @@ impl ContextEngine {
                 if ledger.ratio >= self.opts.critical_at { /* compact */ }
                 else {
                     let extended = self.opts.critical_at.min(self.opts.compact_at + self.opts.defer_growth.max(0.0));
-                    let threshold = warm_hold_threshold(&self.info, &self.opts, ledger.ratio);
+                    let fixed = ledger.system_tokens + ledger.tool_tokens + ledger.fold_tokens;
+                    let threshold = warm_hold_threshold(&self.info, &self.opts, ledger.ratio, fixed);
                     let warm = usage.map(|u| u.cache_hit_rate >= threshold && u.input_tokens > 0).unwrap_or(false);
                     if self.opts.cache_aware && warm && ledger.ratio < extended { deferred = true; deferred_reason = Some("warm-prefix-hold".into()); break; }
                 }
@@ -688,7 +705,8 @@ impl ContextEngine {
         let mut ledger = assembled.ledger.clone();
         ledger.compacted = compacted; ledger.deferred = deferred; ledger.defer_reason = deferred_reason;
         ledger.cache_hit_rate = usage.and_then(|u| if u.input_tokens > 0 { Some(u.cache_hit_rate) } else { None });
-        ledger.fold_breakeven_hit = Some(warm_hold_threshold(&self.info, &self.opts, ledger.ratio));
+        let fixed = ledger.system_tokens + ledger.tool_tokens + ledger.fold_tokens;
+        ledger.fold_breakeven_hit = Some(warm_hold_threshold(&self.info, &self.opts, ledger.ratio, fixed));
         ledger.summary = Some(SummaryWork { calls: self.state.summary_calls, cache_hits: self.state.summary_cache_hits, extractive: self.state.extractive_folds, compactions: self.state.compaction_count, consolidations: self.state.consolidation_count });
         ledger.folds = self.state.folds.iter().map(|f| FoldInfo { id: f.id.clone(), kind: f.kind.clone(), from: f.from, to: f.to, tokens: estimate_message_tokens(&fold_message(f)), cache_hit: f.cache_hit, mode: f.mode.clone() }).collect();
         let c = &mut self.state.cumulative;
@@ -704,21 +722,30 @@ impl ContextEngine {
     }
 }
 
-/// Price-aware warm-hold break-even cache hit rate. With DeepSeek pricing a
-/// cache hit is only 2-3% of a miss, so holding a warm prefix is worthwhile at a
-/// lower hit rate than the old hand-tuned 0.35. The model's actual context window
-/// and summary output cost are included; unknown models keep the legacy default.
-pub fn warm_hold_threshold(info: &ModelInfo, opts: &ContextConfig, ratio: f64) -> f64 {
+/// Price-aware warm-hold break-even cache hit rate.
+///
+/// Holding keeps the whole current prompt; folding replaces the tail after the
+/// append-only stable prefix (system + tools + existing chronicles) with a new
+/// chronicle. The stable prefix stays cached either way, so folding only pays
+/// miss price for the post-fold tail plus the summary call. That makes folding
+/// cheaper than a full-prompt reset, so for priced DeepSeek models the static
+/// break-even hit rate is higher than the legacy 0.35 default, not lower.
+/// Unknown models keep the legacy 0.35 default.
+pub fn warm_hold_threshold(info: &ModelInfo, opts: &ContextConfig, ratio: f64, fixed_prefix_tokens: usize) -> f64 {
     let Some(pricing) = &info.pricing else { return 0.35; };
     let tier = pricing.tier(deepseek_peak_at(now_secs()));
     if tier.input_miss <= 0.0 { return 0.35; }
     let usable = input_budget(info.context_window, info.max_output).usable as f64;
     let usable = usable.max(1.0);
-    let ratio = ratio.max(0.001);
+    let ratio = ratio.clamp(0.001, 0.999);
+    let stable = (fixed_prefix_tokens as f64 / usable).clamp(0.0, ratio);
+    let target = opts.target.max(stable);
     let summary_usd = (opts.summary_max_tokens as f64 * 3.0 * tier.output + opts.fold_max_chars as f64 * 0.3 * tier.input_miss) / 1_000_000.0;
     let summary_per_million = summary_usd * 1_000_000.0 / usable;
     let spread = (tier.input_miss - tier.input_hit).max(1e-12);
-    let threshold = (ratio * tier.input_miss - opts.target * tier.input_miss - summary_per_million) / (ratio * spread);
+    let hold_miss_cost = ratio * tier.input_miss;
+    let fold_cost = stable * tier.input_hit + (target - stable) * tier.input_miss + summary_per_million;
+    let threshold = (hold_miss_cost - fold_cost) / (ratio * spread);
     clamp_f64(threshold, 0.05, 0.95)
 }
 

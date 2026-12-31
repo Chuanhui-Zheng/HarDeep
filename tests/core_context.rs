@@ -350,6 +350,8 @@ fn reasoning_echo_policy_respects_deepseek_tool_requirement() {
     let assistant: Vec<&Message> = plain.messages.iter().filter(|m| m.role == "assistant").collect();
     assert!(assistant.iter().all(|m| m.reasoning_content.is_none()));
     assert_eq!(plain.ledger.counts.reasoning_messages_dropped, 2);
+    assert!(assembled.ledger.outbound_reasoning_tokens > 0);
+    assert!(assembled.ledger.reasoning_ratio > 0.0);
 
     let mut never_engine = ContextEngine::new(priced_info("never"), test_cfg(|_| {}), None, None, EvidenceStore::new(None), None);
     let never = never_engine.build_provider_messages("sys", &messages, &tools);
@@ -359,9 +361,11 @@ fn reasoning_echo_policy_respects_deepseek_tool_requirement() {
 #[test]
 fn warm_hold_break_even_uses_deepseek_pricing_and_keeps_legacy_default() {
     let opts = test_cfg(|_| {});
-    let priced = warm_hold_threshold(&priced_info("tool-request"), &opts, 0.7);
-    assert!(priced > 0.4 && priced < 0.7, "priced threshold {priced}");
-    let unknown = warm_hold_threshold(&info(), &opts, 0.7);
+    let bare = warm_hold_threshold(&priced_info("tool-request"), &opts, 0.7, 0);
+    assert!(bare > 0.4 && bare < 0.7, "priced threshold {bare}");
+    let with_prefix = warm_hold_threshold(&priced_info("tool-request"), &opts, 0.7, 15_000);
+    assert!(with_prefix > bare, "preserved prefix makes folding cheaper, so break-even rises: {with_prefix} vs {bare}");
+    let unknown = warm_hold_threshold(&info(), &opts, 0.7, 15_000);
     assert!((unknown - 0.35).abs() < 1e-9);
 }
 
@@ -375,4 +379,14 @@ async fn prepare_reports_break_even_threshold_for_priced_model() {
     let res = engine.prepare("SYS", &conversation(2), &[], Some(&LastUsageInfo { input_tokens: 1000, cache_hit_rate: 0.9 }), false).await.unwrap();
     let threshold = res.ledger.fold_breakeven_hit.expect("break-even threshold");
     assert!(threshold >= 0.05 && threshold <= 0.95);
+}
+
+
+#[test]
+fn safe_max_tokens_stays_inside_window() {
+    let cap = safe_max_tokens(1_000_000, 384_000, 688_000);
+    assert!(cap < 384_000, "cap {cap}");
+    assert!(688_000 + cap as usize <= 1_000_000, "prompt + output fits window");
+    assert_eq!(safe_max_tokens(1_000_000, 384_000, 10_000), 384_000);
+    assert_eq!(safe_max_tokens(4000, 800, 1000), 800);
 }

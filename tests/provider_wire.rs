@@ -385,7 +385,7 @@ fn deepseek_capabilities_pricing_and_peak_windows() {
 #[test]
 fn deepseek_body_profiles_thinking_strict_server_and_continuation() {
     let flash = infer_model_info("deepseek", "deepseek-flash", None);
-    let main = RequestProfile::for_model(&flash, true, true, vec![json!({"type":"deepseek_web_search"}), json!({"type":"deepseek_read_url"})]);
+    let main = RequestProfile::for_model(&flash, true, vec![json!({"type":"deepseek_web_search"}), json!({"type":"deepseek_read_url"})]);
     let tools = vec![json!({"type":"function","function":{"name":"read_file","description":"read","parameters":{"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer"}},"required":["path"]}}})];
     let body = build_chat_body_with("deepseek-flash", &[Message::user("hi")], Some(&tools), Some(1000), None, "high", true, true, true, &main);
     assert_eq!(body["thinking"], json!({"type":"enabled"}));
@@ -427,4 +427,32 @@ fn deepseek_body_profiles_thinking_strict_server_and_continuation() {
     assert!(msgs.last().unwrap()["content"].as_str().unwrap().contains("Continue"));
     assert!(is_capacity_finish("insufficient_system_resource"));
     assert!(!is_capacity_finish("stop"));
+}
+
+
+#[test]
+fn anthropic_adapter_forwards_deepseek_thinking_and_reasoning() {
+    let request = json!({
+        "model": "deepseek-flash",
+        "messages": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "answer", "reasoning_content": "prior thought"},
+            {"role": "user", "content": "again"}
+        ],
+        "thinking": {"type": "enabled"},
+        "tools": [
+            {"type": "deepseek_web_search"},
+            {"type": "deepseek_read_url"}
+        ]
+    });
+    let req = to_anthropic_request(&request);
+    assert_eq!(req["thinking"], json!({"type": "enabled"}));
+    let assistant = &req["messages"][1];
+    assert_eq!(assistant["role"], "assistant");
+    assert_eq!(assistant["content"][0], json!({"type": "thinking", "thinking": "prior thought"}));
+    assert_eq!(assistant["content"][1], json!({"type": "text", "text": "answer"}));
+    assert_eq!(req["tools"][0], json!({"type": "deepseek_web_search", "name": "deepseek_web_search"}));
+    assert_eq!(req["tools"][1], json!({"type": "deepseek_read_url", "name": "deepseek_read_url"}));
+    let disabled = to_anthropic_request(&json!({"model":"deepseek-flash","messages":[{"role":"user","content":"x"}],"thinking":{"type":"disabled"}}));
+    assert_eq!(disabled["thinking"], json!({"type": "disabled"}));
 }

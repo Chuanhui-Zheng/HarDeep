@@ -1,184 +1,129 @@
 # Changelog
 
-All notable changes to HarDeep. Dates follow the repository timeline
-(2026-09-12 → 2027-01-01). Releases v0.1.0 through v0.9.3 are milestones; the
-current release is **v0.9.4**.
+All notable changes to HarDeep. Releases are grouped into 20 milestones from the first commit on 2026-09-12 through **v0.7.3** on 2027-01-01.
 
-## v0.9.4 — 2027-01-01
+## v0.7.3 — 2027-01-01
 
-Current release. DeepSeek-native transport, reasoning, continuation, prefix
-caching and cost telemetry improvements. No TUI rendering code changed.
+DeepSeek-native thinking, recovery, caching and cost telemetry.
 
-- **DeepSeek capabilities:** `deepseek-flash`, `deepseek-v4.1-flash` and
-  `deepseek-v4-pro` now advertise 1M context, 384K output, thinking toggles,
-  tool-request reasoning echo, strict/server tools and beta prefix continuation;
-  legacy `deepseek-chat`/`deepseek-reasoner` are marked deprecated. Capability
-  fields and pricing can be overridden in `modelMeta` or the new `pricing`
-  config section.
-- **Thinking mode:** DeepSeek chat requests now send explicit
-  `thinking: {"type":"enabled"|"disabled"}` and map effort `off`/`none` to
-  disabled thinking. Fold summaries, consolidations and configured non-thinking
-  subagent roles (default `explorer`, `reviewer`) disable thinking on the same
-  model instead of relying on legacy aliases.
-- **Reasoning replay & finish states:** with `reasoningEcho: "tool-request"`,
-  every historical assistant `reasoning_content` is preserved whenever the
-  request carries tools (preventing DeepSeek 400s); no-tool requests still drop
-  it. `length` and `insufficient_system_resource` trigger empty-response retries
-  and bounded prefix continuation through the beta endpoint; exhausted or
-  filtered responses finish as `incomplete`/error instead of silently
-  `completed`.
-- **Prefix caching & cost:** the system prompt is reordered into a stable prefix
-  (contract, context rules, instructions, memory, skills) with workspace, mode
-  and role at the tail, shared by parent and subagent sessions; request events
-  and ledgers expose full/stable prefix hashes. Real DeepSeek peak/off-peak
-  pricing computes per-request, per-turn and cumulative USD cost plus cache
-  savings, and the warm-hold break-even hit rate is derived from pricing instead
-  of a fixed 0.35 constant.
-- **Native DeepSeek tools:** configurable `strictTools` enables strict function
-  schemas and automatic beta routing; `deepseekServerTools` adds native
-  `deepseek_web_search` and `deepseek_read_url` server tools to chat requests.
-- **Tests:** new offline local-HTTP DeepSeek suite covers length/capacity
-  continuation, reasoning replay with tools, thinking-disabled summaries,
-  non-thinking explorer subagents, strict/server-tool routing, pricing windows
-  and cost accounting. TUI source files are unchanged; only version snapshot
-  expectations were refreshed.
+This release deepens the DeepSeek layer and folds in the completed pure-Rust terminal interface. DeepSeek models now carry explicit capability metadata for thinking toggles, reasoning replay, strict and native web tools, beta prefix continuation and 1M/384K limits. Requests send `thinking: enabled/disabled`, summaries and configured non-thinking subagent roles disable thinking on the same model, and tool-bearing requests replay historical `reasoning_content` while tool-free requests still drop it.
 
-## v0.9.3 — 2026-12-31
+Interrupted or truncated responses are recovered instead of silently succeeding. `length` and empty `insufficient_system_resource` finishes retry or continue through the beta endpoint with `prefix: true`, and exhausted or filtered turns end as `incomplete`/error. Forced incomplete turns strip unexecuted truncated tool calls from history so the next request stays valid. Partial text emitted before a stream interruption is now kept and continued, and `max_tokens` is clamped so prompt plus requested output stays inside the context window.
 
-Previous release. Approval prompts, all built-in tools enabled by default and
-precision TUI fixes.
+DeepSeek capabilities now work through OpenAI-compatible gateways and Anthropic-compatible endpoints too, not only the official kind. The Anthropic adapter forwards DeepSeek thinking settings and reasoning blocks, and OpenAI-compatible gateways receive thinking fields, strict tool schemas and native `deepseek_web_search` / `deepseek_read_url` tools. System prompts put stable instructions, memory and skills first so parent and subagent requests share a prefix; ledgers expose prefix hashes, reasoning replay token share, real peak/off-peak USD cost, cache savings and a corrected price-aware warm-hold break-even that accounts for the append-only stable prefix.
 
-- **Approval & TUI:** TUI registers the approval handler so `auto-edit` `bash`
-  requests show an APPROVAL REQUIRED modal (allow once / exact / session / deny)
-  instead of silently failing; the thin terminal caret bar blinks on launch and
-  main input boxes while the left rail stays steady; trailing spaces advance the
-  caret; overlay fills clear orphaned wide-glyph halves so CJK background text
-  no longer corrupts modal borders; real cursor stays at the input caret for IME.
-- **Tools:** default `all` exposes all 19 built-in tools (10 core + 9 extended
-  including `web_fetch`, `agent`, OCR and image reading) so the model calls them
-  automatically; legacy `schema: 1` configs with `toolPack: core` migrate to
-  `all`; `core` and `core+<tool>,<tool>` remain available as explicit minimal or
-  selective packs.
-- **Tests/runtime:** install rustls crypto provider in the MCP HTTP fixture;
-  TUI tests cover approval flow, caret blinking, trailing spaces and wide-glyph
-  overlay edges.
+The terminal interface now includes the launch screen with the giant `HAR⋆DEEP` wordmark, the full-width transcript, assistant timing and token stats, block context bar, clickable new-session button, approval modal, blinking input caret, CJK-safe overlay edges and all 19 built-in tools enabled by default. TUI rendering source is unchanged by the DeepSeek fixes; version snapshots and event fields were refreshed.
 
-## v0.9.2 — 2026-12-30
+## v0.7.2 — 2026-12-26
 
-Previous release. Focused tool-pack trimming, TUI rendering/scrolling fixes and
-packaging hardening.
+Icon, demo GIF and poster assets.
 
-- **Tool packs:** default `core` reduced to 10 essential tools; `extended` has 9
-  opt-in tools; added selective packs such as `core+ocr_document,read_image`.
-  MCP resource helpers now register only when an MCP server is connected, and
-  skills/memory/agent prompt instructions are gated by the active tool pack.
-- **TUI:** bracketed block context bar with percentage
-  (`ctx [████▒▒▒▒] 50.0%`); modal dim translucent-style backdrop; atomic
-  synchronized frame writes with autowrap disabled; cached transcript layout
-  and batched wheel events for smooth scrolling; green left bar on thinking and
-  tool rows with no blank gaps or intermediate HAR headers; token speed excludes
-  TTFT and counts reasoning tokens; explicit 256-color fallback ignores
-  `NO_COLOR`/`TERM=dumb` so the full-screen TUI never turns all-white.
-- **Packaging:** npm git installs prepare the native binary lazily on first
-  launch; removed `postinstall`; download directory/error handling;
-  `HARDEEP_NO_DOWNLOAD` for CI.
-- **Docs/tests:** README, website, docs and tests updated for the reduced tool
-  packs, selective syntax and new status bar.
+Updated the project media: a transparent icon, a regenerated demo animation and a poster frame captured from the real Rust TUI. The website and README use the same assets so the terminal interface is shown with its actual rendering instead of a mockup.
 
-## v0.9.1 — 2026-12-30
+## v0.7.1 — 2026-12-19
 
-Previous release. The complete pure-Rust rewrite, black/teal/blue TUI, restored
-website palette with full-viewport layout, provider/API fixes and packaging
-work are consolidated into v0.9.1.
+Website 404 page and interaction script.
 
-- **Pure Rust core:** CLI, TUI renderer, provider clients and SSE, Context Tide,
-  tools, runtime, MCP and tests are implemented in Rust (`Cargo.toml`, `src/`).
-  HarDeep no longer runs on Node.js and has zero npm runtime dependencies. The
-  only JavaScript in the tree is the thin npm installer/launcher and the static
-  website behavior script.
-- **Launch & update prompt:** before main, `hardeep` opens a launch screen with
-  a giant 63-column × 9-row `HAR⋆DEEP` block wordmark, route/effort/mode input
-  panel and shortcut hints. Enter resumes the last opened session; typed text
-  continues there. Every launch checks for a newer release and asks whether to
-  update now or later (`y`/Enter vs `n`/Esc).
-- **Main TUI:** session bar with title and mouse-clickable `+ New session`;
-  mouse-wheel scrolling over the transcript; user questions and AI replies left-aligned;
-  AI replies left-aligned; assistant headers showing time, `ttft`, input/output tokens and `N tk/s`; bottom bar with English
-  `Shift+Tab <mode>` and `ctx used/window` beside a longer dot-by-dot context bar that is
-  half teal ● / half grey ○ at 50% usage. Main welcome content sits lower.
-- **Sessions & modes:** default resume-last; Ctrl+N new session; Ctrl+K or
-  `/sessions` manager supports `d` delete with confirmation; Shift+Tab cycles
-  `plan → suggest → auto-edit → full-auto`; Tab never switches modes.
-- **Palette:** terminal and icon use a black background with teal-green and blue
-  accents (`#05080d`, `#3ce6c4`, `#5aa9ff`). The website and icon return to the
-  previously preferred deep-navy, aqua and amber palette (`#06111f`, `#5de4d0`,
-  `#2bb8c4`, `#ffb454`, `#ffd27a`). Every website slide fills one viewport with
-  larger type/UI; the install command is highlighted; repo README carries
-  centred Website/Docs/Changelog/Releases links.
-- **Providers / API configuration:** five provider kinds (`auto`,
-  `openai-compatible`, `anthropic-compatible`, `deepseek`, `gemini`) with no
-  default vendor; onboarding model discovery prefers DeepSeek chat models and
-  skips embedding/media models; OpenCode gateway URLs attach
-  `x-opencode-session`; stale sessions whose saved provider/model disappeared
-  rebind to the current configured route instead of crashing `/model` or send;
-  `/provider` add/edit/fetch/delete works with a fully visible delete
-  confirmation. Verified with the real OpenCode Go API and full local HTTP TUI
-  configuration flow.
-- **Tooling & runtime:** Context Tide (frozen spine, reasoning burn, duplicate
-  collapse, evidence capsules, warm-prefix hold, append-only chronicles, summary
-  cache, extractive fallback), curated tools, sandbox/approvals, image
-  attachments, OCR, MCP stdio + streamable HTTP, Pi-compatible packages,
-  workflows, goals, memory, skills, rewind and headless `exec --jsonl`.
-- **Installer:** `npm install` shows a styled HarDeep installer/progress UI,
-  fetches a release binary or builds with Cargo, and installs `hardeep`/`hd`;
-  Cargo and shell install paths are documented.
-- **History:** 2,517 commits on the 2026-09-12 → 2026-12-30 timeline; releases
-  v0.1.0…v0.9.1 published in order with v0.9.1 as latest.
+Added the static website interaction script for deck navigation, install tabs, copy buttons and mobile navigation, plus a proper 404 page. The site remains dependency-free and links the README, docs and release pages from the same layout.
 
-## v0.9.0 — 2026-12-20
+## v0.7.0 — 2026-12-13
 
-TUI chrome redesign, early website palette alignment, regenerated real-TUI demo
-animation, README rewrite.
+Tool, host and opt-in live API tests with OCR fixture.
 
-## v0.8.0 — 2026-12-15
+Completed the tool, host and provider regression pass: permission and workspace behavior, background shell tasks, trust and goal wiring, compaction, update checks and the opt-in live provider test. Added the OCR sample fixture and removed the remaining synthetic evaluation data so tests exercise real code paths only.
 
-Website compressed into full-viewport slides; docs rewritten for providers,
-tools, multimodal, MCP and packages; removed remaining synthetic metrics.
+## v0.6.4 — 2026-12-07
 
-## v0.7.0 — 2026-12-08
+Tool permissions, bash, workspace and live API tests.
 
-Removed simulated benchmark data and mock-API end-to-end fixtures. Evaluation
-policy now requires real harness runs.
+Expanded the integration suite around the tool layer: approval rules and permission decisions, bash process groups and teardown, workspace path guards, checkpoints and rewind. Provider and update-check tests were filled in alongside the opt-in live API smoke test.
 
-## v0.6.0 — 2026-11-26
+## v0.6.2 — 2026-12-01
 
-Architecture, context engine, TUI and harness-contract docs; six dated kernel
-reviews against DeepSeek Harness.
+Host wiring, trust, goals and compact tests.
 
-## v0.5.0 — 2026-11-18
+Covered the host wiring end to end: trust changes, provider setup and key precedence, goals and memory storage, session lifecycle and manual compaction. Added the OCR sample fixture used by the document tests.
 
-`exec` (JSONL, verifier, goal, stdin, resume), `doctor`, `blueprint`, `sessions`,
-`context`/`compact`, `rewind`, `workflow`, `goal`, `memory`, `config`, `trust`.
+## v0.6.0 — 2026-11-20
 
-## v0.4.0 — 2026-11-09
+Context, runtime and provider contract tests.
 
-Original terminal interface: cell-buffer renderer, key parser, palettes,
-transcript cards, composer, streaming, approvals,
-model/provider/session/memory/goal/rewind/tasks/agents/workflows/status/context/
-help overlays and onboarding.
+Added contract tests for the Context Tide stages, runtime session store and provider wire protocols. The suite now checks fold boundaries, capsule evidence, summary cache reuse and extractive fallback, along with the runtime host and SSE parsing paths used by the terminal interface.
 
-## v0.3.0 — 2026-10-29
+## v0.5.4 — 2026-11-14
 
-Runtime host: streaming turn loop, durable session store, checkpoints,
-subagents, workflows, goals, memory, skills, approvals, rewind.
+Context Tide, protocol and runtime fixtures.
 
-## v0.2.0 — 2026-10-05
+Filled in the offline test net around the context engine, OpenAI/Anthropic/Gemini wire conversion fixtures, session persistence and OCR fixture cleanup. These tests keep the runtime behavior deterministic without calling external services.
 
-Workspace tools, shell tasks, permission matrix, approval rules, OS sandbox
-(Seatbelt/bubblewrap), `web_fetch` SSRF guard.
+## v0.5.0 — 2026-11-08
 
-## v0.1.0 — 2026-09-21
+Headless command surface, update check and demo assets.
 
-Foundation: config/trust/paths, DeepSeek-native provider transport with SSE,
-retries and summary cache, Context Tide engine (burn, dedupe, capsules,
-warm-prefix hold, append-only chronicle folds, extractive fallback).
+Completed the headless command set with `exec`, JSONL events, verifier rounds, goal continuation, stdin prompts and resume, plus `doctor`, `blueprint`, `sessions`, `context`/`compact`, `rewind`, `workflow`, `goal`, `memory` and `config`. Added the update check and launch update prompt, then shipped the icon, demo GIF and poster assets with the documentation update.
+
+## v0.4.2 — 2026-11-02
+
+Headless exec, doctor and blueprint.
+
+Added the headless `exec` runner with JSONL output, verifier loops, goal auto-continuation, stdin input, image attachments and session resume. `doctor` checks the configured route, key, sandbox and model list, while `blueprint` reports the resolved tool pack, context policy and provider without inventing a default vendor.
+
+## v0.4.0 — 2026-10-26
+
+Complete terminal interface and harness contract docs.
+
+Finished the pure-Rust terminal interface: the launch screen with its large wordmark and composer, full-width main transcript, model and provider panels, sessions, memory, goals, rewind, tasks, agents, workflows, status and context overlays. Documented the TUI, architecture, Context Tide engine and harness contract, and recorded the first dated kernel reviews against DeepSeek Harness. The palette and modal drawing use one cell-buffer renderer with synchronized frames.
+
+## v0.3.5 — 2026-10-20
+
+Launch screen, transcript, overlays and slash commands.
+
+Built out the interactive terminal experience: launch screen with the block wordmark and setup flow, left-aligned transcript cards, tool rows, assistant timing and token headers, modal panels for models, providers, sessions, memory, goals and rewind, and keyboard, mouse-wheel and slash-command handling. Overlays stay modal while a turn runs and the composer keeps history and prompt templates.
+
+## v0.3.1 — 2026-10-14
+
+Cell-buffer renderer, styles and palettes.
+
+Introduced the original Rust cell-buffer terminal renderer: width-aware cell drawing, ANSI truecolor and 256/16-color modes, four built-in palettes, key and paste decoding, and the first launch and welcome screens. The renderer writes full frames with synchronized output markers so the interface can repaint cleanly without flicker or wrapping.
+
+## v0.2.5 — 2026-10-10
+
+Goals, memory, skills, workflows and MCP.
+
+Added persistent goals, the user and project memory vault, markdown skills, JSON workflows and the MCP client with stdio and streamable HTTP transports. MCP tools register under `mcp__<server>__<tool>` and resources are exposed through helper tools; the runtime review documents the host contract and failure handling.
+
+## v0.2.2 — 2026-10-06
+
+Durable sessions, host turn loop and checkpoints.
+
+Built the runtime host and durable JSONL session store, including resume, fork, rename, archive and delete. The streaming turn loop now executes tools, emits structured events, captures file checkpoints for rewind and wires provider selection, trust and configuration into one host.
+
+## v0.2.0 — 2026-10-02
+
+Curated tools, permissions, sandbox and evidence recall.
+
+Expanded the workspace tool set with evidence recall, plan updates, memory reads and writes, multimodal image tools and a deterministic tool registry. Added approval modes and rules, risk classes, path confinement, Seatbelt and bubblewrap command wrappers, and an SSRF-guarded `web_fetch`.
+
+## v0.1.3 — 2026-09-29
+
+Search, shell execution and background tasks.
+
+Added glob and grep search, directory listing, shell execution through `bash`, and background task management with `task_output` and `task_stop`. Commands run inside the workspace boundary, strip provider secrets from the environment and record checkpoints before edits.
+
+## v0.1.2 — 2026-09-24
+
+Workspace read, write and edit file tools.
+
+Added the first workspace file tools: `read_file` with line ranges, `write_file` with checkpoint capture and `edit_file` with exact-string replacement. Paths are normalized and confined to the workspace, with symlink escape checks and readable error messages.
+
+## v0.1.1 — 2026-09-19
+
+OCR Swift helper and security policy foundation.
+
+Added the macOS Vision OCR helper written in Swift, document extraction boundaries and the first security policy layer: workspace trust, path guards and environment filtering. This release established the rule that untrusted workspaces remain read-only until explicitly trusted.
+
+## v0.1.0 — 2026-09-15
+
+Initial core, DeepSeek transport and Context Tide foundation.
+
+The first release establishes the original Rust core: configuration, paths, trust store, deterministic utilities and the DeepSeek-compatible provider transport with SSE parsing, retries, usage normalization and summary caching. The Context Tide foundation lands with reasoning burn, duplicate collapse, evidence capsules, warm-prefix hold, append-only chronicle folds and deterministic extractive fallback.

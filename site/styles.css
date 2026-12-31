@@ -651,3 +651,6 @@ html.deck-mode { scroll-snap-type: y mandatory; scroll-padding-top: 0; font-size
   .hero-visual .float-chip { display: none; }
   .compact-cta { padding: 20px 18px; }
 }
+
+.tl-media{margin:14px 0 0}
+.tl-media img{display:block;width:100%;height:auto;border-radius:10px;border:1px solid rgba(93,228,208,.22);box-shadow:0 12px 30px rgba(0,0,0,.35)}

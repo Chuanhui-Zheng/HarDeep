@@ -45,7 +45,7 @@ async fn launch_screen_logo_inputs_route_and_enter_to_main() {
     let plain = lines.join("\n");
     assert!(plain.contains("█     █  █████  ██████"), "{plain}");
     let logo_rows = lines.iter().filter(|l| l.contains('█') && string_width(l) > 60).count(); assert!(logo_rows >= 9);
-    assert!(plain.contains("DeepSeek-native terminal harness")); assert!(plain.contains("v0.9.4")); assert!(plain.contains("Ask anything"));
+    assert!(plain.contains("DeepSeek-native terminal harness")); assert!(plain.contains("v0.7.3")); assert!(plain.contains("Ask anything"));
     assert!(plain.contains("Build")); assert!(plain.contains("test/test-model")); assert!(plain.contains("high")); assert!(plain.contains("auto-edit"));
     assert!(plain.contains("Enter") && plain.contains("Shift+Tab") && plain.contains("commands") && plain.contains("⌂"));
     assert!(!plain.contains("SESSION"));
@@ -100,7 +100,7 @@ async fn main_welcome_layout_status_bar_narrow_and_short_sizes() {
     assert!(lines[0].contains("◉ HAR⋆DEEP") && lines[0].contains("New session") && lines[0].contains("+ New session"));
     assert!(lines[1].chars().all(|c| c == '─'));
     let plain = lines.join("\n");
-    assert!(plain.contains("█     █  █████  ██████")); assert!(plain.contains("v0.9.4"));
+    assert!(plain.contains("█     █  █████  ██████")); assert!(plain.contains("v0.7.3"));
     assert!(plain.contains("test/test-model") && plain.contains("high") && plain.contains("◆ auto-edit"));
     assert!(plain.contains("Ask anything"));
     let status = &lines[31];

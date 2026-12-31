@@ -84,10 +84,10 @@
     },
     shell: {
       code: 'curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh',
-      note: 'A readable POSIX shell installer that downloads the v0.9.4 release binary for your platform, or falls back to <code>cargo install --git</code>. Inspect <code>site/install.sh</code> before piping it.',
+      note: 'A readable POSIX shell installer that downloads the v0.7.3 release binary for your platform, or falls back to <code>cargo install --git</code>. Inspect <code>site/install.sh</code> before piping it.',
     },
     cargo: {
-      code: 'cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.4 --locked',
+      code: 'cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.3 --locked',
       note: 'Build and install the pure-Rust <code>hardeep</code> binary directly with Cargo. Requires a Rust toolchain; the crate has no JS runtime and no vendored application code.',
     },
   };

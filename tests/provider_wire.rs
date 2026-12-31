@@ -177,6 +177,17 @@ fn protocols_kinds_conversions_and_headers() {
     assert_eq!(greq["tools"][0]["functionDeclarations"][0]["parameters"].get("additionalProperties"), None);
     assert_eq!(greq["tools"][0]["functionDeclarations"][0]["parameters"]["properties"]["path"].get("default"), None);
     assert_eq!(greq["generationConfig"], json!({"maxOutputTokens":300,"temperature":0.1}));
+    let ds_gem = to_gemini_request(&json!({
+        "model": "deepseek-v4-pro",
+        "messages": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "answer", "reasoning_content": "prior thought"},
+            {"role": "user", "content": "again"}
+        ]
+    }));
+    let ds_parts = ds_gem["contents"][1]["parts"].as_array().unwrap();
+    assert_eq!(ds_parts[0], json!({"text": "prior thought", "thought": true}));
+    assert_eq!(ds_parts[1], json!({"text": "answer"}));
     let gparsed = gemini_text_from_response(&json!({"candidates":[{"content":{"parts":[{"text":"thinking","thought":true},{"text":"answer"},{"functionCall":{"name":"bash","args":{"command":"pwd"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":5,"thoughtsTokenCount":2,"cachedContentTokenCount":10}}));
     assert_eq!(gparsed.0.reasoning_content.as_deref(), Some("thinking")); assert_eq!(gparsed.0.text(), "answer"); assert_eq!(gparsed.0.tool_calls.unwrap()[0].function.name, "bash"); assert_eq!(gparsed.1.as_deref(), Some("tool_calls"));
     assert_eq!(gemini_finish_reason("MAX_TOKENS", false).as_deref(), Some("length")); assert_eq!(gemini_finish_reason("SAFETY", false).as_deref(), Some("content_filter"));
@@ -421,6 +432,13 @@ fn deepseek_body_profiles_thinking_strict_server_and_continuation() {
     let client = ChatClient::new("deepseek", "https://api.deepseek.com", "k", "deepseek");
     assert_eq!(client.chat_endpoint(&cont), "https://api.deepseek.com/beta/chat/completions");
     assert_eq!(client.chat_endpoint(&base), "https://api.deepseek.com/chat/completions");
+    let official_openai = ChatClient::new("openai-compatible", "https://api.deepseek.com", "k", "ds");
+    assert!(official_openai.supports_beta_features(&cont));
+    assert_eq!(official_openai.chat_endpoint(&cont), "https://api.deepseek.com/beta/chat/completions");
+    let gateway = ChatClient::new("openai-compatible", "https://proxy.example/v1", "k", "gw");
+    assert!(!gateway.supports_beta_features(&cont));
+    assert_eq!(gateway.chat_endpoint(&cont), "https://proxy.example/v1/chat/completions");
+    assert_eq!(gateway.chat_endpoint(&base), "https://proxy.example/v1/chat/completions");
     let fallback = build_prefix_continuation_body(&base, "partial answer", None, false);
     let msgs = fallback["messages"].as_array().unwrap();
     assert_eq!(msgs.last().unwrap()["role"], "user");
@@ -440,6 +458,7 @@ fn anthropic_adapter_forwards_deepseek_thinking_and_reasoning() {
             {"role": "user", "content": "again"}
         ],
         "thinking": {"type": "enabled"},
+        "reasoning_effort": "high",
         "tools": [
             {"type": "deepseek_web_search"},
             {"type": "deepseek_read_url"}
@@ -447,6 +466,7 @@ fn anthropic_adapter_forwards_deepseek_thinking_and_reasoning() {
     });
     let req = to_anthropic_request(&request);
     assert_eq!(req["thinking"], json!({"type": "enabled"}));
+    assert_eq!(req["reasoning_effort"], "high");
     let assistant = &req["messages"][1];
     assert_eq!(assistant["role"], "assistant");
     assert_eq!(assistant["content"][0], json!({"type": "thinking", "thinking": "prior thought"}));

@@ -1077,7 +1077,7 @@ impl SessionRuntime {
                             accumulated_text = combined_text;
                             accumulated_reasoning = combined_reasoning;
                             let pr = if accumulated_reasoning.is_empty() { None } else { Some(accumulated_reasoning.as_str()) };
-                            let use_prefix = selection.info.supports_prefix_continuation && client.kind != "anthropic-compatible" && client.kind != "gemini";
+                            let use_prefix = selection.info.supports_prefix_continuation && client.supports_beta_features(&base_body);
                             round_body = build_prefix_continuation_body(&base_body, &accumulated_text, pr, use_prefix);
                             emit(json!({"type": "provider_continue", "sessionId": self.id, "turnId": turn_id, "step": steps, "finishReason": e.code.clone(), "continuation": continuations, "prefix": use_prefix, "chars": accumulated_text.chars().count()}));
                             continue;
@@ -1121,7 +1121,7 @@ impl SessionRuntime {
                     accumulated_text = merged_text;
                     accumulated_reasoning = merged_reasoning;
                     let partial_reasoning = if accumulated_reasoning.is_empty() { None } else { Some(accumulated_reasoning.as_str()) };
-                    let use_prefix = selection.info.supports_prefix_continuation && client.kind != "anthropic-compatible" && client.kind != "gemini";
+                    let use_prefix = selection.info.supports_prefix_continuation && client.supports_beta_features(&base_body);
                     round_body = build_prefix_continuation_body(&base_body, &accumulated_text, partial_reasoning, use_prefix);
                     emit(json!({"type": "provider_continue", "sessionId": self.id, "turnId": turn_id, "step": steps, "finishReason": finish, "continuation": continuations, "prefix": use_prefix, "chars": accumulated_text.chars().count()}));
                     continue;

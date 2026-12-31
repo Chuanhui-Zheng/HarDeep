@@ -409,7 +409,7 @@ async fn start_stall_server(first_partial: &'static str) -> Server {
 #[tokio::test]
 async fn deepseek_capabilities_work_through_openai_compatible_gateway() {
     let server = start_server(Arc::new(|_url, body| {
-        let is_cont = body["messages"].as_array().map(|a| a.iter().any(|m| m["role"] == "assistant" && m["prefix"] == true)).unwrap_or(false);
+        let is_cont = body["messages"].as_array().map(|a| a.iter().any(|m| m["role"] == "user" && m["content"].as_str().unwrap_or("").contains("Continue from where"))).unwrap_or(false);
         if is_cont {
             sse(vec![
                 json!({"choices":[{"delta":{"content":" there"}}]}),
@@ -438,8 +438,15 @@ async fn deepseek_capabilities_work_through_openai_compatible_gateway() {
     assert!(tools.iter().any(|t| t["type"] == "deepseek_read_url"));
     let func = tools.iter().find(|t| t["type"] == "function").unwrap();
     assert_eq!(func["function"]["strict"], true);
+    assert_eq!(reqs[1].url, "/deepseek/chat/completions");
     let second = reqs[1].body.as_ref().unwrap();
-    assert_eq!(second["messages"].as_array().unwrap().last().unwrap()["prefix"], true);
+    let second_msgs = second["messages"].as_array().unwrap();
+    assert!(second_msgs.iter().all(|m| m.get("prefix").is_none()), "third-party gateways must not receive prefix: true");
+    let last = second_msgs.last().unwrap();
+    assert_eq!(last["role"], "user");
+    assert!(last["content"].as_str().unwrap().contains("Continue from where"));
+    let events = host.events();
+    assert!(events.iter().any(|e| e["type"] == "provider_continue" && e["prefix"] == false));
     host.shutdown().await;
 }
 

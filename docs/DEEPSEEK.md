@@ -2,7 +2,10 @@
 
 HarDeep treats the DeepSeek protocol as more than an OpenAI-compatible base URL.
 This document describes the model-aware request, reasoning, continuation,
-prefix-cache and cost behaviour shipped in v0.7.3.
+prefix-cache and cost behaviour shipped in v0.7.3. DeepSeek capabilities follow
+model metadata and protocol adaptation, so they work through the official
+`deepseek` provider kind as well as OpenAI-compatible and Anthropic-compatible
+gateways that carry DeepSeek models.
 
 ## Model capabilities
 
@@ -37,6 +40,15 @@ same model with `thinking: {"type": "disabled"}`. Roles listed in
 thinking-disabled subagent sessions when the model supports it. No legacy model
 alias is required.
 
+The Anthropic-compatible adapter forwards DeepSeek `thinking` settings and, for
+DeepSeek models, the requested `reasoning_effort` (`low`/`high`/`max`). Historical
+`reasoning_content` is converted to `thinking` content blocks and native
+`deepseek_web_search` / `deepseek_read_url` tools are mapped to their Anthropic
+tool entries. OpenAI-compatible gateways receive the same DeepSeek thinking,
+effort, strict tool schemas and native server tools as the official endpoint.
+The Gemini-compatible adapter forwards assistant `reasoning_content` as
+`thought: true` parts for DeepSeek models.
+
 ```json
 {
   "subagents": {
@@ -62,9 +74,12 @@ field:
 - `insufficient_system_resource` before any output is retried with backoff and
   emits a `provider_retry` event with purpose `chat-capacity`.
 - `length` and partial `insufficient_system_resource` responses are continued
-  for at most two rounds. DeepSeek models use the beta endpoint with
-  `"prefix": true` on the trailing assistant message; non-DeepSeek providers
-  fall back to a continuation user turn.
+  for at most two rounds. On routes that support DeepSeek beta features
+  (official `deepseek` kind, or an `openai-compatible` connection pointing at
+  `api.deepseek.com` / `*.deepseek.com` with a DeepSeek model), continuation
+  uses the beta endpoint with `"prefix": true` on the trailing assistant message.
+  Third-party OpenAI-compatible gateways, Anthropic-compatible endpoints and
+  Gemini fall back to a user `Continue…` turn with no `prefix` field.
 - Exhausted continuation or capacity failures finish with status `incomplete`
   and an explicit error instead of silently reporting `completed`.
 - `content_filter` finishes with an error.
@@ -88,10 +103,13 @@ Two provider-level options extend DeepSeek requests:
 
 - `strictTools: true` sets `"strict": true` on function tools, makes every
   object property required and wraps optional properties in an `anyOf` with
-  `null` so existing tool schemas stay valid. Requests that use strict tools or
-  prefix continuation are automatically routed to
-  `https://api.deepseek.com/beta/chat/completions` when the configured base is
-  not already `/beta`.
+  `null` so existing tool schemas stay valid. When the route supports beta
+  features, requests that use strict tools or prefix continuation are routed to
+  the beta endpoint (`https://api.deepseek.com/beta/chat/completions` for the
+  official base, or `<base>/beta/chat/completions` when the configured base is
+  not already `/beta`). Third-party OpenAI-compatible gateways keep their
+  configured endpoint; prefix continuation there uses the user-turn fallback
+  above instead of sending the beta-only `prefix` field.
 - `deepseekServerTools` accepts `true` (both tools) or a list of
   `"deepseek_web_search"` / `"deepseek_read_url"` entries. The native tools are
   appended to the request `tools` array; the client does not execute them.
@@ -158,8 +176,13 @@ legacy 0.35 default.
 URLs: thinking enabled/disabled, summary routing, reasoning replay with tool
 calls, length continuation through `/beta` with `prefix: true`, capacity retry
 and incomplete states, strict schemas, native server tools and non-thinking
-explorer subagents. Pricing, peak windows, capability metadata, break-even
-thresholds and prompt-prefix sharing have dedicated tests.
+explorer subagents. Gateway tests cover DeepSeek capabilities through
+OpenAI-compatible gateways, including the user-turn continuation fallback with
+no `prefix` field on non-beta routes. `tests/provider_wire.rs` covers the
+Anthropic adapter forwarding `thinking`, `reasoning_effort`, reasoning blocks
+and native tools, and the Gemini adapter forwarding DeepSeek reasoning parts.
+Pricing, peak windows, capability metadata, break-even thresholds and
+prompt-prefix sharing have dedicated tests.
 
 No live DeepSeek API comparison benchmark is published here; real runs remain
 opt-in through `HARDEEP_LIVE_TEST=1` with a configured key.

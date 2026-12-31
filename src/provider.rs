@@ -477,6 +477,9 @@ pub fn to_anthropic_request(body: &Value) -> Value {
     }
     if let Some(t) = body.get("temperature").filter(|v| !v.is_null()) { req.insert("temperature".into(), t.clone()); }
     if let Some(t) = body.get("thinking").filter(|v| v.is_object()) { req.insert("thinking".into(), t.clone()); }
+    if include_reasoning {
+        if let Some(t) = body.get("reasoning_effort").filter(|v| !v.is_null()) { req.insert("reasoning_effort".into(), t.clone()); }
+    }
     Value::Object(req)
 }
 
@@ -574,6 +577,11 @@ pub fn to_gemini_request(body: &Value) -> Value {
             }
             "assistant" => {
                 let mut parts = Vec::new();
+                if include_reasoning {
+                    if let Some(r) = msg.get("reasoning_content").and_then(Value::as_str) {
+                        if !r.is_empty() { parts.push(json!({"text": r, "thought": true})); }
+                    }
+                }
                 let text = content_to_text(msg.get("content").unwrap_or(&Value::Null));
                 if !text.is_empty() { parts.push(json!({"text": text})); }
                 if let Some(calls) = msg.get("tool_calls").and_then(Value::as_array) {

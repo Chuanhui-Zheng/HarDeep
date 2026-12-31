@@ -2,6 +2,7 @@ use hardeep::commands::TuiLaunchOptions;
 use hardeep::context::{Ledger, LedgerThresholds};
 use hardeep::core::*;
 use hardeep::host::*;
+use hardeep::tools::{ApprovalDecision, ApprovalRequest};
 use hardeep::tui::*;
 use hardeep::update::UpdateInfo;
 use serde_json::{json, Value};
@@ -122,6 +123,7 @@ async fn main_welcome_layout_status_bar_narrow_and_short_sizes() {
 #[tokio::test]
 async fn input_uses_real_terminal_cursor_for_ime_on_launch_and_main() {
     let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], false).await;
+    app.now_ms_override = Some(0);
     assert_eq!(app.screen, ScreenKind::Launch);
     let s0 = app.render_screen(108, 32);
     let (cx0, cy0) = s0.cursor.expect("launch input should expose a real cursor position for IME");
@@ -138,6 +140,34 @@ async fn input_uses_real_terminal_cursor_for_ime_on_launch_and_main() {
     assert!(cx2 > 0 && cy2 > 0);
     app.open_provider_overlay();
     assert!(app.render_screen(108, 32).cursor.is_none(), "cursor should hide while an overlay is open");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn input_caret_blinks_on_launch_and_main() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], false).await;
+    app.now_ms_override = Some(0);
+    app.tick().await;
+    assert!(app.input_blink_visible());
+    let launch_on = app.render_screen(108, 32);
+    assert!(launch_on.cursor.is_some(), "launch caret should be visible in the on phase");
+    app.now_ms_override = Some(INPUT_BLINK_MS);
+    app.force_redraw = false;
+    app.tick().await;
+    assert!(!app.input_blink_visible());
+    assert!(app.force_redraw, "blink phase change must request a redraw while idle");
+    assert!(app.render_screen(108, 32).cursor.is_none(), "launch caret should hide in the off phase");
+    app.now_ms_override = Some(0);
+    app.tick().await;
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    assert_eq!(app.screen, ScreenKind::Main);
+    app.now_ms_override = Some(0);
+    let main_on = app.render_screen(108, 32);
+    let main_caret = main_on.cursor.expect("main caret should be visible in the on phase");
+    assert!(main_caret.0 > 0 && main_caret.1 > 0);
+    app.now_ms_override = Some(INPUT_BLINK_MS);
+    app.tick().await;
+    assert!(app.render_screen(108, 32).cursor.is_none(), "main caret should hide in the off phase");
     host.shutdown().await;
 }
 
@@ -413,6 +443,31 @@ async fn tools_collapse_to_one_line_click_expands_and_intermediate_stats_hidden(
     app.handle_mouse_click(5, row).await;
     let collapsed = app.snapshot(108, 32).join("\n");
     assert!(!collapsed.contains("line-one"), "second click must collapse tool output:\n{collapsed}");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn approval_prompt_blocks_tool_and_resolves_with_decision() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
+    let broker = host.approvals_broker();
+    let req = ApprovalRequest {
+        tool: "bash".into(), args: json!({"command": "echo ok"}), risk: "exec".into(),
+        reason: "approval required in auto-edit mode for exec action".into(), target: "echo ok".into(),
+        session_id: app.runtime_id.clone().unwrap(),
+    };
+    let task = tokio::spawn(async move { broker.approve(req).await.0 });
+    for _ in 0..50 {
+        app.tick().await;
+        if !app.approvals.is_empty() { break; }
+        tokio::task::yield_now().await;
+    }
+    let snap = app.snapshot(108, 32).join("\n");
+    assert!(snap.contains("APPROVAL REQUIRED") && snap.contains("bash") && snap.contains("echo ok") && snap.contains("Allow once"), "{snap}");
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    let decision = task.await.unwrap();
+    assert_eq!(decision, ApprovalDecision::AllowOnce);
+    assert!(app.approvals.is_empty());
+    assert!(!app.snapshot(108, 32).join("\n").contains("APPROVAL REQUIRED"));
     host.shutdown().await;
 }
 

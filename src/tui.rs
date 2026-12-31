@@ -10,17 +10,19 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier
 use crossterm::terminal;
 use serde_json::{json, Value};
 use std::cell::{Cell as StdCell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 // ── theme ───────────────────────────────────────────────────────────────
+pub const INPUT_BLINK_MS: u64 = 530;
+
 #[derive(Clone, Debug)]
 pub struct Theme {
     pub label: String,
@@ -504,6 +506,8 @@ pub enum Block {
     Error { message: String },
 }
 #[derive(Clone, Debug)]
+pub struct ApprovalPrompt { pub id: u64, pub tool: String, pub risk: String, pub reason: String, pub target: String, pub args: Value, pub index: usize }
+#[derive(Clone, Debug)]
 pub struct Streaming { pub text: String, pub reasoning: String, pub started_at: u64 }
 
 pub struct TuiApp {
@@ -554,12 +558,31 @@ pub struct TuiApp {
     pub force_redraw: bool,
     pub launch_update_notice: Option<String>,
     pub pending_mouse_click: Option<(usize, usize)>,
+    pub last_input_blink: bool,
+    pub approvals: VecDeque<ApprovalPrompt>,
+    pub approval_senders: Arc<std::sync::Mutex<BTreeMap<u64, tokio::sync::oneshot::Sender<ApprovalDecision>>>>,
 }
 
 impl TuiApp {
     pub async fn create(host: Arc<Host>, launch_options: TuiLaunchOptions, init: TuiInit) -> Result<Self> {
         let (tx, rx) = mpsc::unbounded_channel::<Value>();
         host.set_event_sink(Some(Arc::new(move |ev| { let _ = tx.send(ev); })));
+        let approval_senders: Arc<std::sync::Mutex<BTreeMap<u64, tokio::sync::oneshot::Sender<ApprovalDecision>>>> = Arc::new(std::sync::Mutex::new(BTreeMap::new()));
+        {
+            let senders = approval_senders.clone();
+            let seq = Arc::new(AtomicU64::new(1));
+            let ev_host = host.clone();
+            host.set_approval_handler(Arc::new(move |req: ApprovalRequest| {
+                let id = seq.fetch_add(1, Ordering::SeqCst);
+                let (resp_tx, resp_rx) = tokio::sync::oneshot::channel::<ApprovalDecision>();
+                senders.lock().unwrap().insert(id, resp_tx);
+                ev_host.emit(json!({
+                    "type": "approval_request", "id": id, "tool": req.tool, "risk": req.risk,
+                    "reason": req.reason, "target": req.target, "args": req.args, "sessionId": req.session_id
+                }));
+                Box::pin(async move { resp_rx.await.unwrap_or(ApprovalDecision::Deny) })
+            }));
+        }
         let mut themes = builtin_themes();
         let ext = host.extensions();
         for (name, palette) in &ext.extra_themes { let base = themes.get("abyss").cloned().unwrap_or_else(|| Theme::base("Custom")).from_override(palette); themes.insert(name.clone(), Theme { label: name.clone(), ..base }); }
@@ -573,6 +596,8 @@ impl TuiApp {
             selection: host.selection(), transcript: vec![], streaming: None, ledger: None, running: false, queue: vec![], scroll: 0, max_scroll: 0, measured_max_scroll: StdCell::new(0), layout_cache: RefCell::new(None), expand_all: false, tick_count: 0,
             toast: None, update_prompt: None, exited: false, exit_code: 0, theme_name, themes, color_mode, clock_text: init.clock_text.clone(), now_ms_override: init.now_ms,
             event_rx: rx, cancel_flag: None, new_session_hit: None, expanded_tools: BTreeSet::new(), force_redraw: true, launch_update_notice: None, pending_mouse_click: None,
+            last_input_blink: init.now_ms.map(|ms| (ms / INPUT_BLINK_MS) % 2 == 0).unwrap_or(true),
+            approvals: VecDeque::new(), approval_senders,
         };
         if let Some(screen) = init.initial_screen { app.screen = screen; if screen == ScreenKind::Setup { app.prepare_setup_from_config(); } }
         else if !host.trusted() { app.screen = ScreenKind::Trust; }
@@ -582,6 +607,8 @@ impl TuiApp {
         Ok(app)
     }
     pub fn now_ms(&self) -> u64 { self.now_ms_override.unwrap_or_else(|| now_ms() as u64) }
+    pub fn input_blink_visible(&self) -> bool { (self.now_ms() / INPUT_BLINK_MS) % 2 == 0 }
+    fn input_focused(&self) -> bool { self.overlay.is_none() && self.update_prompt.is_none() && self.approvals.is_empty() }
     pub fn theme(&self) -> Theme { self.themes.get(&self.theme_name).cloned().unwrap_or_else(|| Theme::base("Abyss")) }
     pub fn clock_label(&self) -> String { self.clock_text.clone().unwrap_or_else(|| format_clock(Some(&now_iso()))) }
     pub fn toast(&mut self, text: &str, tone: &str) { self.toast = Some((text.to_string(), tone.into(), self.now_ms() + 3200)); self.force_redraw = true; }
@@ -720,11 +747,29 @@ impl TuiApp {
         for ev in events { self.process_event(ev).await; }
         if self.running || self.streaming.is_some() { self.force_redraw = true; }
         if let Some((_, _, until)) = &self.toast { if self.now_ms() > *until { self.toast = None; self.force_redraw = true; } }
+        let blink = self.input_blink_visible();
+        if blink != self.last_input_blink {
+            self.last_input_blink = blink;
+            if matches!(self.screen, ScreenKind::Main | ScreenKind::Launch) && self.input_focused() { self.force_redraw = true; }
+        }
     }
     async fn process_event(&mut self, ev: Value) {
         self.force_redraw = true;
         let typ = ev.get("type").and_then(Value::as_str).unwrap_or("");
         match typ {
+            "approval_request" => {
+                if let Some(id) = ev.get("id").and_then(Value::as_u64) {
+                    self.approvals.push_back(ApprovalPrompt {
+                        id,
+                        tool: ev.get("tool").and_then(Value::as_str).unwrap_or("tool").to_string(),
+                        risk: ev.get("risk").and_then(Value::as_str).unwrap_or("").to_string(),
+                        reason: ev.get("reason").and_then(Value::as_str).unwrap_or("").to_string(),
+                        target: ev.get("target").and_then(Value::as_str).unwrap_or("").to_string(),
+                        args: ev.get("args").cloned().unwrap_or_else(|| json!({})),
+                        index: 0,
+                    });
+                }
+            }
             "turn_start" => { self.running = true; self.streaming = Some(Streaming { text: String::new(), reasoning: String::new(), started_at: self.now_ms() }); if self.title == "New session" || self.title == "Untitled session" { self.title_auto = true; } }
             "user_message" => {
                 let text = ev.get("text").and_then(Value::as_str).unwrap_or("").to_string();
@@ -808,6 +853,9 @@ impl TuiApp {
     // ── actions ─────────────────────────────────────────────────────────
     pub async fn handle_key(&mut self, key: TuiKey) -> Result<()> {
         self.force_redraw = true;
+        if !self.approvals.is_empty() {
+            return Ok(self.handle_approval_key(&key));
+        }
         if self.update_prompt.is_some() {
             return self.handle_update_prompt_key(&key).await;
         }
@@ -823,6 +871,31 @@ impl TuiApp {
             ScreenKind::Launch => self.handle_launch_key(key).await,
             ScreenKind::Main => self.handle_main_key(key).await,
         }
+    }
+    fn handle_approval_key(&mut self, key: &TuiKey) {
+        let n = 4usize;
+        match key.name.as_str() {
+            "up" | "k" => { if let Some(p) = self.approvals.front_mut() { p.index = p.index.saturating_sub(1); } }
+            "down" | "j" | "tab" => { if let Some(p) = self.approvals.front_mut() { p.index = (p.index + 1).min(n.saturating_sub(1)); } }
+            "enter" => { let idx = self.approvals.front().map(|p| p.index).unwrap_or(3); self.resolve_approval(idx); }
+            "escape" => self.resolve_approval(3),
+            "char" => {
+                match key.text.as_deref() {
+                    Some("y") | Some("Y") => self.resolve_approval(0),
+                    Some("e") | Some("E") => self.resolve_approval(1),
+                    Some("a") | Some("A") => self.resolve_approval(2),
+                    Some("n") | Some("N") | Some("d") | Some("D") => self.resolve_approval(3),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        self.force_redraw = true;
+    }
+    fn resolve_approval(&mut self, choice: usize) {
+        let Some(p) = self.approvals.pop_front() else { return; };
+        let decision = match choice { 0 => ApprovalDecision::AllowOnce, 1 => ApprovalDecision::AllowExact, 2 => ApprovalDecision::AllowSession, _ => ApprovalDecision::Deny };
+        if let Some(tx) = self.approval_senders.lock().unwrap().remove(&p.id) { let _ = tx.send(decision); }
     }
     async fn handle_update_prompt_key(&mut self, key: &TuiKey) -> Result<()> {
         if key.name == "escape" || key.name == "n" || (key.name == "char" && key.text.as_deref() == Some("n")) { self.update_prompt = None; self.force_redraw = true; return Ok(()); }
@@ -1726,7 +1799,34 @@ impl TuiApp {
             self.render_overlay(&mut screen, overlay);
         }
         if let Some(info) = &self.update_prompt { self.render_update_prompt(&mut screen, info); }
+        if let Some(p) = self.approvals.front() {
+            screen.dim_backdrop();
+            self.render_approval_prompt(&mut screen, p);
+        }
         screen
+    }
+    fn render_approval_prompt(&self, screen: &mut Screen, p: &ApprovalPrompt) {
+        let t = screen.theme.clone(); let w = (screen.width.saturating_sub(6)).min(76).max(44); let h = 16.min(screen.height.saturating_sub(2)).max(12);
+        let x = (screen.width.saturating_sub(w)) / 2; let y = (screen.height.saturating_sub(h)) / 2;
+        screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
+        screen.draw_box(x, y, w, h, Style::new().fg(&t.amber).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(" APPROVAL REQUIRED "), Style::new().fg(&t.amber).bg(&t.overlay_bg).bold());
+        let cx = x + 3; let cw = w.saturating_sub(6); let mut cy = y + 2;
+        let head = format!("{} · risk {} · {}", p.tool, p.risk, p.reason);
+        for line in wrap_text(&head, cw).into_iter().take(2) { if cy >= y + h - 8 { break; } screen.write(cx, cy, &line, Style::new().fg(&t.text_strong).bg(&t.overlay_bg).bold(), cw); cy += 1; }
+        let target = format!("target: {}", if p.target.is_empty() { "—".to_string() } else { p.target.replace('\n', " ") });
+        for line in wrap_text(&target, cw).into_iter().take(3) { if cy >= y + h - 8 { break; } screen.write(cx, cy, &line, Style::new().fg(&t.muted).bg(&t.overlay_bg), cw); cy += 1; }
+        cy = cy.max(y + 6);
+        let options = ["Allow once", "Allow exact (same command)", "Allow session (all calls to tool)", "Deny"];
+        for (i, opt) in options.iter().enumerate() {
+            let yy = cy + i;
+            if yy >= y + h - 2 { break; }
+            let selected = i == p.index;
+            let bg = if selected { t.selection_bg.clone() } else { t.overlay_bg.clone() };
+            if selected { screen.fill_rect(cx.saturating_sub(1), yy, cw + 2, 1, Style::new().bg(&bg)); }
+            let text = format!("{} {} {}", if selected { "›" } else { " " }, if selected { "●" } else { "○" }, opt);
+            screen.write(cx, yy, &truncate_width(&text, cw), Style::new().fg(if selected { &t.selection_fg } else { &t.text }).bg(&bg).bold(), cw);
+        }
+        screen.write(cx, y + h - 2, &truncate_width("↑↓ choose · Enter confirm · y allow once · a allow session · Esc deny", cw), Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
     }
     fn render_update_prompt(&self, screen: &mut Screen, info: &UpdateInfo) {
         let t = screen.theme.clone(); let w = (screen.width.saturating_sub(8)).min(64).max(30); let h = 8;
@@ -1856,12 +1956,12 @@ impl TuiApp {
         let inner_w = panel_w.saturating_sub(4);
         if self.input.is_empty() {
             screen.write(px + 5, box_y + 3, &truncate_width("Ask anything…  Describe a task or ask a question", inner_w.saturating_sub(2)), Style::new().fg(&t.faint).bg(&t.panel).italic(), inner_w.saturating_sub(2));
-            if self.overlay.is_none() && self.update_prompt.is_none() { screen.cursor = Some((px + 3, box_y + 3)); }
+            if self.input_focused() && self.input_blink_visible() { screen.cursor = Some((px + 3, box_y + 3)); }
         } else {
             let shown = truncate_width(&self.input.replace('\n', " "), inner_w.saturating_sub(2));
             screen.write(px + 3, box_y + 3, &shown, Style::new().fg(&t.text_strong).bg(&t.panel), inner_w.saturating_sub(2));
             let cx = px + 3 + string_width(&self.input.replace('\n', " ").chars().take(self.cursor).collect::<String>());
-            if self.overlay.is_none() && self.update_prompt.is_none() { screen.cursor = Some((cx.min(px + panel_w - 2), box_y + 3)); }
+            if self.input_focused() && self.input_blink_visible() { screen.cursor = Some((cx.min(px + panel_w - 2), box_y + 3)); }
         }
         y = box_y + box_h + 1;
         let hints = "Enter start · Shift+Tab mode · / commands · @ files · ^P model · ^K sessions";
@@ -1964,7 +2064,7 @@ impl TuiApp {
                 }
             }
         }
-        if self.overlay.is_none() && self.update_prompt.is_none() {
+        if self.input_focused() && self.input_blink_visible() {
             let before: String = self.input.chars().take(self.cursor).collect();
             let before_disp = before.replace('\t', "  ");
             let prefix_lines = wrap_text(&before_disp, inner_w.max(1));
@@ -2760,9 +2860,11 @@ impl TerminalGuard {
         let mut out = std::io::stdout();
         crossterm::execute!(out, crossterm::terminal::EnterAlternateScreen, event::EnableMouseCapture, event::EnableBracketedPaste)?;
         // Keep the real terminal cursor at the input caret so IME preedit
-        // (pinyin composition) stays visible. DECSCUSR=5 is a blinking bar;
-        // OSC 12 sets its color to the theme accent where supported.
-        out.write_all(b"\x1b[5 q\x1b]12;#3ce6c4\x07")?;
+        // (pinyin composition) stays visible. DECSCUSR=6 is a steady bar:
+        // the render loop blinks it with cursor show/hide so the blink works
+        // even when the terminal disables native cursor blinking. OSC 12 sets
+        // its color to the theme accent where supported.
+        out.write_all(b"\x1b[6 q\x1b]12;#3ce6c4\x07")?;
         out.flush()?;
         Ok(Self)
     }
@@ -2789,6 +2891,7 @@ pub async fn run_tui(options: HostOptions, launch: TuiLaunchOptions) -> Result<i
     let _guard = TerminalGuard::enter().map_err(|e| HarDeepError::new(format!("terminal setup failed: {e}")))?;
     let mut last_size = (cols as usize, rows as usize);
     let mut last_frame = String::new();
+    let mut last_cursor: Option<(usize, usize)> = None;
     app.force_redraw = true;
     loop {
         if let Some(info) = update_slot.lock().unwrap().take() { app.set_update_available(info); }
@@ -2817,24 +2920,28 @@ pub async fn run_tui(options: HostOptions, launch: TuiLaunchOptions) -> Result<i
         if app.force_redraw || app.running || app.streaming.is_some() || app.update_prompt.is_some() {
             let screen = app.render_screen(app.cols.max(20), app.rows.max(6));
             let frame = screen.to_ansi(&app.color_mode);
-            if frame != last_frame {
+            let cursor = screen.cursor;
+            if frame != last_frame || cursor != last_cursor {
                 // Single atomic write with terminal sync and autowrap disabled:
                 // a glyph-width mismatch or a slow terminal can no longer wrap
                 // rows and shift/distort popups or the rest of the frame.
-                let cursor = screen.cursor;
                 let accent = screen.theme.accent.clone();
                 let mut out = std::io::stdout().lock();
-                let _ = out.write_all(b"\x1b[?2026h\x1b[?7l\x1b[H");
-                let _ = out.write_all(frame.as_bytes());
-                let _ = out.write_all(b"\x1b[?7h");
+                let frame_changed = frame != last_frame;
+                if frame_changed {
+                    let _ = out.write_all(b"\x1b[?2026h\x1b[?7l\x1b[H");
+                    let _ = out.write_all(frame.as_bytes());
+                    let _ = out.write_all(b"\x1b[?7h");
+                }
                 if let Some((cx, cy)) = cursor {
                     let _ = write!(out, "\x1b[{};{}H\x1b]12;{}\x07\x1b[?25h", cy + 1, cx + 1, accent);
                 } else {
                     let _ = out.write_all(b"\x1b[?25l");
                 }
-                let _ = out.write_all(b"\x1b[?2026l");
+                if frame_changed { let _ = out.write_all(b"\x1b[?2026l"); }
                 let _ = out.flush();
                 last_frame = frame;
+                last_cursor = cursor;
             }
             app.force_redraw = app.running || app.streaming.is_some();
         }

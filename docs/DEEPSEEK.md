@@ -117,6 +117,29 @@ Two provider-level options extend DeepSeek requests:
   `"deepseek_web_search"` / `"deepseek_read_url"` entries. The native tools are
   appended to the request `tools` array; the client does not execute them.
 
+## Tool argument errors and route capabilities
+
+Tool call arguments that fail to parse as JSON, or parse to something other
+than an object, are never replaced with `{}`. The tool is not executed: the
+call ends as a failed `tool_end` (`argsError` on `tool_start`), and the tool
+result sent back to the model reads
+`Invalid arguments for tool \`name\`: ... Raw arguments received: <fragment>
+The tool was not executed; re-issue the call with a complete, valid JSON object
+matching the tool schema.` so the model can repair the call. Empty argument
+strings still mean `{}` for tools without parameters.
+
+`route_capabilities(model, protocol, config)` (in `hardeep doctor` as the
+**Capabilities** check, and as a one-time warning in the TUI transcript when a
+session starts) reports what the current route actually enables:
+`thinkingToggle`, `reasoningReplay`, `strictTools`, `serverTools`,
+`prefixContinuation` (`native`, `user-turn` or `none`) and a `degraded` list.
+On a first-party DeepSeek route it is clean; on a third-party gateway the
+typical entry is `prefix continuation falls back to a user "Continue" turn
+(native prefix needs the first-party DeepSeek beta endpoint)`. Configured
+`strictTools` on a non-beta endpoint, configured server tools that the
+protocol drops, and a thinking toggle the protocol cannot encode are reported
+the same way.
+
 ## Prefix-cache-friendly prompts
 
 DeepSeek's prefix cache only helps when the serialized request prefix matches
@@ -175,6 +198,18 @@ The Context Tide ledger includes `lastRequestCostUsd`,
 `lastCacheSavedUsd`, `pricingPeriod`, `foldBreakevenHit`, `prefixHash` and
 `stablePrefixHash`.
 
+Token estimates self-calibrate online. After each response the engine compares
+the real `usage.prompt_tokens` with the estimate that was sent for that request
+(continuation and capacity-retry rounds are skipped because their body adds a
+prefill the estimate does not count), adopts the first sample directly and
+smooths later samples with an EMA (35% weight, clamped to 0.5×–2.0×). The
+rolling factor lives in the session context state (`tokenScale`,
+`tokenScaleSamples`) and is applied to every component estimate, so ratios, fold
+budgets, warm-hold break-even inputs and `safe_max_tokens` headroom follow the
+provider's real tokenizer. `hardeep context` prints it as
+`token calibration: 0.982× estimate from N usage sample(s)` and the ledger
+exposes `tokenScale` / `tokenScaleSamples` once a sample exists.
+
 The warm-prefix hold gate uses `foldBreakevenHit`: the cache hit rate at which
 holding the current prefix is no cheaper than folding to the target ratio plus
 a summary call. The calculation uses the model's real cache-hit and miss prices,
@@ -194,7 +229,13 @@ Anthropic adapter forwarding `thinking`, reasoning blocks and native tools
 while never forwarding the OpenAI-only `reasoning_effort` field, and the Gemini
 adapter forwarding DeepSeek reasoning parts.
 Pricing, peak windows, capability metadata, break-even thresholds and
-prompt-prefix sharing have dedicated tests.
+prompt-prefix sharing have dedicated tests. `tests/core_context.rs` covers the
+token calibration factor (direct first sample, EMA smoothing, implausible
+readings ignored, state round-trip and 1.0 default for old files);
+`tests/deepseek.rs` covers malformed and non-object tool arguments being
+returned to the model as repairable tool errors; and `tests/host.rs` /
+`tests/tui.rs` cover the route capability report, the doctor check and the
+one-time TUI degradation notice.
 
 No live DeepSeek API comparison benchmark is published here; real runs remain
 opt-in through `HARDEEP_LIVE_TEST=1` with a configured key.

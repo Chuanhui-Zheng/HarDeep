@@ -351,11 +351,20 @@ pub struct ContextState {
     #[serde(default, rename = "lastCompactionAt")] pub last_compaction_at: Option<String>,
     #[serde(default)] pub cumulative: Cumulative,
     #[serde(default, rename = "lastLedger")] pub last_ledger: Option<Value>,
+    /// Rolling scale applied to estimate_request_tokens, learned from real
+    /// `usage.prompt_tokens / estimate` ratios (1.0 = raw heuristic).
+    #[serde(default = "d_token_scale")] pub token_scale: f64,
+    #[serde(default, rename = "tokenScaleSamples")] pub token_scale_samples: u64,
 }
 fn d_state_version() -> u32 { 1 }
+fn d_token_scale() -> f64 { 1.0 }
+
+pub const TOKEN_SCALE_MIN: f64 = 0.5;
+pub const TOKEN_SCALE_MAX: f64 = 2.0;
+pub const TOKEN_SCALE_ALPHA: f64 = 0.35;
 impl Default for ContextState {
     fn default() -> Self {
-        Self { version: 1, folds: vec![], fold_end: 0, compaction_count: 0, consolidation_count: 0, summary_calls: 0, summary_cache_hits: 0, extractive_folds: 0, last_compaction_at: None, cumulative: Cumulative::default(), last_ledger: None }
+        Self { version: 1, folds: vec![], fold_end: 0, compaction_count: 0, consolidation_count: 0, summary_calls: 0, summary_cache_hits: 0, extractive_folds: 0, last_compaction_at: None, cumulative: Cumulative::default(), last_ledger: None, token_scale: 1.0, token_scale_samples: 0 }
     }
 }
 pub fn render_fold_message(fold: &Fold) -> String {
@@ -419,6 +428,10 @@ pub struct Ledger {
     #[serde(default)] pub outbound_reasoning_tokens: usize,
     #[serde(default)] pub reasoning_ratio: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub request_max_tokens: Option<u64>,
+    /// Rolling calibration factor applied to the raw token heuristic (present once a
+    /// real `usage.prompt_tokens` sample has been observed).
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub token_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub token_scale_samples: Option<u64>,
 }
 #[derive(Debug, Clone)]
 pub struct Assembled { pub messages: Vec<Message>, pub ledger: Ledger }
@@ -457,6 +470,21 @@ impl ContextEngine {
         Self { info, opts: cfg, summary_cache, summarizer, evidence, state: st, summary_model, budget }
     }
     pub fn snapshot_state(&self) -> ContextState { self.state.clone() }
+    /// Recalibrate the token estimate from a real `usage.prompt_tokens` reading.
+    /// `estimated_tokens` is the (already scaled) estimate that was sent with the
+    /// request. The first sample is adopted directly; later samples are smoothed with
+    /// an EMA so a single gateway quirk cannot swing the fold thresholds.
+    pub fn observe_prompt_tokens(&mut self, actual_prompt_tokens: u64, estimated_tokens: usize) -> bool {
+        if actual_prompt_tokens == 0 || estimated_tokens < 128 { return false; }
+        let current = self.state.token_scale.clamp(TOKEN_SCALE_MIN, TOKEN_SCALE_MAX);
+        let residual = actual_prompt_tokens as f64 / estimated_tokens as f64;
+        if !residual.is_finite() || !(0.25..=4.0).contains(&residual) { return false; }
+        let observed = (current * residual).clamp(TOKEN_SCALE_MIN, TOKEN_SCALE_MAX);
+        let next = if self.state.token_scale_samples == 0 { observed } else { current * (1.0 - TOKEN_SCALE_ALPHA) + observed * TOKEN_SCALE_ALPHA };
+        self.state.token_scale = next.clamp(TOKEN_SCALE_MIN, TOKEN_SCALE_MAX);
+        self.state.token_scale_samples = self.state.token_scale_samples.saturating_add(1);
+        true
+    }
     pub fn reset_state(&mut self, keep_cumulative: bool) { let cum = if keep_cumulative { self.state.cumulative.clone() } else { Cumulative::default() }; self.state = ContextState { cumulative: cum, ..Default::default() }; }
 
     fn transform_tail(&self, messages: &[Message], start: usize, has_tools: bool) -> TransformResult {
@@ -548,13 +576,17 @@ impl ContextEngine {
         let mut wire = Vec::new();
         if !system.is_empty() { wire.push(Message::system(system)); }
         wire.extend(outbound);
-        let system_tokens = if system.is_empty() { 0 } else { estimate_tokens(system) + 4 };
-        let tool_tokens = estimate_tools_tokens(tools);
-        let ft = fold_tokens(&self.state.folds);
-        let tail_tokens = estimate_messages_tokens(&outbound_tail);
-        let raw_tail_tokens = estimate_messages_tokens(&messages[start.min(messages.len())..]);
+        // Apply the rolling calibration factor so ratio thresholds, fold budgets and
+        // max_tokens headroom follow the provider's real tokenizer, not just the heuristic.
+        let scale = self.state.token_scale.clamp(TOKEN_SCALE_MIN, TOKEN_SCALE_MAX);
+        let scaled = |n: usize| -> usize { if (scale - 1.0).abs() < 1e-9 { n } else { ((n as f64) * scale).round() as usize } };
+        let system_tokens = scaled(if system.is_empty() { 0 } else { estimate_tokens(system) + 4 });
+        let tool_tokens = scaled(estimate_tools_tokens(tools));
+        let ft = scaled(fold_tokens(&self.state.folds));
+        let tail_tokens = scaled(estimate_messages_tokens(&outbound_tail));
+        let raw_tail_tokens = scaled(estimate_messages_tokens(&messages[start.min(messages.len())..]));
         let used_tokens = system_tokens + tool_tokens + ft + tail_tokens;
-        let raw_messages_tokens = estimate_messages_tokens(messages);
+        let raw_messages_tokens = scaled(estimate_messages_tokens(messages));
         let raw_used_tokens = system_tokens + tool_tokens + raw_messages_tokens;
         let usable = self.budget.usable as usize;
         let ratio = used_tokens as f64 / usable as f64;
@@ -576,6 +608,8 @@ impl ContextEngine {
             prefix_hash: None, stable_prefix_hash: None, outbound_reasoning_tokens,
             reasoning_ratio: if used_tokens > 0 { outbound_reasoning_tokens as f64 / used_tokens as f64 } else { 0.0 },
             request_max_tokens: None,
+            token_scale: if self.state.token_scale_samples > 0 { Some(scale) } else { None },
+            token_scale_samples: if self.state.token_scale_samples > 0 { Some(self.state.token_scale_samples) } else { None },
         };
         Assembled { messages: wire, ledger }
     }

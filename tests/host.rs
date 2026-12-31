@@ -154,3 +154,52 @@ async fn session_runtime_stale_route_falls_back_and_rebinds() {
     assert_eq!(loaded.meta.provider, "p"); assert_eq!(loaded.meta.model, "m");
     host.shutdown().await;
 }
+
+#[tokio::test]
+async fn route_capabilities_flag_gateway_degradation_and_doctor_surfaces_it() {
+    // Third-party anthropic-compatible gateway serving a DeepSeek model: beta-only features degrade.
+    let gw = json!({"provider":"go","model":"deepseek-v4.1-flash","providers":{"go":{"kind":"anthropic-compatible","label":"Go","baseUrl":"https://opencode.ai/inference/go","models":["deepseek-v4.1-flash"],"enabled":true}}});
+    let (host, _home, _cwd) = setup_host(Some(gw), &[], true, HostOptions { api_key: Some("sk-test-key".into()), ..Default::default() }).await;
+    let sel = host.selection().unwrap();
+    let client = host.client();
+    let caps = route_capabilities(&host.config(), &sel, client.as_ref());
+    assert_eq!(caps["betaFeatures"], false);
+    assert_eq!(caps["thinkingToggle"], true);
+    assert_eq!(caps["reasoningReplay"], true);
+    assert_eq!(caps["prefixContinuation"], "user-turn");
+    assert_eq!(caps["strictTools"], false);
+    let degraded: Vec<String> = caps["degraded"].as_array().unwrap().iter().filter_map(|v| v.as_str().map(String::from)).collect();
+    assert_eq!(degraded.len(), 1, "{degraded:?}");
+    assert!(degraded[0].contains("prefix continuation falls back to a user"));
+    let report = hardeep::commands::build_doctor_report(&host, false).await;
+    let cap = report["checks"].as_array().unwrap().iter().find(|c| c["id"] == "capabilities").expect("doctor capabilities check");
+    assert_eq!(cap["status"], "warn");
+    assert!(cap["detail"].as_str().unwrap().contains("prefix continuation via user turn"));
+    assert!(cap["detail"].as_str().unwrap().contains("prefix continuation falls back"));
+    host.shutdown().await;
+
+    // First-party DeepSeek route: no degradation, doctor reports full capabilities.
+    let official = json!({"provider":"deepseek","model":"deepseek-v4.1-flash","providers":{"deepseek":{"kind":"deepseek","label":"DeepSeek","baseUrl":"https://api.deepseek.com","models":["deepseek-v4.1-flash"],"enabled":true}}});
+    let (host2, _home2, _cwd2) = setup_host(Some(official), &[], true, HostOptions { api_key: Some("sk-test-key".into()), ..Default::default() }).await;
+    let sel2 = host2.selection().unwrap();
+    let client2 = host2.client();
+    let caps2 = route_capabilities(&host2.config(), &sel2, client2.as_ref());
+    assert_eq!(caps2["betaFeatures"], true);
+    assert_eq!(caps2["prefixContinuation"], "native");
+    assert_eq!(caps2["degraded"].as_array().unwrap().len(), 0);
+    let report2 = hardeep::commands::build_doctor_report(&host2, false).await;
+    let cap2 = report2["checks"].as_array().unwrap().iter().find(|c| c["id"] == "capabilities").unwrap();
+    assert_eq!(cap2["status"], "ok");
+    host2.shutdown().await;
+
+    // Configured strictTools on a gateway is reported as a non-beta endpoint risk.
+    let strict_gw = json!({"provider":"go","model":"deepseek-v4.1-flash","providers":{"go":{"kind":"anthropic-compatible","label":"Go","baseUrl":"https://opencode.ai/inference/go","models":["deepseek-v4.1-flash"],"enabled":true,"strictTools":true}}});
+    let (host3, _home3, _cwd3) = setup_host(Some(strict_gw), &[], true, HostOptions { api_key: Some("sk-test-key".into()), ..Default::default() }).await;
+    let sel3 = host3.selection().unwrap();
+    let client3 = host3.client();
+    let caps3 = route_capabilities(&host3.config(), &sel3, client3.as_ref());
+    assert_eq!(caps3["strictTools"], true);
+    let degraded3: Vec<String> = caps3["degraded"].as_array().unwrap().iter().filter_map(|v| v.as_str().map(String::from)).collect();
+    assert!(degraded3.iter().any(|d| d.contains("non-beta endpoint")), "{degraded3:?}");
+    host3.shutdown().await;
+}

@@ -826,3 +826,22 @@ async fn start_local_provider() -> (String, Arc<Mutex<Vec<Value>>>) {
     (format!("http://127.0.0.1:{}/v1", addr.port()), requests)
 }
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> { haystack.windows(needle.len()).position(|w| w == needle) }
+
+#[tokio::test]
+async fn gateway_route_shows_one_time_capability_notice() {
+    let cfg = json!({
+        "provider": "test", "model": "deepseek-v4.1-flash", "mode": "auto-edit", "theme": "abyss", "toolPack": "core",
+        "providers": {"test": {"kind": "anthropic-compatible", "label": "Gateway", "baseUrl": "https://opencode.ai/inference/go", "enabled": true, "models": ["deepseek-v4.1-flash"]}}
+    });
+    let (_home, _cwd, host, mut app) = setup_app(Some(cfg), &[], true).await;
+    assert_eq!(app.screen, ScreenKind::Main);
+    let notices: Vec<String> = app.transcript.iter().filter_map(|b| if let hardeep::tui::Block::Notice { text, .. } = b { Some(text.clone()) } else { None }).collect();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].contains("test/deepseek-v4.1-flash") && notices[0].contains("capability degraded"), "{}", notices[0]);
+    assert!(notices[0].contains("prefix continuation falls back to a user"), "{}", notices[0]);
+    // The warning is emitted once per launch, not on every session switch.
+    app.announce_route_capabilities();
+    let count = app.transcript.iter().filter(|b| matches!(b, hardeep::tui::Block::Notice { .. })).count();
+    assert_eq!(count, 1);
+    host.shutdown().await;
+}

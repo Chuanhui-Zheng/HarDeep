@@ -390,3 +390,44 @@ fn safe_max_tokens_stays_inside_window() {
     assert_eq!(safe_max_tokens(1_000_000, 384_000, 10_000), 384_000);
     assert_eq!(safe_max_tokens(4000, 800, 1000), 800);
 }
+
+#[test]
+fn online_token_calibration_rescales_estimates_from_real_usage() {
+    let mut engine = ContextEngine::new(info(), test_cfg(|_| {}), None, None, EvidenceStore::new(None), None);
+    let system = "You are a careful coding agent. Keep changes minimal and verify them.";
+    let msgs = vec![Message::user(&"hello world, 上下文校准 ".repeat(60))];
+    let tools: Vec<serde_json::Value> = vec![];
+    let base = engine.build_provider_messages(system, &msgs, &tools).ledger;
+    assert_eq!(base.token_scale, None);
+    assert_eq!(base.token_scale_samples, None);
+    // Provider tokenizer counts 50% more tokens than the heuristic for this prompt.
+    let actual = (base.used_tokens as f64 * 1.5).round() as u64;
+    assert!(engine.observe_prompt_tokens(actual, base.used_tokens));
+    assert_eq!(engine.state.token_scale_samples, 1);
+    let s1 = engine.state.token_scale;
+    assert!((s1 - 1.5).abs() < 1e-2, "first sample adopted directly, got {s1}");
+    let scaled = engine.build_provider_messages(system, &msgs, &tools).ledger;
+    assert_eq!(scaled.used_tokens, (base.used_tokens as f64 * s1).round() as usize);
+    assert!(scaled.ratio > base.ratio);
+    assert_eq!(scaled.token_scale, Some(s1));
+    assert_eq!(scaled.token_scale_samples, Some(1));
+    // Second sample: residual 1.2 => observed ~1.8, EMA moves 35% toward it.
+    let actual2 = (scaled.used_tokens as f64 * 1.2).round() as u64;
+    assert!(engine.observe_prompt_tokens(actual2, scaled.used_tokens));
+    let observed2 = s1 * (actual2 as f64 / scaled.used_tokens as f64);
+    let expect = s1 * 0.65 + observed2 * 0.35;
+    assert!((engine.state.token_scale - expect).abs() < 1e-9, "got {} expected {expect}", engine.state.token_scale);
+    assert!((engine.state.token_scale - 1.6).abs() < 2e-2, "got {}", engine.state.token_scale);
+    // Implausible readings are ignored rather than poisoning the factor.
+    assert!(!engine.observe_prompt_tokens(0, scaled.used_tokens));
+    assert!(!engine.observe_prompt_tokens(999_999, scaled.used_tokens));
+    assert_eq!(engine.state.token_scale_samples, 2);
+    // Factor persists in the context state file and defaults to 1.0 for old files.
+    let saved = serde_json::to_value(engine.snapshot_state()).unwrap();
+    assert_eq!(saved["tokenScaleSamples"], 2);
+    let back: ContextState = serde_json::from_value(saved).unwrap();
+    assert!((back.token_scale - engine.state.token_scale).abs() < 1e-9);
+    let old: ContextState = serde_json::from_value(json!({"version": 1})).unwrap();
+    assert_eq!(old.token_scale, 1.0);
+    assert_eq!(old.token_scale_samples, 0);
+}

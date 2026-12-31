@@ -607,6 +607,7 @@ pub struct TuiApp {
     pub new_session_hit: Option<(usize, usize, usize, usize)>,
     pub force_redraw: bool,
     pub launch_update_notice: Option<String>,
+    pub capability_notice_shown: bool,
     pub pending_mouse_click: Option<(usize, usize)>,
     pub last_input_blink: bool,
     pub approvals: VecDeque<ApprovalPrompt>,
@@ -645,7 +646,7 @@ impl TuiApp {
             runtime: None, runtime_id: None, title: "New session".into(), title_auto: true, mode: if host.trusted() { host.effective_mode() } else { "plan".into() },
             selection: host.selection(), transcript: vec![], streaming: None, ledger: None, running: false, queue: vec![], scroll: 0, max_scroll: 0, measured_max_scroll: StdCell::new(0), layout_cache: RefCell::new(None), expand_all: false, tick_count: 0,
             toast: None, update_prompt: None, exited: false, exit_code: 0, theme_name, themes, color_mode, clock_text: init.clock_text.clone(), now_ms_override: init.now_ms,
-            event_rx: rx, cancel_flag: None, new_session_hit: None, expanded_tools: BTreeSet::new(), force_redraw: true, launch_update_notice: None, pending_mouse_click: None,
+            event_rx: rx, cancel_flag: None, new_session_hit: None, expanded_tools: BTreeSet::new(), force_redraw: true, launch_update_notice: None, capability_notice_shown: false, pending_mouse_click: None,
             last_input_blink: init.now_ms.map(|ms| (ms / INPUT_BLINK_MS) % 2 == 0).unwrap_or(true),
             approvals: VecDeque::new(), approval_senders,
         };
@@ -696,8 +697,23 @@ impl TuiApp {
             }
         };
         self.attach_runtime(rt).await?;
+        self.announce_route_capabilities();
         self.force_redraw = true;
         Ok(())
+    }
+    /// One-time startup warning when the current route silently drops model features
+    /// (e.g. a gateway without the DeepSeek beta endpoint: native prefix continuation
+    /// degrades to a user "Continue" turn, strict/server tools are off).
+    pub fn announce_route_capabilities(&mut self) {
+        if self.capability_notice_shown { return; }
+        self.capability_notice_shown = true;
+        let Some(sel) = self.selection.clone().or_else(|| self.host.selection()) else { return; };
+        let client = self.host.client();
+        let caps = crate::host::route_capabilities(&self.host.config(), &sel, client.as_ref());
+        let degraded: Vec<String> = caps["degraded"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+        if degraded.is_empty() { return; }
+        let text = format!("Route {}/{} · capability degraded: {}", sel.provider, sel.model, degraded.join("; "));
+        self.transcript.push(Block::Notice { tone: "warning".into(), text });
     }
     async fn attach_runtime(&mut self, rt: Arc<AsyncMutex<SessionRuntime>>) -> Result<()> {
         let (id, meta, selection, mode, ledger, messages, cancel_flag, stats) = {

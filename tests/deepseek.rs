@@ -542,3 +542,49 @@ async fn stream_interruption_continues_from_emitted_partial_text() {
     assert_eq!(last["prefix"], true);
     host.shutdown().await;
 }
+
+#[tokio::test]
+async fn malformed_tool_arguments_surface_as_tool_errors_for_model_repair() {
+    let server = start_server(Arc::new(|_url, body| {
+        let has_tool_result = body["messages"].as_array().map(|a| a.iter().any(|m| m["role"] == "tool")).unwrap_or(false);
+        if !has_tool_result {
+            sse(vec![
+                json!({"choices":[{"delta":{"tool_calls":[
+                    {"index":0,"id":"call_bad","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"note.txt\""}},
+                    {"index":1,"id":"call_arr","type":"function","function":{"name":"read_file","arguments":"[\"note.txt\"]"}}
+                ]}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":40,"completion_tokens":12}}),
+            ])
+        } else {
+            sse(vec![
+                json!({"choices":[{"delta":{"content":"repaired"}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":60,"completion_tokens":3}}),
+            ])
+        }
+    })).await;
+    let (host, _home, _cwd) = deepseek_host(&server, json!({}), &[("note.txt", "hello from note")]).await;
+    let rt = host.new_session(None).await.unwrap();
+    let result = { let mut r = rt.lock().await; r.send_message("read note", vec![], None).await.unwrap() };
+    assert_eq!(result.status, "completed");
+    assert_eq!(result.text, "repaired");
+    let reqs = server.seen.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 2);
+    let second = reqs[1].body.as_ref().unwrap();
+    let tool_msgs: Vec<&Value> = second["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "tool").collect();
+    assert_eq!(tool_msgs.len(), 2, "both malformed calls must be answered with tool results");
+    let bad = tool_msgs.iter().find(|m| m["tool_call_id"] == "call_bad").unwrap();
+    let bad_text = bad["content"].as_str().unwrap_or_default();
+    assert!(bad_text.contains("Invalid arguments for tool `read_file`"), "{bad_text}");
+    assert!(bad_text.contains("not valid JSON"), "{bad_text}");
+    assert!(bad_text.contains("{\"path\":\"note.txt\""), "raw fragment must be echoed: {bad_text}");
+    assert!(!bad_text.contains("hello from note"), "tool must not run with silently empty args");
+    let arr = tool_msgs.iter().find(|m| m["tool_call_id"] == "call_arr").unwrap();
+    let arr_text = arr["content"].as_str().unwrap_or_default();
+    assert!(arr_text.contains("must be a JSON object, got an array"), "{arr_text}");
+    let events = host.events();
+    let failed_ends = events.iter().filter(|e| e["type"] == "tool_end" && e["status"] == "failed").count();
+    assert_eq!(failed_ends, 2, "tool_end should report failed for malformed arguments");
+    let start_with_error = events.iter().find(|e| e["type"] == "tool_start" && e["id"] == "call_bad").unwrap();
+    assert!(start_with_error["argsError"].as_str().unwrap_or("").contains("Invalid arguments"));
+    host.shutdown().await;
+}

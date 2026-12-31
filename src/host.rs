@@ -780,6 +780,60 @@ fn request_profile(cfg: &Config, selection: &Selection, client_kind: &str, summa
     let profile = RequestProfile::for_model(&selection.info, strict, extra_tools);
     if summary { profile.summary() } else { profile }
 }
+
+fn json_value_kind(v: &Value) -> &'static str {
+    match v { Value::Null => "null", Value::Bool(_) => "a boolean", Value::Number(_) => "a number", Value::String(_) => "a string", Value::Array(_) => "an array", Value::Object(_) => "an object" }
+}
+fn clip_for_error(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars { return text.to_string(); }
+    let mut out: String = text.chars().take(max_chars).collect();
+    out.push_str("…[truncated]");
+    out
+}
+
+/// Summarise what the current route actually enables after protocol and model gating,
+/// and list every capability that is degraded compared with a first-party DeepSeek route
+/// (e.g. third-party gateways lose native prefix continuation and the beta endpoint).
+pub fn route_capabilities(cfg: &Config, selection: &Selection, client: Option<&ChatClient>) -> Value {
+    let kind = client.map(|c| c.kind.as_str()).unwrap_or(selection.provider_kind.as_str());
+    let info = &selection.info;
+    let profile = request_profile(cfg, selection, kind, false);
+    let explicit_strict = cfg.providers.get(&selection.provider).and_then(|p| p.extra.get("strictTools").or_else(|| p.extra.get("deepseekStrictTools"))).and_then(Value::as_bool).unwrap_or(false);
+    let configured_server_tools = provider_server_tool_specs(cfg, &selection.provider).len();
+    let beta = kind == "deepseek" || client.map(|c| c.supports_beta_features(&json!({"model": selection.model}))).unwrap_or(false);
+    let thinking_toggle = info.reasoning && info.supports_thinking_toggle && kind != "gemini";
+    let reasoning_replay = info.reasoning && kind != "gemini";
+    let strict_tools = profile.strict_tools;
+    let server_tools = profile.extra_tools.len();
+    let prefix = if info.supports_prefix_continuation { if beta { "native" } else { "user-turn" } } else { "none" };
+    let mut degraded: Vec<String> = Vec::new();
+    if info.supports_prefix_continuation && !beta {
+        degraded.push("prefix continuation falls back to a user \"Continue\" turn (native prefix needs the first-party DeepSeek beta endpoint)".to_string());
+    }
+    if explicit_strict && !info.supports_strict_tools {
+        degraded.push("strictTools is configured but this model has no strict schema support; strict schemas are not sent".to_string());
+    } else if explicit_strict && strict_tools && !beta {
+        degraded.push("strict tool schemas are sent to a non-beta endpoint; unset strictTools if the gateway rejects them".to_string());
+    }
+    if configured_server_tools > 0 && server_tools == 0 {
+        degraded.push("configured server tools are not sent by this protocol".to_string());
+    }
+    if info.supports_thinking_toggle && !thinking_toggle {
+        degraded.push("thinking toggle is not encoded by this protocol".to_string());
+    }
+    json!({
+        "protocol": kind,
+        "betaFeatures": beta,
+        "thinkingToggle": thinking_toggle,
+        "reasoningReplay": reasoning_replay,
+        "strictTools": strict_tools,
+        "strictToolsConfigured": explicit_strict,
+        "serverTools": server_tools,
+        "serverToolsConfigured": configured_server_tools,
+        "prefixContinuation": prefix,
+        "degraded": degraded,
+    })
+}
 fn usage_from_meta(meta: &SessionMeta) -> Option<Usage> {
     meta.last_request_usage().and_then(|v| serde_json::from_value::<Usage>(v).ok())
 }
@@ -1092,6 +1146,14 @@ impl SessionRuntime {
                     }
                 };
                 if let Some(usage) = &result.usage {
+                    // Online token calibration: compare the real prompt size with the estimate
+                    // that was sent. Continuation/capacity rounds change the body (prefill), so
+                    // only the first response of a step against the plain request body counts.
+                    if step_usage.is_none() && round_body == base_body && usage.input_tokens > 0 {
+                        if self.engine.observe_prompt_tokens(usage.input_tokens, ledger.used_tokens) {
+                            let _ = self.host.store.save_context(&self.id, &self.engine.snapshot_state());
+                        }
+                    }
                     step_usage = Some(add_usage(step_usage.as_ref(), Some(usage)));
                     if let Some(c) = estimate_usage_cost(&selection.model, selection.info.pricing.as_ref(), usage, now_secs()) {
                         step_cost += c.total_usd; step_saved += c.cache_saved_usd; last_cost = Some(c);
@@ -1203,12 +1265,31 @@ impl SessionRuntime {
             for call in calls {
                 if self.cancel_flag.load(Ordering::SeqCst) || external_cancel.as_ref().map(|f| f.load(Ordering::SeqCst)).unwrap_or(false) { status = "aborted".into(); error = Some("Aborted by user".into()); break 'outer; }
                 let name = call.function.name.clone();
-                let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or_else(|_| json!({}));
-                emit(json!({"type": "tool_start", "sessionId": self.id, "turnId": turn_id, "id": call.id, "name": name, "args": args}));
+                let raw_arguments = call.function.arguments.trim();
+                // Malformed or non-object arguments must surface as a tool error the model can
+                // read and repair, never as a silent `{}` that looks like an empty call.
+                let parsed_args: std::result::Result<Value, String> = if raw_arguments.is_empty() { Ok(json!({})) } else {
+                    match serde_json::from_str::<Value>(raw_arguments) {
+                        Ok(v) if v.is_object() => Ok(v),
+                        Ok(v) => Err(format!("arguments must be a JSON object, got {}", json_value_kind(&v))),
+                        Err(e) => Err(format!("arguments are not valid JSON ({e})")),
+                    }
+                };
+                let args_error = parsed_args.as_ref().err().map(|detail| format!(
+                    "Invalid arguments for tool `{name}`: {detail}. Raw arguments received: {} The tool was not executed; re-issue the call with a complete, valid JSON object matching the tool schema.",
+                    clip_for_error(raw_arguments, 600)
+                ));
+                let args: Value = parsed_args.unwrap_or_else(|_| json!({}));
+                let mut tool_start_event = json!({"type": "tool_start", "sessionId": self.id, "turnId": turn_id, "id": call.id, "name": name, "args": args});
+                if let Some(err) = &args_error { tool_start_event["argsError"] = json!(err); }
+                emit(tool_start_event);
                 let tool_started = Instant::now();
                 let ctx = self.make_tool_context(&turn_id, changes_sink.clone(), plan_sink.clone());
                 let registry = self.host.registry();
-                let tool_result = registry.execute(&name, &args, &ctx).await;
+                let tool_result = match &args_error {
+                    Some(err) => Err(HarDeepError::with_code(err.clone(), "INVALID_JSON", 1)),
+                    None => registry.execute(&name, &args, &ctx).await,
+                };
                 let duration_ms = tool_started.elapsed().as_millis() as u64;
                 let (status_str, output_text, stored_content) = match tool_result {
                     Ok(out) => { let text = out.text(); let content = match &out { ToolOutput::Multimodal { text, images, .. } => { let mut arr = vec![json!({"type": "text", "text": text})]; for img in images { arr.push(json!({"type": "image_url", "image_url": {"url": img}})); } Value::Array(arr) }, ToolOutput::Text(s) => json!(s) }; ("done", text, content) }

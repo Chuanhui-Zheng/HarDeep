@@ -290,6 +290,19 @@ pub async fn build_doctor_report(host: &Host, online: bool) -> Value {
         }
         add("model", "ok", "Model route", format!("{}/{} · effort {}", sel.provider, sel.model, sel.effort));
         add("window", "ok", "Context window", format!("{} tokens ({}) · max output {}", format_tokens(sel.info.context_window as f64), thousands(sel.info.context_window), thousands(sel.info.max_output)));
+        let client = host.client();
+        let caps = crate::host::route_capabilities(&host.config(), sel, client.as_ref());
+        let degraded: Vec<String> = caps["degraded"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+        let cap_detail = if degraded.is_empty() { "full route: all model capabilities encoded for this protocol".to_string() } else {
+            let mut active: Vec<String> = Vec::new();
+            if caps["thinkingToggle"].as_bool().unwrap_or(false) { active.push("thinking toggle".into()); }
+            if caps["reasoningReplay"].as_bool().unwrap_or(false) { active.push("reasoning replay".into()); }
+            if caps["strictTools"].as_bool().unwrap_or(false) { active.push("strict tools".into()); }
+            let st = caps["serverTools"].as_u64().unwrap_or(0); if st > 0 { active.push(format!("{st} server tool(s)")); }
+            match caps["prefixContinuation"].as_str().unwrap_or("") { "native" => active.push("native prefix continuation".into()), "user-turn" => active.push("prefix continuation via user turn".into()), _ => {} }
+            format!("active: {} · degraded: {}", if active.is_empty() { "none".to_string() } else { active.join(" · ") }, degraded.join("; "))
+        };
+        add("capabilities", if degraded.is_empty() { "ok" } else { "warn" }, "Capabilities", cap_detail);
     } else {
         add("provider", "fail", "Provider", "no provider or model configured — add one through onboarding, /provider or `hardeep config`".into());
     }
@@ -511,6 +524,7 @@ fn format_ledger(ledger: &Ledger) -> String {
     for fold in &ledger.folds { lines.push(format!("  chronicle {} · raw {}-{} · {} tok · {} · {}{}", fold.id, fold.from + 1, fold.to, format_tokens(fold.tokens as f64), fold.kind, fold.mode, if fold.cache_hit { " · cache hit" } else { "" })); }
     if let Some(s) = &ledger.summary { lines.push(format!("  summary work: {} model call(s) · {} cache hit(s) · {} extractive fallback(s) · {} fold(s) · {} consolidation(s)", s.calls, s.cache_hits, s.extractive, s.compactions, s.consolidations)); }
     if let Some(hit) = ledger.cache_hit_rate { lines.push(format!("  previous request cache hit: {}", pct(hit))); }
+    if let Some(scale) = ledger.token_scale { lines.push(format!("  token calibration: {:.3}× estimate from {} usage sample(s)", scale, ledger.token_scale_samples.unwrap_or(0))); }
     if ledger.outbound_reasoning_tokens > 0 { lines.push(format!("  reasoning replay: {} tokens ({}) of outbound prompt", format_tokens(ledger.outbound_reasoning_tokens as f64), pct(ledger.reasoning_ratio))); }
     if let Some(max) = ledger.request_max_tokens { lines.push(format!("  request max_tokens: {}", format_tokens(max as f64))); }
     if let Some(threshold) = ledger.fold_breakeven_hit { lines.push(format!("  warm-hold break-even cache hit: {}", pct(threshold))); }

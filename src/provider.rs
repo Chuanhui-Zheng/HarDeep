@@ -477,9 +477,10 @@ pub fn to_anthropic_request(body: &Value) -> Value {
     }
     if let Some(t) = body.get("temperature").filter(|v| !v.is_null()) { req.insert("temperature".into(), t.clone()); }
     if let Some(t) = body.get("thinking").filter(|v| v.is_object()) { req.insert("thinking".into(), t.clone()); }
-    if include_reasoning {
-        if let Some(t) = body.get("reasoning_effort").filter(|v| !v.is_null()) { req.insert("reasoning_effort".into(), t.clone()); }
-    }
+    // Do not forward OpenAI's `reasoning_effort` on this wire: Anthropic-compatible
+    // gateways reject it for DeepSeek targets (OpenCode Go returns 400
+    // "reasoning_effort: requires a native Anthropic Messages target"). The portable
+    // control here is `thinking` enabled/disabled, which gateways accept.
     Value::Object(req)
 }
 

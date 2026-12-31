@@ -449,7 +449,7 @@ fn deepseek_body_profiles_thinking_strict_server_and_continuation() {
 
 
 #[test]
-fn anthropic_adapter_forwards_deepseek_thinking_and_reasoning() {
+fn anthropic_adapter_forwards_deepseek_thinking_without_openai_effort() {
     let request = json!({
         "model": "deepseek-flash",
         "messages": [
@@ -466,7 +466,8 @@ fn anthropic_adapter_forwards_deepseek_thinking_and_reasoning() {
     });
     let req = to_anthropic_request(&request);
     assert_eq!(req["thinking"], json!({"type": "enabled"}));
-    assert_eq!(req["reasoning_effort"], "high");
+    // OpenAI-only field: gateways reject it on DeepSeek targets, so it must not be forwarded.
+    assert!(req.get("reasoning_effort").is_none());
     let assistant = &req["messages"][1];
     assert_eq!(assistant["role"], "assistant");
     assert_eq!(assistant["content"][0], json!({"type": "thinking", "thinking": "prior thought"}));

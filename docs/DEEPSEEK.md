@@ -40,8 +40,11 @@ same model with `thinking: {"type": "disabled"}`. Roles listed in
 thinking-disabled subagent sessions when the model supports it. No legacy model
 alias is required.
 
-The Anthropic-compatible adapter forwards DeepSeek `thinking` settings and, for
-DeepSeek models, the requested `reasoning_effort` (`low`/`high`/`max`). Historical
+The Anthropic-compatible adapter forwards DeepSeek `thinking` settings
+(`enabled`/`disabled`) and deliberately does **not** forward the OpenAI-shaped
+`reasoning_effort` field: Anthropic-compatible gateways reject it for DeepSeek
+targets (OpenCode Go answers `400 reasoning_effort: requires a native Anthropic
+Messages target`; the same request with only `thinking` returns 200). Historical
 `reasoning_content` is converted to `thinking` content blocks and native
 `deepseek_web_search` / `deepseek_read_url` tools are mapped to their Anthropic
 tool entries. OpenAI-compatible gateways receive the same DeepSeek thinking,
@@ -179,8 +182,9 @@ and incomplete states, strict schemas, native server tools and non-thinking
 explorer subagents. Gateway tests cover DeepSeek capabilities through
 OpenAI-compatible gateways, including the user-turn continuation fallback with
 no `prefix` field on non-beta routes. `tests/provider_wire.rs` covers the
-Anthropic adapter forwarding `thinking`, `reasoning_effort`, reasoning blocks
-and native tools, and the Gemini adapter forwarding DeepSeek reasoning parts.
+Anthropic adapter forwarding `thinking`, reasoning blocks and native tools
+while never forwarding the OpenAI-only `reasoning_effort` field, and the Gemini
+adapter forwarding DeepSeek reasoning parts.
 Pricing, peak windows, capability metadata, break-even thresholds and
 prompt-prefix sharing have dedicated tests.
 

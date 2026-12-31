@@ -497,6 +497,13 @@ fn format_ledger(ledger: &Ledger) -> String {
     for fold in &ledger.folds { lines.push(format!("  chronicle {} · raw {}-{} · {} tok · {} · {}{}", fold.id, fold.from + 1, fold.to, format_tokens(fold.tokens as f64), fold.kind, fold.mode, if fold.cache_hit { " · cache hit" } else { "" })); }
     if let Some(s) = &ledger.summary { lines.push(format!("  summary work: {} model call(s) · {} cache hit(s) · {} extractive fallback(s) · {} fold(s) · {} consolidation(s)", s.calls, s.cache_hits, s.extractive, s.compactions, s.consolidations)); }
     if let Some(hit) = ledger.cache_hit_rate { lines.push(format!("  previous request cache hit: {}", pct(hit))); }
+    if let Some(threshold) = ledger.fold_breakeven_hit { lines.push(format!("  warm-hold break-even cache hit: {}", pct(threshold))); }
+    if let Some(cost) = ledger.last_request_cost_usd {
+        lines.push(format!("  previous request cost: ${:.6}{}{}", cost,
+            ledger.pricing_period.as_deref().map(|p| format!(" ({p})")).unwrap_or_default(),
+            ledger.last_cache_saved_usd.map(|s| format!(" · cache saved ${:.6}", s)).unwrap_or_default()));
+    }
+    if let Some(hash) = &ledger.stable_prefix_hash { lines.push(format!("  stable prefix hash: {} · request hash: {}", hash, ledger.prefix_hash.as_deref().unwrap_or("-"))); }
     format!("{}\n", lines.join("\n"))
 }
 async fn run_context(parsed: &ParsedArgs, env: &BTreeMap<String, String>, force: bool) -> Result<i32> {
@@ -505,7 +512,8 @@ async fn run_context(parsed: &ParsedArgs, env: &BTreeMap<String, String>, force:
     let ledger = if force { host.compact(&runtime).await? } else {
         let mut rt = runtime.lock().await;
         let system = rt.spine_system.clone(); let msgs = rt.messages(); let tools = rt.tools.clone();
-        let assembled = rt.engine.build_provider_messages(&system, &msgs, &tools);
+        let mut assembled = rt.engine.build_provider_messages(&system, &msgs, &tools);
+        host.annotate_context_ledger(&mut assembled.ledger, &rt);
         let _ = host.store.save_context(&rt.id, &rt.engine.snapshot_state());
         assembled.ledger
     };

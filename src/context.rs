@@ -400,6 +400,12 @@ pub struct Ledger {
     #[serde(default, rename = "deferReason")] pub defer_reason: Option<String>,
     #[serde(default, rename = "cacheHitRate")] pub cache_hit_rate: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub summary: Option<SummaryWork>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub fold_breakeven_hit: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub last_request_cost_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub last_cache_saved_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub pricing_period: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub prefix_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub stable_prefix_hash: Option<String>,
 }
 #[derive(Debug, Clone)]
 pub struct Assembled { pub messages: Vec<Message>, pub ledger: Ledger }
@@ -440,7 +446,7 @@ impl ContextEngine {
     pub fn snapshot_state(&self) -> ContextState { self.state.clone() }
     pub fn reset_state(&mut self, keep_cumulative: bool) { let cum = if keep_cumulative { self.state.cumulative.clone() } else { Cumulative::default() }; self.state = ContextState { cumulative: cum, ..Default::default() }; }
 
-    fn transform_tail(&self, messages: &[Message], start: usize) -> TransformResult {
+    fn transform_tail(&self, messages: &[Message], start: usize, has_tools: bool) -> TransformResult {
         let mut entries = Vec::new();
         let mut counters = TransformCounters::default();
         let mut seen: HashMap<String, usize> = HashMap::new();
@@ -458,11 +464,20 @@ impl ContextEngine {
                 out.tool_call_id = original.tool_call_id.clone();
                 out.name = original.name.clone();
             }
-            if out.role == "assistant" && out.reasoning_content.is_some() && last_user_index.map(|lu| i < lu).unwrap_or(false) {
+            let drop_reasoning = if out.role == "assistant" && out.reasoning_content.is_some() {
+                match self.info.reasoning_echo.as_str() {
+                    "always" => false,
+                    "never" => true,
+                    "tool-request" => !has_tools,
+                    _ => last_user_index.map(|lu| i < lu).unwrap_or(false),
+                }
+            } else { false };
+            if drop_reasoning {
                 let r = out.reasoning_content.take().unwrap();
                 counters.reasoning_messages_dropped += 1;
                 counters.reasoning_tokens_dropped += estimate_tokens(&r) + 4;
-            } else if out.role == "tool" {
+            }
+            if out.role == "tool" {
                 let content = out.text();
                 let chars = content.chars().count();
                 let lines = if chars == 0 { 0 } else { content.split('\n').count() };
@@ -512,7 +527,7 @@ impl ContextEngine {
         self.state.folds.retain(|f| f.to <= fold_end);
         let fold_msgs: Vec<Message> = self.state.folds.iter().map(fold_message).collect();
         let start = self.state.fold_end;
-        let transform = self.transform_tail(messages, start);
+        let transform = self.transform_tail(messages, start, !tools.is_empty());
         let outbound_tail: Vec<Message> = transform.entries.iter().map(|e| e.message.clone()).collect();
         let mut outbound = fold_msgs.clone();
         outbound.extend(outbound_tail.clone());
@@ -543,6 +558,8 @@ impl ContextEngine {
             raw_message_tokens: raw_messages_tokens,
             folds: self.state.folds.iter().map(|f| FoldInfo { id: f.id.clone(), kind: f.kind.clone(), from: f.from, to: f.to, cache_hit: f.cache_hit, mode: f.mode.clone(), tokens: estimate_message_tokens(&fold_message(f)) }).collect(),
             compacted: false, deferred: false, defer_reason: None, cache_hit_rate: None, summary: None,
+            fold_breakeven_hit: None, last_request_cost_usd: None, last_cache_saved_usd: None, pricing_period: None,
+            prefix_hash: None, stable_prefix_hash: None,
         };
         Assembled { messages: wire, ledger }
     }
@@ -613,7 +630,7 @@ impl ContextEngine {
         let fixed = ledger.system_tokens + ledger.tool_tokens + ledger.fold_tokens;
         let tail_budget = ((usable as f64 * target_ratio) as usize).saturating_sub(fixed + estimated_fold_tokens + 64);
         // tail token index for raw messages starting at fold_end, after transform (note: use messages directly estimate; original transforms tail too)
-        let transform = self.transform_tail(messages, start);
+        let transform = self.transform_tail(messages, start, !tools.is_empty());
         let tail_tokens: Vec<usize> = transform.entries.iter().map(|e| e.tokens).collect();
         if tail_tokens.len() != available { return Ok(None); }
         let Some(cut) = choose_fold_cut(messages, start, &tail_tokens, tail_budget, min_messages) else { return Ok(None); };
@@ -657,7 +674,8 @@ impl ContextEngine {
                 if ledger.ratio >= self.opts.critical_at { /* compact */ }
                 else {
                     let extended = self.opts.critical_at.min(self.opts.compact_at + self.opts.defer_growth.max(0.0));
-                    let warm = usage.map(|u| u.cache_hit_rate >= 0.35 && u.input_tokens > 0).unwrap_or(false);
+                    let threshold = warm_hold_threshold(&self.info, &self.opts, ledger.ratio);
+                    let warm = usage.map(|u| u.cache_hit_rate >= threshold && u.input_tokens > 0).unwrap_or(false);
                     if self.opts.cache_aware && warm && ledger.ratio < extended { deferred = true; deferred_reason = Some("warm-prefix-hold".into()); break; }
                 }
             }
@@ -670,6 +688,7 @@ impl ContextEngine {
         let mut ledger = assembled.ledger.clone();
         ledger.compacted = compacted; ledger.deferred = deferred; ledger.defer_reason = deferred_reason;
         ledger.cache_hit_rate = usage.and_then(|u| if u.input_tokens > 0 { Some(u.cache_hit_rate) } else { None });
+        ledger.fold_breakeven_hit = Some(warm_hold_threshold(&self.info, &self.opts, ledger.ratio));
         ledger.summary = Some(SummaryWork { calls: self.state.summary_calls, cache_hits: self.state.summary_cache_hits, extractive: self.state.extractive_folds, compactions: self.state.compaction_count, consolidations: self.state.consolidation_count });
         ledger.folds = self.state.folds.iter().map(|f| FoldInfo { id: f.id.clone(), kind: f.kind.clone(), from: f.from, to: f.to, tokens: estimate_message_tokens(&fold_message(f)), cache_hit: f.cache_hit, mode: f.mode.clone() }).collect();
         let c = &mut self.state.cumulative;
@@ -683,6 +702,24 @@ impl ContextEngine {
     pub async fn compact(&mut self, system: &str, messages: &[Message], tools: &[Value]) -> std::result::Result<Assembled, String> {
         self.prepare(system, messages, tools, None, true).await
     }
+}
+
+/// Price-aware warm-hold break-even cache hit rate. With DeepSeek pricing a
+/// cache hit is only 2-3% of a miss, so holding a warm prefix is worthwhile at a
+/// lower hit rate than the old hand-tuned 0.35. The model's actual context window
+/// and summary output cost are included; unknown models keep the legacy default.
+pub fn warm_hold_threshold(info: &ModelInfo, opts: &ContextConfig, ratio: f64) -> f64 {
+    let Some(pricing) = &info.pricing else { return 0.35; };
+    let tier = pricing.tier(deepseek_peak_at(now_secs()));
+    if tier.input_miss <= 0.0 { return 0.35; }
+    let usable = input_budget(info.context_window, info.max_output).usable as f64;
+    let usable = usable.max(1.0);
+    let ratio = ratio.max(0.001);
+    let summary_usd = (opts.summary_max_tokens as f64 * 3.0 * tier.output + opts.fold_max_chars as f64 * 0.3 * tier.input_miss) / 1_000_000.0;
+    let summary_per_million = summary_usd * 1_000_000.0 / usable;
+    let spread = (tier.input_miss - tier.input_hit).max(1e-12);
+    let threshold = (ratio * tier.input_miss - opts.target * tier.input_miss - summary_per_million) / (ratio * spread);
+    clamp_f64(threshold, 0.05, 0.95)
 }
 
 pub fn choose_fold_cut(messages: &[Message], start: usize, tokens: &[usize], tail_budget: usize, min_messages: usize) -> Option<usize> {

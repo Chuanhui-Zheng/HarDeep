@@ -89,7 +89,10 @@ fn body_builder_usage_and_cache() {
     assert_eq!(gem.input_tokens, 400); assert_eq!(gem.output_tokens, 30); assert_eq!(gem.cached_tokens, 200); assert_eq!(gem.reasoning_tokens, 5);
     assert!(normalize_usage(&Value::Null).is_none());
     let u = Usage { cached_tokens: 100, cache_miss_tokens: 100, output_tokens: 10, ..Default::default() };
-    assert_eq!(effective_cost(&u), 100.0 * 0.1 + 100.0 + 40.0);
+    let pricing = builtin_model_pricing("deepseek-flash").unwrap();
+    let off = effective_cost(&u, "deepseek-flash", &pricing, 0); // 1970-01-01 Thursday 00:00 UTC = off-peak
+    let expected = 100.0 / 1_000_000.0 * 0.003 + 100.0 / 1_000_000.0 * 0.15 + 10.0 / 1_000_000.0 * 0.60;
+    assert!((off - expected).abs() < 1e-12, "off={off} expected={expected}");
     assert!(format_usage_line(&deep).contains("in 1000 (cache 80%)"));
 }
 
@@ -334,4 +337,94 @@ async fn wire_openai_anthropic_gemini_and_detect() {
     assert_eq!(discovered.attempts.len(), 1); assert_eq!(discovered.attempts[0].kind, "openai-compatible"); assert_eq!(discovered.attempts[0].status, Some(404));
     let detect_urls: Vec<String> = server.seen.lock().unwrap().iter().filter(|r| r.url.starts_with("/detect")).map(|r| r.url.clone()).collect();
     assert_eq!(detect_urls, vec!["/detect/models", "/detect/v1/models"]);
+}
+
+#[test]
+fn deepseek_capabilities_pricing_and_peak_windows() {
+    let cfg = Config::default();
+    let flash = infer_model_info("deepseek", "deepseek-flash", Some(&cfg));
+    assert_eq!(flash.context_window, 1_000_000);
+    assert_eq!(flash.max_output, 384_000);
+    assert!(flash.reasoning && flash.supports_thinking_toggle && flash.vision);
+    assert_eq!(flash.reasoning_echo, "tool-request");
+    assert!(flash.supports_strict_tools && flash.supports_server_tools && flash.supports_prefix_continuation);
+    assert!(!flash.deprecated);
+    assert!(flash.pricing.is_some());
+    assert!(flash.efforts.contains(&"off".to_string()));
+    let pro = infer_model_info("deepseek", "deepseek-v4-pro", Some(&cfg));
+    assert!(!pro.vision);
+    assert_eq!(pro.max_output, 384_000);
+    let legacy_chat = infer_model_info("deepseek", "deepseek-chat", Some(&cfg));
+    assert!(legacy_chat.deprecated);
+    assert_eq!(legacy_chat.reasoning_echo, "never");
+    assert!(!legacy_chat.supports_thinking_toggle);
+    let legacy_reasoner = infer_model_info("deepseek", "deepseek-reasoner", Some(&cfg));
+    assert!(legacy_reasoner.deprecated);
+    assert_eq!(legacy_reasoner.reasoning_echo, "never");
+    // config overrides for capability fields and pricing
+    let override_cfg = normalize_config(&json!({
+        "providers": {"deepseek": {"kind":"deepseek","baseUrl":"https://api.deepseek.com","models":["deepseek-flash"],"modelMeta":{"deepseek-flash":{"reasoningEcho":"always","maxOutput":12345}}}},
+        "pricing": {"models":{"deepseek-flash":{"inputHit":0.1,"inputMiss":1.0,"output":2.0}}}
+    }));
+    let overridden = infer_model_info("deepseek", "deepseek-flash", Some(&override_cfg));
+    assert_eq!(overridden.reasoning_echo, "always");
+    assert_eq!(overridden.max_output, 12345);
+    assert_eq!(overridden.pricing.as_ref().unwrap().input_miss, 1.0);
+
+    // Monday 1970-01-05 02:00 UTC is inside the peak window; 04:00 is not.
+    let monday = 4 * 86_400u64;
+    assert!(deepseek_peak_at(monday + 2 * 3_600));
+    assert!(deepseek_peak_at(monday + 6 * 3_600));
+    assert!(!deepseek_peak_at(monday + 4 * 3_600));
+    assert!(!deepseek_peak_at(monday + 10 * 3_600));
+    assert!(!deepseek_peak_at(monday)); // 00:00 off-peak
+    let saturday = 2 * 86_400u64;
+    assert!(!deepseek_peak_at(saturday + 2 * 3_600));
+}
+
+#[test]
+fn deepseek_body_profiles_thinking_strict_server_and_continuation() {
+    let flash = infer_model_info("deepseek", "deepseek-flash", None);
+    let main = RequestProfile::for_model(&flash, true, true, vec![json!({"type":"deepseek_web_search"}), json!({"type":"deepseek_read_url"})]);
+    let tools = vec![json!({"type":"function","function":{"name":"read_file","description":"read","parameters":{"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer"}},"required":["path"]}}})];
+    let body = build_chat_body_with("deepseek-flash", &[Message::user("hi")], Some(&tools), Some(1000), None, "high", true, true, true, &main);
+    assert_eq!(body["thinking"], json!({"type":"enabled"}));
+    assert_eq!(body["reasoning_effort"], "high");
+    assert_eq!(body["tool_choice"], "auto");
+    let all_tools = body["tools"].as_array().unwrap();
+    assert!(all_tools.iter().any(|t| t["type"] == "deepseek_web_search"));
+    assert!(all_tools.iter().any(|t| t["type"] == "deepseek_read_url"));
+    let func = all_tools.iter().find(|t| t["type"] == "function").unwrap();
+    assert_eq!(func["function"]["strict"], true);
+    assert_eq!(func["function"]["parameters"]["additionalProperties"], false);
+    assert_eq!(func["function"]["parameters"]["required"], json!(["path", "start_line"]));
+    assert_eq!(func["function"]["parameters"]["properties"]["start_line"]["anyOf"][1], json!({"type":"null"}));
+
+    let off_body = build_chat_body_with("deepseek-flash", &[Message::user("hi")], None, None, None, "off", true, true, true, &main);
+    assert_eq!(off_body["thinking"], json!({"type":"disabled"}));
+    assert!(off_body.get("reasoning_effort").is_none());
+
+    let summary_profile = main.clone().summary();
+    let summary_body = build_chat_body_with("deepseek-flash", &[Message::system("s"), Message::user("u")], None, Some(200), None, "", false, false, false, &summary_profile);
+    assert_eq!(summary_body["stream"], false);
+    assert_eq!(summary_body["thinking"], json!({"type":"disabled"}));
+    assert!(summary_body.get("tools").is_none());
+    assert!(summary_body.get("reasoning_effort").is_none());
+
+    // prefix continuation marks the assistant message and routes to the beta endpoint.
+    let base = build_chat_body_with("deepseek-flash", &[Message::user("write a long answer")], None, None, None, "high", true, true, true, &main);
+    let cont = build_prefix_continuation_body(&base, "partial answer", None, true);
+    let last = cont["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["role"], "assistant");
+    assert_eq!(last["content"], "partial answer");
+    assert_eq!(last["prefix"], true);
+    let client = ChatClient::new("deepseek", "https://api.deepseek.com", "k", "deepseek");
+    assert_eq!(client.chat_endpoint(&cont), "https://api.deepseek.com/beta/chat/completions");
+    assert_eq!(client.chat_endpoint(&base), "https://api.deepseek.com/chat/completions");
+    let fallback = build_prefix_continuation_body(&base, "partial answer", None, false);
+    let msgs = fallback["messages"].as_array().unwrap();
+    assert_eq!(msgs.last().unwrap()["role"], "user");
+    assert!(msgs.last().unwrap()["content"].as_str().unwrap().contains("Continue"));
+    assert!(is_capacity_finish("insufficient_system_resource"));
+    assert!(!is_capacity_finish("stop"));
 }

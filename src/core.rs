@@ -475,6 +475,56 @@ impl Default for ContextConfig {
             fold_budget_ratio: 0.32, cache_aware: true, defer_growth: 0.08, preserve_recent_ratio: 0.16 }
     }
 }
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceTier {
+    pub input_hit: f64,
+    pub input_miss: f64,
+    pub output: f64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelPricing {
+    /// USD per 1M input tokens on a cache hit (off-peak by default).
+    pub input_hit: f64,
+    /// USD per 1M input tokens on a cache miss (off-peak by default).
+    pub input_miss: f64,
+    /// USD per 1M output tokens (off-peak by default).
+    pub output: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak: Option<PriceTier>,
+    #[serde(default = "d_usd")] pub currency: String,
+}
+fn d_usd() -> String { "USD".into() }
+impl ModelPricing {
+    pub fn tier(&self, peak: bool) -> PriceTier {
+        if peak {
+            if let Some(p) = &self.peak { return p.clone(); }
+        }
+        PriceTier { input_hit: self.input_hit, input_miss: self.input_miss, output: self.output }
+    }
+}
+pub fn builtin_model_pricing(model_id: &str) -> Option<ModelPricing> {
+    match model_id.rsplit_once('/').map(|(_, m)| m).unwrap_or(model_id) {
+        "deepseek-flash" | "deepseek-v4.1-flash" => Some(ModelPricing {
+            input_hit: 0.003, input_miss: 0.15, output: 0.60,
+            peak: Some(PriceTier { input_hit: 0.006, input_miss: 0.30, output: 1.20 }),
+            currency: "USD".into(),
+        }),
+        "deepseek-v4-pro" => Some(ModelPricing {
+            input_hit: 0.022, input_miss: 0.66, output: 1.98,
+            peak: Some(PriceTier { input_hit: 0.044, input_miss: 1.32, output: 3.96 }),
+            currency: "USD".into(),
+        }),
+        _ => None,
+    }
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PricingConfig {
+    #[serde(default)] pub models: BTreeMap<String, ModelPricing>,
+}
+impl PricingConfig { pub fn is_empty(&self) -> bool { self.models.is_empty() } }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderRuntimeConfig {
@@ -510,9 +560,13 @@ fn d_auto_turns() -> usize { 12 }
 impl Default for GoalsConfig { fn default() -> Self { Self { max_auto_turns: 12, default_token_budget: 0 } } }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SubagentsConfig { #[serde(default = "d_one")] pub max_depth: usize }
+pub struct SubagentsConfig {
+    #[serde(default = "d_one")] pub max_depth: usize,
+    #[serde(default = "d_non_thinking_roles")] pub non_thinking_roles: Vec<String>,
+}
 fn d_one() -> usize { 1 }
-impl Default for SubagentsConfig { fn default() -> Self { Self { max_depth: 1 } } }
+fn d_non_thinking_roles() -> Vec<String> { vec!["explorer".into(), "reviewer".into()] }
+impl Default for SubagentsConfig { fn default() -> Self { Self { max_depth: 1, non_thinking_roles: d_non_thinking_roles() } } }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CacheConfig { #[serde(default = "d_true")] pub summaries: bool, #[serde(default = "d_max_entries")] pub max_entries: usize, #[serde(default = "d_ttl")] pub ttl_days: u64 }
@@ -584,6 +638,7 @@ pub struct Config {
     #[serde(default)] pub mcp: McpConfig,
     #[serde(default)] pub extensions: ExtensionsConfig,
     #[serde(default)] pub multimodal: MultimodalConfig,
+    #[serde(default, skip_serializing_if = "PricingConfig::is_empty")] pub pricing: PricingConfig,
     #[serde(default)] pub models: BTreeMap<String, Value>,
     #[serde(default = "d_schema")] pub schema: u32,
     #[serde(flatten)] pub extra: BTreeMap<String, Value>,
@@ -597,7 +652,7 @@ impl Default for Config {
             provider_runtime: ProviderRuntimeConfig::default(), sandbox: SandboxConfig::default(), approval: ApprovalConfig::default(),
             exec: ExecConfig::default(), goals: GoalsConfig::default(), subagents: SubagentsConfig::default(), cache: CacheConfig::default(),
             tui: TuiConfig::default(), mcp: McpConfig::default(), extensions: ExtensionsConfig::default(), multimodal: MultimodalConfig::default(),
-            models: BTreeMap::new(), schema: CONFIG_SCHEMA, extra: BTreeMap::new() }
+            pricing: PricingConfig::default(), models: BTreeMap::new(), schema: CONFIG_SCHEMA, extra: BTreeMap::new() }
     }
 }
 
@@ -905,37 +960,89 @@ pub struct ModelInfo {
     #[serde(rename = "defaultEffort")] pub default_effort: String,
     pub efforts: Vec<String>,
     pub note: String,
+    #[serde(default)] pub vision: bool,
+    #[serde(rename = "supportsThinkingToggle", default)] pub supports_thinking_toggle: bool,
+    #[serde(rename = "thinkingDefault", default)] pub thinking_default: bool,
+    #[serde(rename = "reasoningEcho", default = "d_reasoning_echo")] pub reasoning_echo: String,
+    #[serde(rename = "supportsToolChoice", default = "d_true")] pub supports_tool_choice: bool,
+    #[serde(rename = "supportsStrictTools", default)] pub supports_strict_tools: bool,
+    #[serde(rename = "supportsServerTools", default)] pub supports_server_tools: bool,
+    #[serde(rename = "supportsPrefixContinuation", default)] pub supports_prefix_continuation: bool,
+    #[serde(default)] pub deprecated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub pricing: Option<ModelPricing>,
 }
+fn d_reasoning_echo() -> String { "current-turn".into() }
 impl ModelInfo {
     pub fn to_json(&self) -> Value { serde_json::to_value(self).unwrap() }
 }
 pub fn infer_model_info(provider: &str, model_id: &str, cfg: Option<&Config>) -> ModelInfo {
     let clean = model_id.rsplit_once('/').map(|(_, m)| m).unwrap_or(model_id).to_string();
-    let known = match clean.as_str() {
-        "deepseek-flash" => Some(("DeepSeek Flash", 1_000_000u64, 65_536u64, true, true, "max", vec!["low", "high", "max"], "Fast DeepSeek V4-class model with 1M context")),
-        "deepseek-v4.1-flash" => Some(("DeepSeek V4.1 Flash", 1_000_000, 65_536, true, true, "max", vec!["low", "high", "max"], "DeepSeek V4.1 Flash")),
-        "deepseek-v4-pro" => Some(("DeepSeek V4 Pro", 1_000_000, 65_536, true, true, "max", vec!["low", "high", "max"], "DeepSeek V4 Pro for the hardest tasks")),
-        "deepseek-chat" => Some(("DeepSeek Chat", 131_072, 8_192, false, false, "off", vec!["off"], "Non-thinking DeepSeek Chat")),
-        "deepseek-reasoner" => Some(("DeepSeek Reasoner", 131_072, 65_536, true, false, "high", vec!["high"], "DeepSeek Reasoner")),
-        "claude-sonnet-4-5" => Some(("Claude Sonnet 4.5", 200_000, 64_000, true, false, "high", vec!["low", "high"], "Anthropic Claude model")),
-        "gemini-2.5-pro" => Some(("Gemini 2.5 Pro", 1_048_576, 65_536, true, false, "high", vec!["low", "high"], "Google Gemini 2.5 Pro")),
-        "gemini-2.5-flash" => Some(("Gemini 2.5 Flash", 1_048_576, 65_536, true, false, "high", vec!["low", "high"], "Google Gemini 2.5 Flash")),
-        _ => None,
+    let ds_v4 = |id: &str, label: &str, max_output: u64, vision: bool, note: &str, deprecated: bool| ModelInfo {
+        id: id.into(), label: label.into(), provider: provider.into(), context_window: 1_000_000, max_output,
+        reasoning: true, supports_effort: true, default_effort: "max".into(),
+        efforts: vec!["low".into(), "high".into(), "max".into(), "off".into()],
+        note: note.into(), vision,
+        supports_thinking_toggle: true, thinking_default: true, reasoning_echo: "tool-request".into(),
+        supports_tool_choice: true, supports_strict_tools: true, supports_server_tools: true,
+        supports_prefix_continuation: true, deprecated, pricing: builtin_model_pricing(id),
     };
-    let mut info = if let Some((label, cw, mo, reasoning, supports, def, efforts, note)) = known {
-        ModelInfo { id: clean.clone(), label: label.into(), provider: provider.into(), context_window: cw, max_output: mo, reasoning, supports_effort: supports, default_effort: def.into(), efforts: efforts.into_iter().map(String::from).collect(), note: note.into() }
-    } else {
-        let lower = clean.to_lowercase();
-        let is_ds = lower.contains("deepseek");
-        let looks_v4 = is_ds && (lower.contains("v4") || lower.contains("flash"));
-        let is_claude = lower.contains("claude"); let is_gemini = lower.contains("gemini");
-        let reasoning = if is_ds { !lower.contains("chat") } else { is_claude || is_gemini };
-        let cw = if is_claude { 200_000 } else if is_gemini { 1_048_576 } else if looks_v4 { 1_000_000 } else { 131_072 };
-        let mo = if is_claude { 64_000 } else if is_gemini { 65_536 } else if looks_v4 { 65_536 } else { 16_384 };
-        let supports = is_ds && looks_v4;
-        let efforts = if reasoning { if supports { vec!["low", "high", "max"] } else { vec!["high"] } } else { vec!["off"] };
-        let def = if reasoning { if supports { "max" } else { "high" } } else { "off" };
-        ModelInfo { id: clean.clone(), label: clean.clone(), provider: provider.into(), context_window: cw, max_output: mo, reasoning, supports_effort: supports, default_effort: def.into(), efforts: efforts.into_iter().map(String::from).collect(), note: "Unlisted model: using conservative defaults; override contextWindow in config if needed".into() }
+    let legacy = |id: &str, label: &str, max_output: u64, reasoning: bool, efforts: Vec<&str>, def: &str, note: &str, echo: &str| ModelInfo {
+        id: id.into(), label: label.into(), provider: provider.into(), context_window: 131_072, max_output,
+        reasoning, supports_effort: false, default_effort: def.into(),
+        efforts: efforts.into_iter().map(String::from).collect(), note: note.into(), vision: false,
+        supports_thinking_toggle: false, thinking_default: reasoning, reasoning_echo: echo.into(),
+        supports_tool_choice: true, supports_strict_tools: false, supports_server_tools: false,
+        supports_prefix_continuation: false, deprecated: true, pricing: builtin_model_pricing(id),
+    };
+    let mut info = match clean.as_str() {
+        "deepseek-flash" => ds_v4(&clean, "DeepSeek Flash", 384_000, true, "DeepSeek V4.1 Flash with native web search, URL reading and thinking toggle", false),
+        "deepseek-v4.1-flash" => ds_v4(&clean, "DeepSeek V4.1 Flash", 384_000, true, "DeepSeek V4.1 Flash with native web tools and thinking toggle", false),
+        "deepseek-v4-pro" => ds_v4(&clean, "DeepSeek V4 Pro", 384_000, false, "DeepSeek V4 Pro for the hardest tasks", false),
+        "deepseek-chat" => legacy(&clean, "DeepSeek Chat", 8_192, false, vec!["off"], "off", "Legacy non-thinking alias; prefer deepseek-flash", "never"),
+        "deepseek-reasoner" => legacy(&clean, "DeepSeek Reasoner", 65_536, true, vec!["high"], "high", "Legacy thinking alias; prefer deepseek-flash or deepseek-v4-pro", "never"),
+        "claude-sonnet-4-5" => ModelInfo {
+            id: clean.clone(), label: "Claude Sonnet 4.5".into(), provider: provider.into(), context_window: 200_000, max_output: 64_000,
+            reasoning: true, supports_effort: false, default_effort: "high".into(), efforts: vec!["low".into(), "high".into()],
+            note: "Anthropic Claude model".into(), vision: true, supports_thinking_toggle: false, thinking_default: true,
+            reasoning_echo: "current-turn".into(), supports_tool_choice: true, supports_strict_tools: false,
+            supports_server_tools: false, supports_prefix_continuation: false, deprecated: false, pricing: builtin_model_pricing(&clean),
+        },
+        "gemini-2.5-pro" | "gemini-2.5-flash" => {
+            let flash = clean.ends_with("flash");
+            ModelInfo {
+                id: clean.clone(), label: if flash { "Gemini 2.5 Flash" } else { "Gemini 2.5 Pro" }.into(), provider: provider.into(),
+                context_window: 1_048_576, max_output: 65_536, reasoning: true, supports_effort: false, default_effort: "high".into(),
+                efforts: vec!["low".into(), "high".into()], note: "Google Gemini 2.5 model".into(), vision: true,
+                supports_thinking_toggle: false, thinking_default: true, reasoning_echo: "current-turn".into(),
+                supports_tool_choice: true, supports_strict_tools: false, supports_server_tools: false,
+                supports_prefix_continuation: false, deprecated: false, pricing: builtin_model_pricing(&clean),
+            }
+        }
+        _ => {
+            let lower = clean.to_lowercase();
+            let is_ds = lower.contains("deepseek");
+            let looks_v4 = is_ds && (lower.contains("v4") || lower.contains("flash"));
+            let is_claude = lower.contains("claude"); let is_gemini = lower.contains("gemini");
+            if looks_v4 {
+                ds_v4(&clean, &clean, 384_000, lower.contains("flash") && !lower.contains("pro"), "Unlisted DeepSeek V4-class model: using DeepSeek V4 capabilities; override in config if needed", false)
+            } else {
+                let reasoning = if is_ds { !lower.contains("chat") } else { is_claude || is_gemini };
+                let cw = if is_claude { 200_000 } else if is_gemini { 1_048_576 } else if is_ds { 1_000_000 } else { 131_072 };
+                let mo = if is_claude { 64_000 } else if is_gemini { 65_536 } else if is_ds { 384_000 } else { 16_384 };
+                let supports = is_ds && lower.contains("pro");
+                let efforts = if reasoning { if supports { vec!["low", "high", "max", "off"] } else { vec!["high"] } } else { vec!["off"] };
+                let def = if reasoning { if supports { "max" } else { "high" } } else { "off" };
+                ModelInfo {
+                    id: clean.clone(), label: clean.clone(), provider: provider.into(), context_window: cw, max_output: mo,
+                    reasoning, supports_effort: supports, default_effort: def.into(), efforts: efforts.into_iter().map(String::from).collect(),
+                    note: "Unlisted model: using conservative defaults; override contextWindow or capabilities in config if needed".into(),
+                    vision: false, supports_thinking_toggle: false, thinking_default: reasoning,
+                    reasoning_echo: if is_ds && !lower.contains("chat") { "tool-request".into() } else { "current-turn".into() },
+                    supports_tool_choice: true, supports_strict_tools: false, supports_server_tools: false,
+                    supports_prefix_continuation: false, deprecated: false, pricing: builtin_model_pricing(&clean),
+                }
+            }
+        }
     };
     if let Some(cfg) = cfg {
         let mut layers: Vec<Value> = Vec::new();
@@ -950,7 +1057,18 @@ pub fn infer_model_info(provider: &str, model_id: &str, cfg: Option<&Config>) ->
             if let Some(v) = layer.get("defaultEffort").and_then(Value::as_str) { info.default_effort = v.into(); }
             if let Some(arr) = layer.get("efforts").and_then(Value::as_array) { if !arr.is_empty() { info.efforts = arr.iter().filter_map(Value::as_str).map(String::from).collect(); } }
             if let Some(v) = layer.get("label").and_then(Value::as_str) { info.label = v.into(); }
+            if let Some(v) = layer.get("vision").and_then(Value::as_bool) { info.vision = v; }
+            if let Some(v) = layer.get("supportsThinkingToggle").and_then(Value::as_bool) { info.supports_thinking_toggle = v; }
+            if let Some(v) = layer.get("thinkingDefault").and_then(Value::as_bool) { info.thinking_default = v; }
+            if let Some(v) = layer.get("reasoningEcho").and_then(Value::as_str) { info.reasoning_echo = v.to_string(); }
+            if let Some(v) = layer.get("supportsToolChoice").and_then(Value::as_bool) { info.supports_tool_choice = v; }
+            if let Some(v) = layer.get("supportsStrictTools").and_then(Value::as_bool) { info.supports_strict_tools = v; }
+            if let Some(v) = layer.get("supportsServerTools").and_then(Value::as_bool) { info.supports_server_tools = v; }
+            if let Some(v) = layer.get("supportsPrefixContinuation").and_then(Value::as_bool) { info.supports_prefix_continuation = v; }
+            if let Some(v) = layer.get("deprecated").and_then(Value::as_bool) { info.deprecated = v; }
+            if let Some(v) = layer.get("pricing").and_then(|p| serde_json::from_value::<ModelPricing>(p.clone()).ok()) { info.pricing = Some(v); }
         }
+        if let Some(p) = cfg.pricing.models.get(&clean).or_else(|| cfg.pricing.models.get(model_id)) { info.pricing = Some(p.clone()); }
     }
     if !info.reasoning { info.default_effort = "off".into(); }
     if !info.efforts.contains(&info.default_effort) { info.default_effort = info.efforts.last().cloned().unwrap_or_else(|| "off".into()); }

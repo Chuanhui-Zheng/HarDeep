@@ -1,0 +1,348 @@
+use hardeep::core::*;
+use hardeep::host::*;
+use hardeep::provider::*;
+use serde_json::{json, Value};
+use std::fs;
+use std::sync::{Arc, Mutex};
+use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+#[derive(Clone, Debug)]
+struct Seen { url: String, body: Option<Value> }
+struct Server { base: String, seen: Arc<Mutex<Vec<Seen>>> }
+
+type Handler = Arc<dyn Fn(&str, &Value) -> (String, String) + Send + Sync>;
+
+async fn start_server(handler: Handler) -> Server {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen: Arc<Mutex<Vec<Seen>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_clone = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else { break; };
+            let seen = seen_clone.clone();
+            let handler = handler.clone();
+            tokio::spawn(async move {
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 8192];
+                loop {
+                    match stream.read(&mut buf).await {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            raw.extend_from_slice(&buf[..n]);
+                            if let Some(hdr_end) = find_bytes(&raw, b"\r\n\r\n") {
+                                let headers_text = String::from_utf8_lossy(&raw[..hdr_end]).to_string();
+                                let mut content_length = 0usize;
+                                for line in headers_text.lines().skip(1) {
+                                    if let Some((k, v)) = line.split_once(':') {
+                                        if k.eq_ignore_ascii_case("content-length") { content_length = v.trim().parse().unwrap_or(0); }
+                                    }
+                                }
+                                if raw.len() >= hdr_end + 4 + content_length { break; }
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let Some(hdr_end) = find_bytes(&raw, b"\r\n\r\n") else { return; };
+                let head = String::from_utf8_lossy(&raw[..hdr_end]).to_string();
+                let mut lines = head.lines();
+                let req_line = lines.next().unwrap_or("");
+                let mut parts = req_line.split_whitespace();
+                let _method = parts.next().unwrap_or("");
+                let url = parts.next().unwrap_or("").to_string();
+                let body_raw = raw.get(hdr_end + 4..).unwrap_or(&[]);
+                let body: Option<Value> = serde_json::from_slice(body_raw).ok();
+                seen.lock().unwrap().push(Seen { url: url.clone(), body: body.clone() });
+                let (content_type, response_body) = handler(&url, body.as_ref().unwrap_or(&json!({})));
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    response_body.len(), response_body
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+                let _ = stream.flush().await;
+            });
+        }
+    });
+    Server { base: format!("http://127.0.0.1:{}", addr.port()), seen }
+}
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+fn sse(events: Vec<Value>) -> (String, String) {
+    let mut body = events.iter().map(|v| format!("data: {v}\n\n")).collect::<String>();
+    body.push_str("data: [DONE]\n\n");
+    ("text/event-stream".into(), body)
+}
+fn json_resp(v: Value) -> (String, String) { ("application/json".into(), v.to_string()) }
+fn write_json(path: &std::path::Path, value: &Value) {
+    if let Some(p) = path.parent() { fs::create_dir_all(p).unwrap(); }
+    fs::write(path, serde_json::to_string_pretty(value).unwrap()).unwrap();
+}
+async fn deepseek_host(server: &Server, extra_config: Value, files: &[(&str, &str)]) -> (Arc<Host>, TempDir, TempDir) {
+    let home = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    for (rel, content) in files {
+        let p = cwd.path().join(rel);
+        if let Some(parent) = p.parent() { fs::create_dir_all(parent).unwrap(); }
+        fs::write(p, content).unwrap();
+    }
+    let mut cfg = json!({
+        "provider": "deepseek",
+        "model": "deepseek-flash",
+        "providers": {
+            "deepseek": {
+                "kind": "deepseek",
+                "baseUrl": format!("{}/deepseek", server.base),
+                "models": ["deepseek-flash"],
+                "enabled": true
+            }
+        }
+    });
+    deep_merge(&mut cfg, &extra_config);
+    write_json(&home.path().join("config.json"), &cfg);
+    write_json(&home.path().join("auth.json"), &json!({"providers":{"deepseek":{"apiKey":"sk-deepseek-test"}}}));
+    let host = Host::create(HostOptions {
+        cwd: Some(cwd.path().to_path_buf()), home: Some(home.path().to_path_buf()),
+        trusted: Some(true), ..Default::default()
+    }).await.unwrap();
+    (host, home, cwd)
+}
+
+#[tokio::test]
+async fn deepseek_length_continuation_uses_prefix_beta_and_records_real_cost() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let calls2 = calls.clone();
+    let server = start_server(Arc::new(move |_url, body| {
+        let mut n = calls2.lock().unwrap();
+        *n += 1;
+        let is_continuation = body["messages"].as_array().map(|a| a.iter().any(|m| m["role"] == "assistant" && m["prefix"] == true)).unwrap_or(false);
+        if is_continuation {
+            sse(vec![
+                json!({"choices":[{"delta":{"content":" world"}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":5,"prompt_cache_hit_tokens":800,"prompt_cache_miss_tokens":200}}),
+            ])
+        } else {
+            sse(vec![
+                json!({"choices":[{"delta":{"content":"Hello"}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":1000,"completion_tokens":10,"prompt_cache_hit_tokens":0,"prompt_cache_miss_tokens":1000}}),
+            ])
+        }
+    })).await;
+    let (host, _home, _cwd) = deepseek_host(&server, json!({"providerRuntime":{"maxRetries":0,"baseDelayMs":1,"maxDelayMs":5}}), &[]).await;
+    let rt = host.new_session(None).await.unwrap();
+    let result = { let mut r = rt.lock().await; r.send_message("say hello", vec![], None).await.unwrap() };
+    assert_eq!(result.status, "completed");
+    assert_eq!(result.text, "Hello world");
+    let usage = result.usage.unwrap();
+    assert_eq!(usage.input_tokens, 2000);
+    assert_eq!(usage.cached_tokens, 800);
+    assert_eq!(usage.cache_miss_tokens, 1200);
+    assert_eq!(usage.output_tokens, 15);
+    let reqs = server.seen.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0].url, "/deepseek/chat/completions");
+    assert_eq!(reqs[1].url, "/deepseek/beta/chat/completions");
+    let first = reqs[0].body.as_ref().unwrap();
+    assert_eq!(first["model"], "deepseek-flash");
+    assert_eq!(first["thinking"], json!({"type":"enabled"}));
+    assert_eq!(first["reasoning_effort"], "max");
+    assert_eq!(first["tool_choice"], "auto");
+    let second = reqs[1].body.as_ref().unwrap();
+    let last = second["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["role"], "assistant");
+    assert_eq!(last["content"], "Hello");
+    assert_eq!(last["prefix"], true);
+    let events = host.events();
+    assert!(events.iter().any(|e| e["type"] == "provider_continue" && e["prefix"] == true));
+    let assistant = events.iter().find(|e| e["type"] == "assistant_message").unwrap();
+    assert!(assistant["cost"]["totalUsd"].as_f64().unwrap() > 0.0);
+    assert!(assistant["cost"]["period"].as_str().unwrap() == "peak" || assistant["cost"]["period"].as_str().unwrap() == "off-peak");
+    let end = events.iter().find(|e| e["type"] == "turn_end").unwrap();
+    assert_eq!(end["status"], "completed");
+    assert!(end["costUsd"].as_f64().unwrap() > 0.0);
+    let meta = rt.lock().await.meta.clone();
+    let totals = meta.extra.get("totals").unwrap();
+    assert!(totals["costUsd"].as_f64().unwrap() > 0.0);
+    assert_eq!(totals["cachedTokens"], 800);
+    let last_req = meta.extra.get("lastRequestUsage").unwrap();
+    assert!(last_req["costUsd"].as_f64().unwrap() > 0.0);
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn deepseek_capacity_before_output_retries_then_reports_incomplete() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let calls2 = calls.clone();
+    let server = start_server(Arc::new(move |_url, _body| {
+        let mut n = calls2.lock().unwrap();
+        *n += 1;
+        if *n == 1 {
+            sse(vec![json!({"choices":[{"delta":{},"finish_reason":"insufficient_system_resource"}]})])
+        } else {
+            sse(vec![
+                json!({"choices":[{"delta":{"content":"recovered"}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2}}),
+            ])
+        }
+    })).await;
+    let (host, _home, _cwd) = deepseek_host(&server, json!({"providerRuntime":{"maxRetries":2,"baseDelayMs":1,"maxDelayMs":5}}), &[]).await;
+    let rt = host.new_session(None).await.unwrap();
+    let result = { let mut r = rt.lock().await; r.send_message("hi", vec![], None).await.unwrap() };
+    assert_eq!(result.status, "completed");
+    assert_eq!(result.text, "recovered");
+    let reqs = server.seen.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 2);
+    assert!(!reqs[1].body.as_ref().unwrap()["messages"].as_array().unwrap().iter().any(|m| m["prefix"] == true));
+    assert!(host.events().iter().any(|e| e["type"] == "provider_retry" && e["purpose"] == "chat-capacity"));
+    host.shutdown().await;
+
+    // Always unavailable and empty: retries exhaust and the turn is not marked completed.
+    let server2 = start_server(Arc::new(|_url, _body| {
+        sse(vec![json!({"choices":[{"delta":{},"finish_reason":"insufficient_system_resource"}]})])
+    })).await;
+    let (host2, _home2, _cwd2) = deepseek_host(&server2, json!({"providerRuntime":{"maxRetries":1,"baseDelayMs":1,"maxDelayMs":5}}), &[]).await;
+    let rt2 = host2.new_session(None).await.unwrap();
+    let result2 = { let mut r = rt2.lock().await; r.send_message("hi", vec![], None).await.unwrap() };
+    assert_eq!(result2.status, "incomplete");
+    assert!(result2.error.unwrap_or_default().contains("insufficient_system_resource"));
+    assert_eq!(server2.seen.lock().unwrap().len(), 2);
+    host2.shutdown().await;
+}
+
+#[tokio::test]
+async fn deepseek_tool_loop_echoes_reasoning_content_for_tools_requests() {
+    let server = start_server(Arc::new(|_url, body| {
+        let has_tool_result = body["messages"].as_array().map(|a| a.iter().any(|m| m["role"] == "tool")).unwrap_or(false);
+        if !has_tool_result {
+            sse(vec![
+                json!({"choices":[{"delta":{"reasoning_content":"I should read the note first."}}]}),
+                json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_read","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"note.txt\"}"}}]}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":40,"completion_tokens":12}}),
+            ])
+        } else {
+            sse(vec![
+                json!({"choices":[{"delta":{"content":"done"}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":60,"completion_tokens":3}}),
+            ])
+        }
+    })).await;
+    let (host, _home, _cwd) = deepseek_host(&server, json!({}), &[("note.txt", "hello from note")]).await;
+    let rt = host.new_session(None).await.unwrap();
+    let result = { let mut r = rt.lock().await; r.send_message("read note", vec![], None).await.unwrap() };
+    assert_eq!(result.status, "completed");
+    assert_eq!(result.text, "done");
+    let reqs = server.seen.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 2);
+    let second = reqs[1].body.as_ref().unwrap();
+    let assistant = second["messages"].as_array().unwrap().iter().find(|m| m["role"] == "assistant" && m.get("tool_calls").is_some()).unwrap();
+    assert_eq!(assistant["reasoning_content"], "I should read the note first.");
+    assert_eq!(second["thinking"], json!({"type":"enabled"}));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn deepseek_summary_fold_disables_thinking_and_keeps_same_model() {
+    let server = start_server(Arc::new(|_url, body| {
+        if body["stream"] == false {
+            json_resp(json!({
+                "choices":[{"message":{"role":"assistant","content":"Objective: condensed summary of the investigation with files and next step."},"finish_reason":"stop"}],
+                "usage":{"prompt_tokens":200,"completion_tokens":20,"prompt_cache_hit_tokens":0,"prompt_cache_miss_tokens":200}
+            }))
+        } else {
+            sse(vec![
+                json!({"choices":[{"delta":{"content":"ok"}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":1}}),
+            ])
+        }
+    })).await;
+    let extra = json!({
+        "provider": "deepseek",
+        "providers": {"deepseek": {"modelMeta": {"deepseek-flash": {"contextWindow": 4000, "maxOutput": 500}}}},
+        "context": {"compactAt": 0.68, "criticalAt": 0.86, "target": 0.32, "foldMinMessages": 4, "summaryMaxTokens": 220}
+    });
+    let (host, _home, _cwd) = deepseek_host(&server, extra, &[]).await;
+    let rt = host.new_session(None).await.unwrap();
+    {
+        let mut r = rt.lock().await;
+        for i in 0..8 {
+            let label = if i % 2 == 0 { "user" } else { "assistant" };
+            let text = format!("Turn {i}: {}", "investigate the failing boundary check and record the relevant file paths and decisions. ".repeat(12));
+            host.store.append_message(&mut r.session, Message::new(label, json!(text)), Some("turn_fold")).unwrap();
+            r.meta = r.session.meta.clone();
+        }
+    }
+    let ledger = host.compact(&rt).await.unwrap();
+    assert!(ledger.compacted, "expected compaction to fold messages");
+    let reqs = server.seen.lock().unwrap().clone();
+    assert!(!reqs.is_empty(), "summary request should reach the provider");
+    let summary = reqs.iter().find(|r| r.body.as_ref().and_then(|b| b.get("stream")).and_then(Value::as_bool) == Some(false)).expect("summary completion request");
+    let body = summary.body.as_ref().unwrap();
+    assert_eq!(body["model"], "deepseek-flash");
+    assert_eq!(body["thinking"], json!({"type":"disabled"}));
+    assert!(body.get("tools").is_none());
+    assert!(body.get("reasoning_effort").is_none());
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn deepseek_strict_tools_and_native_server_tools_route_to_beta() {
+    let server = start_server(Arc::new(|_url, _body| {
+        sse(vec![
+            json!({"choices":[{"delta":{"content":"ok"}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":1}}),
+        ])
+    })).await;
+    let extra = json!({
+        "providers": {"deepseek": {"strictTools": true, "deepseekServerTools": true}}
+    });
+    let (host, _home, _cwd) = deepseek_host(&server, extra, &[]).await;
+    let rt = host.new_session(None).await.unwrap();
+    let result = { let mut r = rt.lock().await; r.send_message("search", vec![], None).await.unwrap() };
+    assert_eq!(result.status, "completed");
+    let reqs = server.seen.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].url, "/deepseek/beta/chat/completions");
+    let body = reqs[0].body.as_ref().unwrap();
+    let tools = body["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|t| t["type"] == "deepseek_web_search"));
+    assert!(tools.iter().any(|t| t["type"] == "deepseek_read_url"));
+    let func = tools.iter().find(|t| t["type"] == "function").unwrap();
+    assert_eq!(func["function"]["strict"], true);
+    let params = &func["function"]["parameters"];
+    assert_eq!(params["additionalProperties"], false);
+    let props = params["properties"].as_object().unwrap();
+    let required: Vec<String> = params["required"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+    for key in props.keys() { assert!(required.contains(key), "strict schema must require {key}"); }
+    assert_eq!(body["thinking"], json!({"type":"enabled"}));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn deepseek_explorer_subagent_uses_non_thinking_route() {
+    let server = start_server(Arc::new(|_url, body| {
+        let has_tool_result = body["messages"].as_array().map(|a| a.iter().any(|m| m["role"] == "tool")).unwrap_or(false);
+        if !has_tool_result {
+            sse(vec![
+                json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_list","type":"function","function":{"name":"list_dir","arguments":"{}"}}]}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":20,"completion_tokens":5}}),
+            ])
+        } else {
+            sse(vec![
+                json!({"choices":[{"delta":{"content":"subagent finished"}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":3}}),
+            ])
+        }
+    })).await;
+    let (host, _home, _cwd) = deepseek_host(&server, json!({}), &[]).await;
+    let out = host.run_subagent(None, "inspect the workspace", "explorer", None, "auto-edit", "all", 0).await.unwrap();
+    assert_eq!(out, "subagent finished");
+    let reqs = server.seen.lock().unwrap().clone();
+    assert!(reqs.len() >= 2);
+    let body = reqs[0].body.as_ref().unwrap();
+    assert_eq!(body["thinking"], json!({"type":"disabled"}));
+    assert!(body.get("reasoning_effort").is_none());
+    host.shutdown().await;
+}

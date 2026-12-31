@@ -7,7 +7,10 @@ messages and a ledger without mutating the stored transcript.
 
 1. **Spine**: system prompt/memory/tools are frozen at session creation.
 2. **Reasoning burn**: `reasoning_content` on assistant messages before the
-   last user message is removed from the outbound copy.
+   last user message is removed from the outbound copy. DeepSeek V4 models set
+   `reasoningEcho: "tool-request"`, which preserves every historical assistant
+   reasoning block whenever the request carries tools (DeepSeek requires it) and
+   drops it on tool-free requests. Legacy DeepSeek aliases use `never`.
 3. **Duplicate collapse**: tool content ≥ `duplicateChars` (160) is hashed
    (SHA-256); a repeat becomes a pointer to the first index + `ev_` id.
 4. **Evidence capsule**: tool content > `capsuleChars` (2,600) is replaced by a
@@ -15,9 +18,13 @@ messages and a ledger without mutating the stored transcript.
    the evidence vault (`EvidenceStore`) and retrieved with `evidence_recall`
    (page or regex search).
 5. **Warm-prefix hold**: compute ratio against usable input. At `compactAt`
-   (0.68) a cold cache folds; with previous cache hit ≥ 0.35 hold to
-   `compactAt + deferGrowth` (0.76), capped by `criticalAt` (0.86), then fold to
-   `target` (0.32). If the provider does not report cache usage, hold is off.
+   (0.68) a cold cache folds; when the previous request's cache hit is at or
+   above the break-even threshold, hold up to `compactAt + deferGrowth` (0.76),
+   capped by `criticalAt` (0.86), then fold to `target` (0.32). The threshold
+   is 0.35 for models without known pricing; for DeepSeek models it is computed
+   from the model's cache-hit/miss/output prices, summary output budget and
+   context window (`foldBreakevenHit` in the ledger). If the provider does not
+   report cache usage, hold is off.
 6. **Append-only chronicle fold**: fold a balanced prefix into a chronicle.
    Earlier chronicles remain unchanged in front of the new one. Summary calls
    are content-addressed via `make_summary_cache_key` (model + prompt version +
@@ -25,9 +32,12 @@ messages and a ledger without mutating the stored transcript.
    `extractive_fold`. Rare meta consolidation merges chronicles when fold budget
    (`foldBudgetRatio` 0.32 or `maxFolds` 24) is exceeded.
 7. **Ledger**: exposes used/raw tokens, breakdown, counts, savings, folds,
-   summary cache stats, waterfall thresholds, watermark, cache hit rate and
-   cumulative totals for `/context`, `context --json`, the TUI bottom status
-   bar (`ctx [████▒▒▒▒] 50.0%`) and transcript notices.
+   summary cache stats, waterfall thresholds, watermark, cache hit rate,
+   `foldBreakevenHit`, prefix hashes and cumulative totals for `/context`,
+   `context --json`, the TUI bottom status bar (`ctx [████▒▒▒▒] 50.0%`) and
+   transcript notices. When pricing is known it also records
+   `lastRequestCostUsd`, `lastCacheSavedUsd` and `pricingPeriod` from the real
+   usage and peak/off-peak tier (`src/provider.rs`).
 
 ## Defaults (`src/core.rs`)
 

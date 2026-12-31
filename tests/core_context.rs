@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tempfile::TempDir;
 
 fn info() -> ModelInfo {
-    ModelInfo { id: "deepseek-test".into(), label: "test".into(), provider: "test".into(), context_window: 4000, max_output: 800, reasoning: true, supports_effort: true, default_effort: "high".into(), efforts: vec!["low".into(), "high".into()], note: String::new() }
+    ModelInfo { id: "deepseek-test".into(), label: "test".into(), provider: "test".into(), context_window: 4000, max_output: 800, reasoning: true, supports_effort: true, default_effort: "high".into(), efforts: vec!["low".into(), "high".into()], note: String::new(), vision: false, supports_thinking_toggle: false, thinking_default: true, reasoning_echo: "current-turn".into(), supports_tool_choice: true, supports_strict_tools: false, supports_server_tools: false, supports_prefix_continuation: false, deprecated: false, pricing: None }
 }
 fn test_cfg(custom: impl FnOnce(&mut ContextConfig)) -> ContextConfig {
     let mut c = ContextConfig { compact_at: 0.5, critical_at: 0.8, target: 0.35, capsule_chars: 800, duplicate_chars: 100, fold_min_messages: 3, fold_max_chars: 6000, summary_max_tokens: 220, ..Default::default() };
@@ -317,4 +317,62 @@ fn core_helpers_glob_and_errors() {
     let cleaned = normalize_config(&json!({"provider":"gone","model":"x","providers":{"kept":{"kind":"gemini","baseUrl":"https://generativelanguage.googleapis.com","models":["gemini-2.5-pro"]}}}));
     assert_eq!(cleaned.provider, "kept");
     assert_eq!(cleaned.model, "gemini-2.5-pro");
+}
+
+fn priced_info(echo: &str) -> ModelInfo {
+    let mut i = info();
+    i.id = "deepseek-flash".into();
+    i.context_window = 1_000_000;
+    i.max_output = 384_000;
+    i.reasoning_echo = echo.into();
+    i.pricing = builtin_model_pricing("deepseek-flash");
+    i
+}
+
+#[test]
+fn reasoning_echo_policy_respects_deepseek_tool_requirement() {
+    let messages = vec![
+        Message::user("first"),
+        Message { role: "assistant".into(), content: json!("old answer"), reasoning_content: Some("OLD-MUST-KEEP-WITH-TOOLS".into()), tool_calls: None, tool_call_id: None, name: None },
+        Message::user("second"),
+        Message { role: "assistant".into(), content: json!("new answer"), reasoning_content: Some("RECENT".into()), tool_calls: None, tool_call_id: None, name: None },
+    ];
+    let tools = vec![json!({"type":"function","function":{"name":"read_file","parameters":{"type":"object"}}})];
+    let mut tool_engine = ContextEngine::new(priced_info("tool-request"), test_cfg(|_| {}), None, None, EvidenceStore::new(None), None);
+    let assembled = tool_engine.build_provider_messages("sys", &messages, &tools);
+    let assistant: Vec<&Message> = assembled.messages.iter().filter(|m| m.role == "assistant").collect();
+    assert_eq!(assistant[0].reasoning_content.as_deref(), Some("OLD-MUST-KEEP-WITH-TOOLS"));
+    assert_eq!(assistant[1].reasoning_content.as_deref(), Some("RECENT"));
+    assert_eq!(assembled.ledger.counts.reasoning_messages_dropped, 0);
+
+    let mut plain_engine = ContextEngine::new(priced_info("tool-request"), test_cfg(|_| {}), None, None, EvidenceStore::new(None), None);
+    let plain = plain_engine.build_provider_messages("sys", &messages, &[]);
+    let assistant: Vec<&Message> = plain.messages.iter().filter(|m| m.role == "assistant").collect();
+    assert!(assistant.iter().all(|m| m.reasoning_content.is_none()));
+    assert_eq!(plain.ledger.counts.reasoning_messages_dropped, 2);
+
+    let mut never_engine = ContextEngine::new(priced_info("never"), test_cfg(|_| {}), None, None, EvidenceStore::new(None), None);
+    let never = never_engine.build_provider_messages("sys", &messages, &tools);
+    assert!(never.messages.iter().filter(|m| m.role == "assistant").all(|m| m.reasoning_content.is_none()));
+}
+
+#[test]
+fn warm_hold_break_even_uses_deepseek_pricing_and_keeps_legacy_default() {
+    let opts = test_cfg(|_| {});
+    let priced = warm_hold_threshold(&priced_info("tool-request"), &opts, 0.7);
+    assert!(priced > 0.4 && priced < 0.7, "priced threshold {priced}");
+    let unknown = warm_hold_threshold(&info(), &opts, 0.7);
+    assert!((unknown - 0.35).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn prepare_reports_break_even_threshold_for_priced_model() {
+    let mut i = info();
+    i.pricing = builtin_model_pricing("deepseek-flash");
+    i.context_window = 1_000_000; i.max_output = 384_000;
+    let summarizer: Arc<dyn Summarizer> = Arc::new(CountingSummarizer { calls: Arc::new(AtomicUsize::new(0)), text: "Objective: priced summary with enough detail.".into(), fail: false });
+    let mut engine = ContextEngine::new(i, test_cfg(|c| { c.compact_at = 0.001; c.critical_at = 0.002; c.target = 0.0005; }), None, Some(summarizer), EvidenceStore::new(None), None);
+    let res = engine.prepare("SYS", &conversation(2), &[], Some(&LastUsageInfo { input_tokens: 1000, cache_hit_rate: 0.9 }), false).await.unwrap();
+    let threshold = res.ledger.fold_breakeven_hit.expect("break-even threshold");
+    assert!(threshold >= 0.05 && threshold <= 0.95);
 }

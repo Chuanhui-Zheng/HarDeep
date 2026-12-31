@@ -348,3 +348,24 @@ async fn mcp_streamable_http_transport() {
     mgr.stop().await;
 }
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> { haystack.windows(needle.len()).position(|w| w == needle) }
+
+#[test]
+fn deepseek_stable_system_prefix_is_shared_between_parent_and_subagent() {
+    let cwd = std::path::Path::new("/tmp/example-workspace");
+    let instructions = "<project_instructions file=\"AGENTS.md\">\nUse tabs.\n</project_instructions>";
+    let parent = hardeep::runtime::build_system_prompt(cwd, true, "auto-edit", "all", instructions, "- use tabs", &[], None, "", "");
+    let sub = hardeep::runtime::build_system_prompt(cwd, true, "plan", "all", instructions, "- use tabs", &[], Some("explorer"), "", "Parent session ses_abc; parent mode auto-edit.");
+    assert!(parent.starts_with("## Operating contract"));
+    let stable_parent = hardeep::provider::system_stable_prefix(&parent);
+    let stable_sub = hardeep::provider::system_stable_prefix(&sub);
+    assert_eq!(stable_parent, stable_sub);
+    assert!(stable_parent.contains("## Project instructions"));
+    assert!(stable_parent.contains("## Durable memory"));
+    assert!(!stable_parent.contains("## Environment"));
+    let parent_role = parent.find("## Role").unwrap();
+    assert!(parent[..parent_role].contains("## Environment"));
+    assert!(sub.ends_with("Parent session ses_abc; parent mode auto-edit."));
+    let tools = vec![json!({"type":"function","function":{"name":"read_file","description":"read","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}})];
+    assert_eq!(hardeep::provider::stable_prefix_hash(&parent, &tools), hardeep::provider::stable_prefix_hash(&sub, &tools));
+    assert_ne!(hardeep::provider::prefix_hash(&parent, &tools), hardeep::provider::prefix_hash(&sub, &tools));
+}

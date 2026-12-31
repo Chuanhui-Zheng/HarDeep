@@ -3,7 +3,7 @@ use futures_util::StreamExt;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Once};
@@ -121,10 +121,56 @@ pub fn add_usage(a: Option<&Usage>, b: Option<&Usage>) -> Usage {
     }
     r
 }
-pub fn effective_cost(u: &Usage) -> f64 {
-    let cached = u.cached_tokens as f64;
-    let miss = if u.cache_miss_tokens > 0 { u.cache_miss_tokens as f64 } else { (u.input_tokens as f64 - cached).max(0.0) };
-    cached * 0.1 + miss + u.output_tokens as f64 * 4.0
+/// DeepSeek peak pricing window (UTC, Monday-Friday): 01:00-04:00 and 06:00-10:00.
+pub fn deepseek_peak_at(unix_secs: u64) -> bool {
+    let days = (unix_secs / 86_400) as i64;
+    let dow = (days + 4).rem_euclid(7); // 1970-01-01 was Thursday; 0=Sunday
+    if dow == 0 || dow == 6 { return false; }
+    let hour = (unix_secs % 86_400) / 3_600;
+    matches!(hour, 1..=3 | 6..=9)
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CostBreakdown {
+    pub model: String,
+    pub period: String,
+    pub currency: String,
+    pub input_hit_tokens: u64,
+    pub input_miss_tokens: u64,
+    pub output_tokens: u64,
+    pub input_hit_usd: f64,
+    pub input_miss_usd: f64,
+    pub output_usd: f64,
+    pub total_usd: f64,
+    #[serde(rename = "cacheSavedUsd")] pub cache_saved_usd: f64,
+}
+impl CostBreakdown {
+    pub fn to_json(&self) -> Value { serde_json::to_value(self).unwrap_or_else(|_| json!({})) }
+}
+pub fn estimate_cost(model: &str, pricing: &ModelPricing, u: &Usage, at_secs: u64) -> CostBreakdown {
+    let peak = deepseek_peak_at(at_secs);
+    let tier = pricing.tier(peak);
+    let hit_tokens = u.cached_tokens;
+    let miss_tokens = if u.cache_miss_tokens > 0 { u.cache_miss_tokens } else { u.input_tokens.saturating_sub(hit_tokens) };
+    let hit = hit_tokens as f64 / 1_000_000.0 * tier.input_hit;
+    let miss = miss_tokens as f64 / 1_000_000.0 * tier.input_miss;
+    let out = u.output_tokens as f64 / 1_000_000.0 * tier.output;
+    let saved = miss_tokens as f64 / 1_000_000.0 * (tier.input_miss - tier.input_hit).max(0.0);
+    CostBreakdown {
+        model: model.to_string(), period: if peak { "peak".into() } else { "off-peak".into() },
+        currency: if pricing.currency.is_empty() { "USD".into() } else { pricing.currency.clone() },
+        input_hit_tokens: hit_tokens, input_miss_tokens: miss_tokens, output_tokens: u.output_tokens,
+        input_hit_usd: hit, input_miss_usd: miss, output_usd: out, total_usd: hit + miss + out, cache_saved_usd: saved,
+    }
+}
+pub fn estimate_usage_cost(model: &str, pricing: Option<&ModelPricing>, u: &Usage, at_secs: u64) -> Option<CostBreakdown> {
+    pricing.map(|p| estimate_cost(model, p, u, at_secs))
+}
+pub fn effective_cost(u: &Usage, model: &str, pricing: &ModelPricing, at_secs: u64) -> f64 {
+    estimate_cost(model, pricing, u, at_secs).total_usd
+}
+pub fn is_capacity_finish(reason: &str) -> bool {
+    matches!(reason, "insufficient_system_resource" | "server_overloaded" | "overloaded")
 }
 pub fn make_tool_call_id(name: &str, args: &str, index: usize) -> String {
     format!("call_{}", short_hash(format!("{name}:{args}:{index}"), 16))
@@ -709,6 +755,15 @@ impl ChatClient {
         if path == "/models" || path == "models" { return protocol_endpoint(&self.kind, &self.base_url, "models", ""); }
         format!("{}{}", self.base_url, if path.starts_with('/') { path.to_string() } else { format!("/{path}") })
     }
+    pub fn chat_endpoint(&self, body: &Value) -> String {
+        if self.kind == "deepseek" && needs_beta_endpoint(body) {
+            let base = normalize_base_for_kind(&self.kind, &self.base_url);
+            if !base.ends_with("/beta") {
+                return protocol_endpoint(&self.kind, &format!("{base}/beta"), "chat", model_of(body));
+            }
+        }
+        protocol_endpoint(&self.kind, &self.base_url, "chat", model_of(body))
+    }
     pub fn build_headers(&self, stream: bool) -> BTreeMap<String, String> {
         let mut h = BTreeMap::new();
         h.insert("Content-Type".into(), "application/json".into());
@@ -824,7 +879,7 @@ impl ChatClient {
                 Ok(CompletionResult { message, finish_reason: finish, usage: normalize_usage(&raw_usage), ttft_ms: Some((now_ms() - started) as u64), request_started_at: started as u64 })
             }
             _ => {
-                let url = protocol_endpoint(&self.kind, &self.base_url, "chat", "");
+                let url = self.chat_endpoint(body);
                 let resp = self.request_with_retry(reqwest::Method::POST, &url, Some(body), false).await?;
                 let json_val: Value = resp.json().await.map_err(|e| ProviderError::new(format!("Malformed response: {e}")).code("INVALID_JSON"))?;
                 Ok(parse_openai_response(&json_val, started))
@@ -842,7 +897,7 @@ impl ChatClient {
         };
         let url = match self.kind.as_str() {
             "gemini" => protocol_endpoint(&self.kind, &self.base_url, "stream", model_of(body)),
-            _ => protocol_endpoint(&self.kind, &self.base_url, "chat", model_of(body)),
+            _ => self.chat_endpoint(&payload),
         };
         let mut last_err = ProviderError::new("stream failed");
         for attempt in 0..=self.max_retries {
@@ -1111,17 +1166,129 @@ fn parse_openai_response(json_val: &Value, started: u128) -> CompletionResult {
     CompletionResult { message: msg, finish_reason: finish, usage: json_val.get("usage").and_then(normalize_usage), ttft_ms: Some((now_ms() - started) as u64), request_started_at: started as u64 }
 }
 
+#[derive(Debug, Clone)]
+pub struct RequestProfile {
+    pub deepseek: bool,
+    pub supports_thinking_toggle: bool,
+    pub supports_tool_choice: bool,
+    pub strict_tools: bool,
+    pub extra_tools: Vec<Value>,
+    pub force_thinking_off: bool,
+}
+impl Default for RequestProfile {
+    fn default() -> Self {
+        Self { deepseek: false, supports_thinking_toggle: false, supports_tool_choice: true, strict_tools: false, extra_tools: vec![], force_thinking_off: false }
+    }
+}
+impl RequestProfile {
+    pub fn for_model(info: &ModelInfo, deepseek_kind: bool, strict_tools: bool, extra_tools: Vec<Value>) -> Self {
+        Self {
+            deepseek: deepseek_kind,
+            supports_thinking_toggle: info.supports_thinking_toggle,
+            supports_tool_choice: info.supports_tool_choice,
+            strict_tools: strict_tools && info.supports_strict_tools,
+            extra_tools,
+            force_thinking_off: false,
+        }
+    }
+    pub fn summary(mut self) -> Self { self.force_thinking_off = true; self.extra_tools.clear(); self.strict_tools = false; self }
+}
+fn strictify_schema(schema: &Value) -> Value {
+    match schema {
+        Value::Array(a) => Value::Array(a.iter().map(strictify_schema).collect()),
+        Value::Object(o) => {
+            let mut out = Map::new();
+            for (k, v) in o {
+                if k == "additionalProperties" { continue; }
+                out.insert(k.clone(), strictify_schema(v));
+            }
+            if o.get("type").and_then(Value::as_str) == Some("object") || o.contains_key("properties") {
+                let required: Vec<Value> = o.get("properties").and_then(Value::as_object).map(|m| m.keys().cloned().map(Value::String).collect()).unwrap_or_default();
+                let original_required: HashSet<String> = o.get("required").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
+                if let Some(props) = out.get_mut("properties").and_then(Value::as_object_mut) {
+                    for (key, val) in props.iter_mut() {
+                        if !original_required.contains(key) {
+                            let inner = val.clone();
+                            *val = json!({"anyOf": [inner, {"type": "null"}]});
+                        }
+                    }
+                }
+                out.insert("required".into(), Value::Array(required));
+                out.insert("additionalProperties".into(), json!(false));
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+pub fn strictify_tool(tool: &Value) -> Value {
+    let mut out = tool.clone();
+    if let Some(f) = out.get_mut("function").and_then(Value::as_object_mut) {
+        f.insert("strict".into(), json!(true));
+        if let Some(params) = f.get("parameters").cloned() {
+            f.insert("parameters".into(), strictify_schema(&params));
+        }
+    }
+    out
+}
 pub fn build_chat_body(model: &str, messages: &[Message], tools: Option<&[Value]>, max_tokens: Option<u64>, temperature: Option<f64>, effort: &str, reasoning: bool, supports_effort: bool, stream: bool) -> Value {
+    build_chat_body_with(model, messages, tools, max_tokens, temperature, effort, reasoning, supports_effort, stream, &RequestProfile::default())
+}
+pub fn build_chat_body_with(model: &str, messages: &[Message], tools: Option<&[Value]>, max_tokens: Option<u64>, temperature: Option<f64>, effort: &str, reasoning: bool, supports_effort: bool, stream: bool, profile: &RequestProfile) -> Value {
     let mut body = Map::new();
     body.insert("model".into(), json!(model));
     body.insert("messages".into(), Value::Array(messages.iter().map(Message::wire).collect()));
     body.insert("stream".into(), json!(stream));
     if stream { body.insert("stream_options".into(), json!({"include_usage": true})); }
-    if let Some(t) = tools { if !t.is_empty() { body.insert("tools".into(), Value::Array(t.to_vec())); body.insert("tool_choice".into(), json!("auto")); } }
+    let mut merged_tools: Vec<Value> = tools.map(|t| t.to_vec()).unwrap_or_default();
+    if profile.deepseek { merged_tools.extend(profile.extra_tools.iter().cloned()); }
+    if !merged_tools.is_empty() {
+        if profile.strict_tools { merged_tools = merged_tools.iter().map(strictify_tool).collect(); }
+        body.insert("tools".into(), Value::Array(merged_tools));
+        if profile.supports_tool_choice { body.insert("tool_choice".into(), json!("auto")); }
+    }
     if let Some(m) = max_tokens { if m > 0 { body.insert("max_tokens".into(), json!(m)); } }
     if let Some(temp) = temperature { body.insert("temperature".into(), json!(temp)); }
-    if reasoning && supports_effort && !effort.is_empty() && effort != "off" { body.insert("reasoning_effort".into(), json!(effort)); }
+    let effort_off = effort.is_empty() || effort == "off" || effort == "none";
+    if profile.deepseek && profile.supports_thinking_toggle {
+        let thinking_on = reasoning && !profile.force_thinking_off && !effort_off;
+        body.insert("thinking".into(), if thinking_on { json!({"type": "enabled"}) } else { json!({"type": "disabled"}) });
+        if thinking_on && supports_effort && !effort_off { body.insert("reasoning_effort".into(), json!(effort)); }
+    } else if reasoning && !profile.force_thinking_off && supports_effort && !effort_off {
+        body.insert("reasoning_effort".into(), json!(effort));
+    }
     Value::Object(body)
+}
+fn needs_beta_endpoint(body: &Value) -> bool {
+    if body.get("tools").and_then(Value::as_array).map(|a| a.iter().any(|t| t.get("function").and_then(|f| f.get("strict")).and_then(Value::as_bool) == Some(true))).unwrap_or(false) { return true; }
+    if body.get("messages").and_then(Value::as_array).map(|a| a.iter().any(|m| m.get("role").and_then(Value::as_str) == Some("assistant") && m.get("prefix").and_then(Value::as_bool) == Some(true))).unwrap_or(false) { return true; }
+    false
+}
+pub fn build_prefix_continuation_body(base: &Value, partial_text: &str, partial_reasoning: Option<&str>, prefix: bool) -> Value {
+    let mut body = base.clone();
+    let Some(obj) = body.as_object_mut() else { return body; };
+    let Some(messages) = obj.get_mut("messages").and_then(Value::as_array_mut) else { return body; };
+    if prefix {
+        let mut assistant = json!({"role": "assistant", "content": partial_text, "prefix": true});
+        if let Some(r) = partial_reasoning { if !r.is_empty() { assistant["reasoning_content"] = json!(r); } }
+        messages.push(assistant);
+    } else {
+        messages.push(json!({"role": "assistant", "content": partial_text}));
+        messages.push(json!({"role": "user", "content": "Continue from where your previous response was cut off. Do not repeat content already written; resume directly."}));
+    }
+    body
+}
+pub fn prefix_hash(system: &str, tools: &[Value]) -> String {
+    format!("{}{}", short_hash(system.as_bytes(), 12), short_hash(serde_json::to_string(tools).unwrap_or_default().as_bytes(), 12))
+}
+pub fn system_stable_prefix(system: &str) -> &str {
+    for marker in ["\n## Environment", "\n## Role", "\n## Subagent protocol"] {
+        if let Some(idx) = system.find(marker) { return &system[..idx]; }
+    }
+    system
+}
+pub fn stable_prefix_hash(system: &str, tools: &[Value]) -> String {
+    format!("{}{}", short_hash(system_stable_prefix(system).as_bytes(), 12), short_hash(serde_json::to_string(tools).unwrap_or_default().as_bytes(), 12))
 }
 
 #[derive(Debug, Clone)]

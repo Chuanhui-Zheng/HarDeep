@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 // ── session store ───────────────────────────────────────────────────────
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -396,13 +396,20 @@ impl Host {
         let system = rt.spine_system.clone();
         let messages = rt.messages();
         let tools_list = rt.tools.clone();
-        let assembled = rt.engine.compact(&system, &messages, &tools_list).await.map_err(|e| HarDeepError::new(e))?;
+        let mut assembled = rt.engine.compact(&system, &messages, &tools_list).await.map_err(|e| HarDeepError::new(e))?;
+        let usage = rt.last_usage.clone().or_else(|| usage_from_meta(&rt.meta));
+        annotate_ledger(&mut assembled.ledger, rt.selection.as_ref(), usage.as_ref(), &system, &tools_list, &self.config().context, None);
         let ledger = assembled.ledger.clone();
         rt.ledger = Some(ledger.clone());
         rt.last_usage_info = None;
+        rt.engine.state.last_ledger = Some(serde_json::to_value(&ledger).unwrap_or(Value::Null));
         let _ = self.store.save_context(&rt.id, &rt.engine.snapshot_state());
         self.emit(json!({"type": "context", "sessionId": rt.id, "ledger": ledger, "manual": true}));
         Ok(ledger)
+    }
+    pub fn annotate_context_ledger(&self, ledger: &mut Ledger, rt: &SessionRuntime) {
+        let usage = rt.last_usage.clone().or_else(|| usage_from_meta(&rt.meta));
+        annotate_ledger(ledger, rt.selection.as_ref(), usage.as_ref(), &rt.spine_system, &rt.tools, &self.config().context, None);
     }
     pub fn on_event(&self, sink: EventSink) { self.set_event_sink(Some(sink)); }
     pub async fn reload(&self) -> Result<()> {
@@ -617,7 +624,13 @@ impl Host {
             let rank = |m: &str| match m { "plan" => 0, "suggest" => 1, "auto-edit" => 2, "full-auto" => 3, _ => 0 };
             if rank(&eff_mode) > rank(parent_mode) { eff_mode = parent_mode.to_string(); }
         }
-        let sel = resolve_selection(&cfg, None, None, None, None).ok_or_else(|| HarDeepError::with_code("No provider/model configured for subagent.", "NO_PROVIDER", 1))?;
+        let mut sel = resolve_selection(&cfg, None, None, None, None).ok_or_else(|| HarDeepError::with_code("No provider/model configured for subagent.", "NO_PROVIDER", 1))?;
+        if sel.info.supports_thinking_toggle
+            && cfg.subagents.non_thinking_roles.iter().any(|r| r == role)
+            && sel.info.efforts.iter().any(|e| e == "off")
+        {
+            sel.effort = "off".into();
+        }
         let parent_tag = parent_id.map(|id| format!("Parent session {id}; parent mode {parent_mode}.")).unwrap_or_else(|| "Standalone workflow invocation.".into());
         let spine = self.build_spine(&sel, parent_tool_pack, &eff_mode, Some(role), "", &parent_tag);
         let session = self.store.create(&self.cwd, &sel.provider, &sel.model, &sel.base_url, &sel.effort, &eff_mode, parent_tool_pack, spine, Some(format!("↳ {role}: {}", title_from_prompt(&json!(prompt), 44))), parent_id.map(String::from), None, depth)?;
@@ -733,16 +746,74 @@ fn apply_overrides(raw: &mut Value, options: &HostOptions) {
 }
 
 // ── session runtime ─────────────────────────────────────────────────────
-struct ClientSummarizer { client: ChatClient }
+fn provider_server_tool_specs(cfg: &Config, provider_id: &str) -> Vec<Value> {
+    let Some(p) = cfg.providers.get(provider_id) else { return vec![]; };
+    let Some(raw) = p.extra.get("deepseekServerTools").or_else(|| p.extra.get("serverTools")) else { return vec![]; };
+    let mut names: Vec<String> = match raw {
+        Value::Bool(true) => vec!["deepseek_web_search".into(), "deepseek_read_url".into()],
+        Value::Bool(false) => vec![],
+        Value::String(s) => vec![s.clone()],
+        Value::Array(a) => a.iter().filter_map(Value::as_str).map(String::from).collect(),
+        _ => vec![],
+    };
+    names.sort(); names.dedup();
+    let mut out = Vec::new();
+    for name in names {
+        match name.as_str() {
+            "deepseek_web_search" | "web_search" => out.push(json!({"type": "deepseek_web_search"})),
+            "deepseek_read_url" | "read_url" => out.push(json!({"type": "deepseek_read_url"})),
+            _ => {}
+        }
+    }
+    out
+}
+fn request_profile(cfg: &Config, selection: &Selection, client_kind: &str, summary: bool) -> RequestProfile {
+    let deepseek = client_kind == "deepseek";
+    let provider = cfg.providers.get(&selection.provider);
+    let explicit_strict = provider.and_then(|p| p.extra.get("strictTools").or_else(|| p.extra.get("deepseekStrictTools"))).and_then(Value::as_bool).unwrap_or(false);
+    let beta_base = selection.base_url.trim_end_matches('/').ends_with("/beta");
+    let strict = selection.info.supports_strict_tools && (explicit_strict || beta_base);
+    let extra_tools = if deepseek && selection.info.supports_server_tools { provider_server_tool_specs(cfg, &selection.provider) } else { vec![] };
+    let profile = RequestProfile::for_model(&selection.info, deepseek, strict, extra_tools);
+    if summary { profile.summary() } else { profile }
+}
+fn usage_from_meta(meta: &SessionMeta) -> Option<Usage> {
+    meta.last_request_usage().and_then(|v| serde_json::from_value::<Usage>(v).ok())
+}
+fn annotate_ledger(ledger: &mut Ledger, selection: Option<&Selection>, usage: Option<&Usage>, system: &str, tools: &[Value], ctx: &ContextConfig, cost: Option<&CostBreakdown>) {
+    ledger.prefix_hash = Some(prefix_hash(system, tools));
+    ledger.stable_prefix_hash = Some(stable_prefix_hash(system, tools));
+    if let Some(sel) = selection {
+        if ledger.fold_breakeven_hit.is_none() {
+            ledger.fold_breakeven_hit = Some(warm_hold_threshold(&sel.info, ctx, ledger.ratio));
+        }
+        if let Some(c) = cost {
+            ledger.last_request_cost_usd = Some(c.total_usd);
+            ledger.last_cache_saved_usd = Some(c.cache_saved_usd);
+            ledger.pricing_period = Some(c.period.clone());
+        } else if let Some(u) = usage {
+            if let Some(c) = estimate_usage_cost(&sel.model, sel.info.pricing.as_ref(), u, now_secs()) {
+                ledger.last_request_cost_usd = Some(c.total_usd);
+                ledger.last_cache_saved_usd = Some(c.cache_saved_usd);
+                ledger.pricing_period = Some(c.period);
+            }
+        }
+    }
+}
+struct ClientSummarizer { client: ChatClient, profile: RequestProfile }
 #[async_trait]
 impl Summarizer for ClientSummarizer {
     async fn summarize(&self, system: &str, user: &str, max_tokens: usize, _scope: &str, model: &str) -> std::result::Result<String, String> {
-        let body = build_chat_body(model, &[Message::system(system), Message::user(user)], None, Some(max_tokens as u64), None, "", false, false, false);
+        let body = build_chat_body_with(model, &[Message::system(system), Message::user(user)], None, Some(max_tokens as u64), None, "", false, false, false, &self.profile);
         match self.client.complete(&body).await {
             Ok(r) => Ok(r.message.text()),
             Err(e) => Err(if e.code == "ABORTED" { "ABORTED".into() } else { e.message }),
         }
     }
+}
+fn summarizer_for(client: ChatClient, selection: &Selection, cfg: &Config) -> Arc<dyn Summarizer> {
+    let profile = request_profile(cfg, selection, &client.kind, true);
+    Arc::new(ClientSummarizer { client, profile })
 }
 
 pub struct TurnResult { pub status: String, pub text: String, pub error: Option<String>, pub usage: Option<Usage>, pub steps: usize }
@@ -806,7 +877,7 @@ impl SessionRuntime {
         }
         let client = fallback.as_ref().map(|sel| host.make_client(sel, Some(&id)));
         let engine = if let Some(sel) = &fallback {
-            let summarizer: Arc<dyn Summarizer> = Arc::new(ClientSummarizer { client: client.clone().unwrap() });
+            let summarizer = summarizer_for(client.clone().unwrap(), sel, &cfg);
             let state = context_state.clone();
             ContextEngine::new(sel.info.clone(), cfg.context.clone(), if cfg.cache.summaries { Some(host.summary_cache.clone()) } else { None }, Some(summarizer), evidence.clone(), state)
         } else {
@@ -843,7 +914,7 @@ impl SessionRuntime {
         self.max_steps = cfg.exec.max_steps.max(1);
         if !self.host.trusted() { self.mode = "plan".into(); }
         if let Some(sel) = &fallback {
-            let summarizer: Arc<dyn Summarizer> = Arc::new(ClientSummarizer { client: self.client.clone().unwrap() });
+            let summarizer = summarizer_for(self.client.clone().unwrap(), sel, &cfg);
             self.engine = ContextEngine::new(sel.info.clone(), cfg.context.clone(), if cfg.cache.summaries { Some(self.host.summary_cache.clone()) } else { None }, Some(summarizer), self.evidence.clone(), Some(state));
         }
     }
@@ -863,7 +934,7 @@ impl SessionRuntime {
         self.meta.provider = sel.provider.clone(); self.meta.model = sel.model.clone(); self.meta.reasoning_effort = sel.effort.clone(); self.meta.base_url = sel.base_url.clone();
         self.save_meta()?;
         self.client = Some(self.host.make_client(&sel, Some(&self.id)));
-        let summarizer: Arc<dyn Summarizer> = Arc::new(ClientSummarizer { client: self.client.clone().unwrap() });
+        let summarizer = summarizer_for(self.client.clone().unwrap(), &sel, &cfg);
         self.engine = ContextEngine::new(sel.info.clone(), cfg.context.clone(), if cfg.cache.summaries { Some(self.host.summary_cache.clone()) } else { None }, Some(summarizer), self.evidence.clone(), Some(state));
         self.host.emit(json!({"type": "model_change", "sessionId": self.id, "provider": sel.provider, "model": sel.model, "effort": sel.effort, "contextWindow": sel.info.context_window}));
         Ok(sel)
@@ -918,6 +989,7 @@ impl SessionRuntime {
         let emit = |ev: Value| emit_host.emit(ev);
         emit(json!({"type": "turn_start", "sessionId": self.id, "turnId": turn_id, "text": trimmed, "mode": self.mode, "model": selection.model, "provider": selection.provider}));
         let mut steps = 0usize; let mut status = "completed".to_string(); let mut error: Option<String> = None; let mut final_text = String::new(); let mut turn_usage: Option<Usage> = None;
+        let mut turn_cost_usd = 0.0f64; let mut turn_saved_usd = 0.0f64;
         let user_event = self.host.store.append_message(&mut self.session, user_message.clone(), Some(&turn_id));
         self.meta = self.session.meta.clone();
         if let Ok(ev) = &user_event { emit(json!({"type": "user_message", "sessionId": self.id, "turnId": turn_id, "eventId": ev["id"], "message": serde_json::to_value(&user_message)?, "text": trimmed, "images": images.len()})); }
@@ -929,16 +1001,28 @@ impl SessionRuntime {
             steps += 1;
             let messages = self.messages();
             let tool_pack_tools = self.tools.clone();
-            let assembled = match self.engine.prepare(&self.spine_system, &messages, &tool_pack_tools, self.last_usage_info.as_ref(), false).await {
+            let mut assembled = match self.engine.prepare(&self.spine_system, &messages, &tool_pack_tools, self.last_usage_info.as_ref(), false).await {
                 Ok(a) => a,
                 Err(e) => { if e == "ABORTED" { status = "aborted".into(); error = Some("Aborted by user".into()); } else { status = "error".into(); error = Some(format!("Context preparation failed: {e}")); } break; }
             };
+            let usage_for_ledger = self.last_usage.clone();
+            annotate_ledger(&mut assembled.ledger, Some(&selection), usage_for_ledger.as_ref(), &self.spine_system, &tool_pack_tools, &self.host.config().context, None);
             let ledger = assembled.ledger.clone();
             self.ledger = Some(ledger.clone());
+            self.engine.state.last_ledger = Some(serde_json::to_value(&ledger).unwrap_or(Value::Null));
             let _ = self.host.store.save_context(&self.id, &self.engine.snapshot_state());
             emit(json!({"type": "context", "sessionId": self.id, "turnId": turn_id, "step": steps, "ledger": serde_json::to_value(&ledger)?}));
-            let body = build_chat_body(&selection.model, &assembled.messages, Some(&tool_pack_tools), Some(selection.info.max_output), None, &selection.effort, selection.info.reasoning, selection.info.supports_effort, true);
-            emit(json!({"type": "request_start", "sessionId": self.id, "turnId": turn_id, "step": steps, "messageCount": assembled.messages.len(), "toolCount": tool_pack_tools.len(), "estimate": ledger.used_tokens, "ratio": ledger.ratio}));
+            let cfg_now = self.host.config();
+            let profile = request_profile(&cfg_now, &selection, &client.kind, false);
+            let base_body = build_chat_body_with(&selection.model, &assembled.messages, Some(&tool_pack_tools), Some(selection.info.max_output), None, &selection.effort, selection.info.reasoning, selection.info.supports_effort, true, &profile);
+            emit(json!({
+                "type": "request_start", "sessionId": self.id, "turnId": turn_id, "step": steps,
+                "messageCount": assembled.messages.len(), "toolCount": tool_pack_tools.len(),
+                "estimate": ledger.used_tokens, "ratio": ledger.ratio,
+                "prefixHash": ledger.prefix_hash, "stablePrefixHash": ledger.stable_prefix_hash,
+                "thinking": !(profile.force_thinking_off || selection.effort == "off" || selection.effort == "none") && selection.info.reasoning && profile.deepseek && profile.supports_thinking_toggle,
+                "strictTools": profile.strict_tools, "serverTools": profile.extra_tools.len(),
+            }));
             let req_started = now_ms();
             let sid = self.id.clone(); let tid = turn_id.clone(); let host_emit = self.host.clone();
             let mut on_event = |ev: StreamEvent| {
@@ -950,21 +1034,104 @@ impl SessionRuntime {
             };
             let host_retry = self.host.clone(); let sid_r = self.id.clone(); let tid_r = turn_id.clone();
             let mut on_retry = |r: RetryEvent| host_retry.emit(json!({"type": "provider_retry", "sessionId": sid_r, "turnId": tid_r, "step": steps, "purpose": "chat", "attempt": r.attempt, "maxRetries": r.max_retries, "delayMs": r.delay_ms, "status": r.error.status, "message": r.error.message}));
-            let result = match client.stream_completion(&body, &mut on_event, &mut on_retry).await {
-                Ok(r) => r,
-                Err(e) => { if e.code == "ABORTED" || self.cancel_flag.load(Ordering::SeqCst) { status = "aborted".into(); error = Some("Aborted by user".into()); } else { status = "error".into(); error = Some(e.message); } break; }
+            let mut round_body = base_body.clone();
+            let mut accumulated_text = String::new();
+            let mut accumulated_reasoning = String::new();
+            let mut step_usage: Option<Usage> = None;
+            let mut step_cost = 0.0f64;
+            let mut step_saved = 0.0f64;
+            let mut last_cost: Option<CostBreakdown> = None;
+            let mut continuations = 0u32;
+            let mut capacity_retries = 0u32;
+            let max_continuations = 2u32;
+            let max_capacity = cfg_now.provider_runtime.max_retries.clamp(1, 3) as u32;
+            let mut final_result: Option<CompletionResult> = None;
+            let mut forced: Option<(String, String)> = None;
+            let mut aborted = false;
+            loop {
+                let attempt = client.stream_completion(&round_body, &mut on_event, &mut on_retry).await;
+                let mut result = match attempt {
+                    Ok(r) => r,
+                    Err(e) => {
+                        if e.code == "ABORTED" || self.cancel_flag.load(Ordering::SeqCst) { aborted = true; }
+                        else { forced = Some(("error".into(), e.message)); }
+                        break;
+                    }
+                };
+                if let Some(usage) = &result.usage {
+                    step_usage = Some(add_usage(step_usage.as_ref(), Some(usage)));
+                    if let Some(c) = estimate_usage_cost(&selection.model, selection.info.pricing.as_ref(), usage, now_secs()) {
+                        step_cost += c.total_usd; step_saved += c.cache_saved_usd; last_cost = Some(c);
+                    }
+                    self.last_usage = Some(usage.clone());
+                    self.last_usage_info = Some(LastUsageInfo { input_tokens: usage.input_tokens, cache_hit_rate: usage.cache_hit_rate });
+                }
+                let finish = result.finish_reason.clone().unwrap_or_default();
+                let text_now = result.message.text();
+                let reasoning_now = result.message.reasoning_content.clone().unwrap_or_default();
+                let calls_now = result.message.tool_calls.as_ref().map(|c| !c.is_empty()).unwrap_or(false);
+                if is_capacity_finish(&finish) && text_now.is_empty() && reasoning_now.is_empty() && !calls_now
+                    && accumulated_text.is_empty() && accumulated_reasoning.is_empty() && capacity_retries < max_capacity
+                    && !self.cancel_flag.load(Ordering::SeqCst)
+                {
+                    capacity_retries += 1;
+                    let delay = compute_backoff(capacity_retries - 1, cfg_now.provider_runtime.base_delay_ms.min(250), cfg_now.provider_runtime.max_delay_ms.min(2000), 0.1, 0.5, None);
+                    emit(json!({"type": "provider_retry", "sessionId": self.id, "turnId": turn_id, "step": steps, "purpose": "chat-capacity", "attempt": capacity_retries, "maxRetries": max_capacity, "delayMs": delay, "message": format!("provider reported {finish}; retrying before output")}));
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    continue;
+                }
+                let has_partial = !accumulated_text.is_empty() || !text_now.is_empty() || !accumulated_reasoning.is_empty() || !reasoning_now.is_empty();
+                let merged_text = if accumulated_text.is_empty() { text_now } else { format!("{}{}", accumulated_text, text_now) };
+                let merged_reasoning = if accumulated_reasoning.is_empty() { reasoning_now } else { format!("{}{}", accumulated_reasoning, reasoning_now) };
+                if (finish == "length" || is_capacity_finish(&finish)) && !calls_now && has_partial && continuations < max_continuations && !self.cancel_flag.load(Ordering::SeqCst) {
+                    continuations += 1;
+                    accumulated_text = merged_text;
+                    accumulated_reasoning = merged_reasoning;
+                    let partial_reasoning = if accumulated_reasoning.is_empty() { None } else { Some(accumulated_reasoning.as_str()) };
+                    let use_prefix = selection.info.supports_prefix_continuation && client.kind == "deepseek";
+                    round_body = build_prefix_continuation_body(&base_body, &accumulated_text, partial_reasoning, use_prefix);
+                    emit(json!({"type": "provider_continue", "sessionId": self.id, "turnId": turn_id, "step": steps, "finishReason": finish, "continuation": continuations, "prefix": use_prefix, "chars": accumulated_text.chars().count()}));
+                    continue;
+                }
+                result.message.content = json!(merged_text);
+                if !merged_reasoning.is_empty() { result.message.reasoning_content = Some(merged_reasoning); }
+                if finish == "length" || is_capacity_finish(&finish) {
+                    forced = Some(("incomplete".into(), if finish == "length" { format!("Response reached the output limit after {} continuation(s)", continuations) } else { format!("Provider reported {} after {} continuation(s)", finish, continuations) }));
+                } else if finish == "content_filter" {
+                    forced = Some(("error".into(), "Response blocked by provider content filter".into()));
+                }
+                final_result = Some(result);
+                break;
+            }
+            if aborted { status = "aborted".into(); error = Some("Aborted by user".into()); break 'outer; }
+            let Some(mut result) = final_result else {
+                if let Some((st, msg)) = forced { status = st; error = Some(msg); } else { status = "error".into(); error = Some("Provider returned no result".into()); }
+                break 'outer;
             };
             let latency_ms = now_ms().saturating_sub(req_started) as u64;
-            if let Some(usage) = &result.usage {
-                self.last_usage = Some(usage.clone());
-                self.last_usage_info = Some(LastUsageInfo { input_tokens: usage.input_tokens, cache_hit_rate: usage.cache_hit_rate });
+            turn_cost_usd += step_cost; turn_saved_usd += step_saved;
+            if let Some(usage) = step_usage.as_ref() {
                 turn_usage = Some(add_usage(turn_usage.as_ref(), Some(usage)));
-                let mut totals = self.meta.extra.get("totals").cloned().unwrap_or_else(|| json!({"inputTokens":0,"outputTokens":0,"cachedTokens":0,"cacheMissTokens":0,"requests":0,"turns":0}));
+                let mut totals = self.meta.extra.get("totals").cloned().unwrap_or_else(|| json!({"inputTokens":0,"outputTokens":0,"cachedTokens":0,"cacheMissTokens":0,"requests":0,"turns":0,"costUsd":0.0,"cacheSavedUsd":0.0}));
                 let add = |totals: &mut Value, key: &str, val: u64| { let cur = totals.get(key).and_then(Value::as_u64).unwrap_or(0); totals[key] = json!(cur + val); };
-                add(&mut totals, "inputTokens", usage.input_tokens); add(&mut totals, "outputTokens", usage.output_tokens); add(&mut totals, "cachedTokens", usage.cached_tokens); add(&mut totals, "cacheMissTokens", usage.cache_miss_tokens); add(&mut totals, "requests", 1);
+                let add_f = |totals: &mut Value, key: &str, val: f64| { let cur = totals.get(key).and_then(Value::as_f64).unwrap_or(0.0); totals[key] = json!(cur + val); };
+                add(&mut totals, "inputTokens", usage.input_tokens); add(&mut totals, "outputTokens", usage.output_tokens); add(&mut totals, "cachedTokens", usage.cached_tokens); add(&mut totals, "cacheMissTokens", usage.cache_miss_tokens); add(&mut totals, "requests", usage.requests.unwrap_or(1));
+                add_f(&mut totals, "costUsd", step_cost); add_f(&mut totals, "cacheSavedUsd", step_saved);
                 self.meta.extra.insert("totals".into(), totals);
-                self.meta.extra.insert("lastRequestUsage".into(), json!({"inputTokens": usage.input_tokens, "outputTokens": usage.output_tokens, "cachedTokens": usage.cached_tokens, "cacheMissTokens": usage.cache_miss_tokens, "cacheHitRate": usage.cache_hit_rate, "cacheReported": usage.cache_reported, "reasoningTokens": usage.reasoning_tokens, "ts": now_iso()}));
+                let last_usage = self.last_usage.clone().unwrap_or_else(|| usage.clone());
+                self.meta.extra.insert("lastRequestUsage".into(), json!({
+                    "inputTokens": last_usage.input_tokens, "outputTokens": last_usage.output_tokens,
+                    "cachedTokens": last_usage.cached_tokens, "cacheMissTokens": last_usage.cache_miss_tokens,
+                    "cacheHitRate": last_usage.cache_hit_rate, "cacheReported": last_usage.cache_reported,
+                    "reasoningTokens": last_usage.reasoning_tokens,
+                    "costUsd": last_cost.as_ref().map(|c| c.total_usd),
+                    "cacheSavedUsd": last_cost.as_ref().map(|c| c.cache_saved_usd),
+                    "pricingPeriod": last_cost.as_ref().map(|c| c.period.clone()),
+                    "ts": now_iso()
+                }));
             }
+            result.usage = step_usage.clone();
+            self.session.meta = self.meta.clone();
             let msg = result.message.clone();
             let text_part = msg.text();
             let has_tools = msg.tool_calls.as_ref().map(|c| !c.is_empty()).unwrap_or(false);
@@ -974,13 +1141,14 @@ impl SessionRuntime {
             if !text_part.is_empty() { final_text = text_part.clone(); }
             if !text_part.is_empty() || assistant_message.reasoning_content.as_deref().map(|r| !r.trim().is_empty()).unwrap_or(false) {
                 if let Some(arr) = self.meta.extra.get_mut("assistantStats").and_then(Value::as_array_mut) {
-                    arr.push(json!({"inputTokens": result.usage.as_ref().map(|u| u.input_tokens).unwrap_or(0), "outputTokens": result.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0), "reasoningTokens": result.usage.as_ref().map(|u| u.reasoning_tokens).unwrap_or(0), "cacheHitRate": result.usage.as_ref().map(|u| u.cache_hit_rate).unwrap_or(0.0), "latencyMs": latency_ms, "ttftMs": result.ttft_ms}));
+                    arr.push(json!({"inputTokens": result.usage.as_ref().map(|u| u.input_tokens).unwrap_or(0), "outputTokens": result.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0), "reasoningTokens": result.usage.as_ref().map(|u| u.reasoning_tokens).unwrap_or(0), "cacheHitRate": result.usage.as_ref().map(|u| u.cache_hit_rate).unwrap_or(0.0), "latencyMs": latency_ms, "ttftMs": result.ttft_ms, "costUsd": step_cost, "cacheSavedUsd": step_saved, "continuations": continuations}));
                 } else {
-                    let entry = json!([{"inputTokens": result.usage.as_ref().map(|u| u.input_tokens).unwrap_or(0), "outputTokens": result.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0), "reasoningTokens": result.usage.as_ref().map(|u| u.reasoning_tokens).unwrap_or(0), "cacheHitRate": result.usage.as_ref().map(|u| u.cache_hit_rate).unwrap_or(0.0), "latencyMs": latency_ms, "ttftMs": result.ttft_ms}]);
+                    let entry = json!([{"inputTokens": result.usage.as_ref().map(|u| u.input_tokens).unwrap_or(0), "outputTokens": result.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0), "reasoningTokens": result.usage.as_ref().map(|u| u.reasoning_tokens).unwrap_or(0), "cacheHitRate": result.usage.as_ref().map(|u| u.cache_hit_rate).unwrap_or(0.0), "latencyMs": latency_ms, "ttftMs": result.ttft_ms, "costUsd": step_cost, "cacheSavedUsd": step_saved, "continuations": continuations}]);
                     self.meta.extra.insert("assistantStats".into(), entry);
                 }
             }
-            emit(json!({"type": "assistant_message", "sessionId": self.id, "turnId": turn_id, "step": steps, "message": serde_json::to_value(&assistant_message)?, "usage": result.usage, "ttftMs": result.ttft_ms, "latencyMs": latency_ms, "finishReason": result.finish_reason}));
+            emit(json!({"type": "assistant_message", "sessionId": self.id, "turnId": turn_id, "step": steps, "message": serde_json::to_value(&assistant_message)?, "usage": result.usage, "ttftMs": result.ttft_ms, "latencyMs": latency_ms, "finishReason": result.finish_reason, "cost": last_cost.as_ref().map(|c| c.to_json()), "continuations": continuations}));
+            if let Some((st, msg)) = forced { status = st; error = Some(msg); break 'outer; }
             // update goal turn tracking once per turn (after first assistant response)
             if steps == 1 {
                 if let Ok(Some(goal)) = self.host.goals.get(&self.id) { let _ = self.host.goals.record_turn(&self.id, turn_usage.as_ref().map(|u| u.total_tokens).unwrap_or(0)); let _ = goal; }
@@ -1026,7 +1194,7 @@ impl SessionRuntime {
         if let Some(err) = &error {
             emit(json!({"type": "error", "sessionId": self.id, "turnId": turn_id, "message": err}));
         }
-        emit(json!({"type": "turn_end", "sessionId": self.id, "turnId": turn_id, "status": status, "text": final_text, "error": error, "usage": turn_usage, "steps": steps, "durationMs": now_ms().saturating_sub(started_at) as u64}));
+        emit(json!({"type": "turn_end", "sessionId": self.id, "turnId": turn_id, "status": status, "text": final_text, "error": error, "usage": turn_usage, "steps": steps, "costUsd": turn_cost_usd, "cacheSavedUsd": turn_saved_usd, "durationMs": now_ms().saturating_sub(started_at) as u64}));
         Ok(TurnResult { status, text: final_text, error, usage: turn_usage, steps })
     }
 }

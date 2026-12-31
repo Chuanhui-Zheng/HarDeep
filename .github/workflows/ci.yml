@@ -41,7 +41,14 @@ jobs:
       - name: Pack and install the tarball through npm
         run: |
           npm pack --pack-destination /tmp
-          npm install -g /tmp/hardeep-0.9.1.tgz
+          npm install -g /tmp/hardeep-0.9.2.tgz
           hardeep --version
           hardeep --help >/dev/null
           hardeep blueprint --json >/dev/null
+      - name: Install from git URL and prepare binary on first launch
+        env:
+          HARDEEP_NO_DOWNLOAD: "1"
+        run: |
+          npm install -g "git+file://$GITHUB_WORKSPACE"
+          hardeep --version
+          hardeep --help >/dev/null

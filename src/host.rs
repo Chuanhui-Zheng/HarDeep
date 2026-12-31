@@ -41,7 +41,7 @@ pub struct SessionMeta {
 fn d_untitled() -> String { "Untitled session".into() }
 fn d_true_bool() -> bool { true }
 fn d_mode_s() -> String { "auto-edit".into() }
-fn d_pack_s() -> String { "core".into() }
+fn d_pack_s() -> String { "all".into() }
 impl SessionMeta {
     pub fn spine_system(&self) -> String { self.spine.as_ref().and_then(|s| s.get("system")).and_then(Value::as_str).unwrap_or("").to_string() }
     pub fn plan(&self) -> Vec<Value> { self.extra.get("plan").and_then(Value::as_array).cloned().unwrap_or_default() }

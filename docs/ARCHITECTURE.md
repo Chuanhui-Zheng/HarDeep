@@ -46,8 +46,9 @@ cacheReported, reasoningTokens}`. Endpoints on `opencode.ai` automatically send
 
 ## Tool registry
 
-`ToolRegistry` registers core, extended, MCP and dynamic tools. Core pack is the
-default. MCP-pack tools are always included. MCP wrappers register as
+`ToolRegistry` registers core, extended, MCP and dynamic tools. The `all` pack is
+the default so extended tools such as `web_fetch` are available out of the box;
+`core` and `core+<tool>,...` remain available for minimal/selective setups. MCP-pack tools are always included. MCP wrappers register as
 `mcp__<server>__<tool>` with read risk only when the server marks
 `readOnlyHint`. Registry execution enforces the enabled set, JSON object args,
 permission matrix and denial/approval flow.

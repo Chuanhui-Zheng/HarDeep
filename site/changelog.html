@@ -46,7 +46,7 @@
               <h3>Focused tool packs, smoother TUI rendering and hardened packaging</h3>
               <p>Current release tightening default context, smoothing transcript scrolling and modal rendering, and hardening git/tarball installs.</p>
               <ul>
-                <li><strong>Tool packs:</strong> default <code>core</code> trimmed to 10 essential tools, 9 opt-in extended tools, selective <code>core+ocr_document,read_image</code> syntax; MCP resource helpers register only when a server is connected.</li>
+                <li><strong>Tool packs:</strong> default <code>all</code> exposes all 10 core and 9 extended tools so the model calls them automatically when needed; <code>core</code> remains the minimal pack and <code>core+ocr_document,read_image</code> adds selected tools; MCP resource helpers register only when a server is connected.</li>
                 <li><strong>TUI:</strong> bracketed block context bar with percentage (<code>ctx [████▒▒▒▒] 50.0%</code>); dim modal backdrop with atomic synchronized frames; cached transcript layout and batched wheel events for smooth scrolling; green thinking/tool side rail without blank gaps or intermediate HAR headers; TTFT-excluded token speed.</li>
                 <li><strong>Terminal robustness:</strong> explicit 256-color fallback ignores <code>NO_COLOR</code>/<code>TERM=dumb</code> for the full-screen UI so home never renders all-white.</li>
                 <li><strong>Packaging:</strong> npm git installs prepare the native binary lazily on first launch; removed postinstall; safer download directory/error handling and <code>HARDEEP_NO_DOWNLOAD</code>.</li>

@@ -31,7 +31,7 @@
 | **TUI** | Original Rust cell-buffer renderer. Launch screen with a giant `HAR⋆DEEP` block logo, input box, route line and shortcut hints. Main view is full-width with modal popups: top session bar (title + clickable **+ New session**), left-aligned user messages and AI replies, mouse-wheel scrolling, per-reply timing and token stats in the assistant header (`total · ttft · in/out · tk/s`), and bottom status bar with English `Shift+Tab <mode>` and a bracketed block context bar with percentage (`ctx [████▒▒▒▒] 50.0%`). Shift+Tab cycles modes; Tab never changes mode. Every launch checks for updates and asks whether to update now or later. |
 | **Context Tide** | Frozen spine, reasoning burn, duplicate collapse, evidence capsules + content-addressed vault (`evidence_recall`), warm-prefix hold, append-only chronicle folds, rare consolidation, persistent disk summary cache, deterministic extractive fallback. |
 | **Providers** | `auto` (default, probes the URL), `openai-compatible`, `anthropic-compatible`, `deepseek` official protocol, `gemini`. **No provider or model is created by default**; add DeepSeek yourself if you want it. OpenCode gateway URLs automatically receive `x-opencode-session`; stale saved session routes automatically rebind to the configured route. |
-| **Tools** | Curated after [Pi](https://github.com/earendil-works/pi): core pack (10 tools), extended pack (9, opt in with `--tool-pack all` or `core+<tool>,<tool>`), and MCP tools/helpers registered only when servers are configured. Sandbox, approvals, skills retained. `git_diff`/`git_status` and redundant batch wrappers removed. |
+| **Tools** | All 19 built-in tools are enabled by default (10 core + 9 extended such as `web_fetch`, `agent`, OCR and image reading) so the model calls them whenever needed. `--tool-pack core` keeps a minimal 10-tool pack; `core+<tool>,<tool>` adds selected extended tools. MCP tools/helpers register only when servers are configured. Sandbox, approvals, skills retained. `git_diff`/`git_status` and redundant batch wrappers removed. |
 | **Senses** | Image attachments via `/image` or `exec --image`; `read_image` sends real vision parts to all supported protocols. `ocr_document` extracts PDFs/scans via text layer, tesseract or macOS Vision. |
 | **MCP** | Stdio and streamable HTTP servers; tools discovered as `mcp__<server>__<tool>`; resources via `mcp_list_resources` / `mcp_read_resource`; `/mcp` panel and CLI. |
 | **Pi-compatible packages** | npm, git and local packages add prompts, themes, skills, MCP servers and extension manifests; static extension commands/prompts are indexed without adding a JS runtime dependency to the core. |
@@ -87,11 +87,13 @@ Add connections with `/provider` in the TUI, onboarding, or `hardeep config`; `h
 
 ## Tools
 
-**Core (default pack, 10):** `read_file`, `write_file`, `edit_file`, `glob`, `grep`, `bash`, `task_output`, `task_stop`, `evidence_recall`, `update_plan`
+**Default pack (`all`, 19):** all core and extended tools are exposed to the model, which invokes them automatically when a task needs them.
 
-**Extended (`--tool-pack all`, 9):** `list_dir`, `memory_read`, `memory_write`, `web_fetch`, `skill_read`, `workflow_run`, `agent`, `read_image`, `ocr_document`
+**Core (10):** `read_file`, `write_file`, `edit_file`, `glob`, `grep`, `bash`, `task_output`, `task_stop`, `evidence_recall`, `update_plan`
 
-**Selective pack:** `--tool-pack core+ocr_document,read_image` enables the core pack plus only the named extended tools (for example to use OCR without paying for all 19 tools).
+**Extended (9):** `list_dir`, `memory_read`, `memory_write`, `web_fetch`, `skill_read`, `workflow_run`, `agent`, `read_image`, `ocr_document`
+
+**Minimal / selective packs:** `--tool-pack core` keeps only the 10 core tools; `--tool-pack core+ocr_document,read_image` enables the core pack plus only the named extended tools (for example to use OCR without paying for all 19 tools).
 
 **MCP (registered only when at least one MCP server is connected):** `mcp_list_resources`, `mcp_read_resource`, plus `mcp__<server>__<tool>` for each discovered remote tool. With no MCP servers configured they cost 0 schema tokens.
 

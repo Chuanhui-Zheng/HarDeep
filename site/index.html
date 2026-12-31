@@ -141,17 +141,17 @@
         </div>
         <div class="tool-columns">
           <div class="list-card">
-            <h3>Core tools <small>default pack</small></h3>
+            <h3>Core tools <small>always included</small></h3>
             <div class="chips">
               <code>read_file</code><code>write_file</code><code>edit_file</code><code>glob</code><code>grep</code><code>bash</code><code>task_output</code><code>task_stop</code><code>evidence_recall</code><code>update_plan</code>
             </div>
           </div>
           <div class="list-card">
-            <h3>Extended &amp; dynamic <small>all pack / discovered</small></h3>
+            <h3>Extended &amp; dynamic <small>enabled by default / discovered</small></h3>
             <div class="chips">
               <code>list_dir</code><code>memory_read</code><code>memory_write</code><code>web_fetch</code><code>skill_read</code><code>workflow_run</code><code>agent</code><code>read_image</code><code>ocr_document</code><code>mcp_list_resources</code><code>mcp_read_resource</code><code>mcp__&lt;server&gt;__&lt;tool&gt;</code>
             </div>
-            <p class="mini-note">MCP tools and resource helpers are discovered from configured stdio or streamable HTTP servers and registered automatically; with no MCP servers they cost 0 tokens. Use <code>--tool-pack core+ocr_document</code> to add individual extended tools.</p>
+            <p class="mini-note">MCP tools and resource helpers are discovered from configured stdio or streamable HTTP servers and registered automatically; with no MCP servers they cost 0 tokens. All extended tools are enabled by default; use <code>--tool-pack core</code> for the minimal 10-tool pack or <code>--tool-pack core+ocr_document</code> to add individual ones.</p>
           </div>
         </div>
         <div class="feature-strip">

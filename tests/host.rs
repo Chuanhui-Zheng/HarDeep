@@ -22,7 +22,17 @@ fn provider_config() -> Value {
 #[tokio::test]
 async fn fresh_config_never_injects_a_provider_or_model() {
     let cfg = normalize_config(&json!({}));
+    assert_eq!(cfg.tool_pack, "all"); assert_eq!(cfg.schema, CONFIG_SCHEMA);
     assert!(cfg.providers.is_empty()); assert_eq!(cfg.provider, ""); assert_eq!(cfg.model, "");
+    let legacy = normalize_config(&json!({"schema": 1, "toolPack": "core"}));
+    assert_eq!(legacy.tool_pack, "all"); assert_eq!(legacy.schema, CONFIG_SCHEMA);
+    let selective = normalize_config(&json!({"schema": 1, "toolPack": "core+web_fetch"}));
+    assert_eq!(selective.tool_pack, "core+web_fetch"); assert_eq!(selective.schema, CONFIG_SCHEMA);
+    let explicit_core = normalize_config(&json!({"schema": CONFIG_SCHEMA, "toolPack": "core"}));
+    assert_eq!(explicit_core.tool_pack, "core");
+    let mut legacy_raw = json!({"schema": 1, "toolPack": "core"});
+    let updated = set_config_value(&mut legacy_raw, "toolPack", json!("core")).unwrap();
+    assert_eq!(updated.tool_pack, "core"); assert_eq!(updated.schema, CONFIG_SCHEMA);
     assert!(resolve_selection(&cfg, None, None, None, None).is_none());
     assert!(enabled_model_entries(&cfg).is_empty());
     let (host, _home, _cwd) = setup_host(None, &[], false, HostOptions::default()).await;

@@ -44,6 +44,7 @@ async fn cli_fresh_has_no_provider_and_refuses_honestly() {
     let (home, cwd) = setup();
     let (code, out, err) = run_cli(&["blueprint", "--json"], &home, &cwd, &[], None).await; assert_eq!(code, 0, "{err}");
     let bp: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(bp["tools"]["pack"], "all");
     assert_eq!(bp["provider"]["configured"], false); assert_eq!(bp["provider"]["id"], Value::Null); assert_eq!(bp["models"].as_array().unwrap().len(), 0);
     let core: Vec<&str> = bp["tools"]["core"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     for tool in ["read_file", "write_file", "edit_file", "glob", "grep", "bash", "task_output", "task_stop", "evidence_recall", "update_plan"] { assert!(core.contains(&tool), "missing core tool {tool}"); }
@@ -96,6 +97,9 @@ async fn cli_config_trust_memory_and_workflows() {
     let (_, out, _) = run_cli(&["config", "list", "--json"], &home, &cwd, &[], None).await;
     let list: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(list["theme"], "dawn"); assert_eq!(list["providers"], json!({})); assert_eq!(list["provider"], "");
+    assert_eq!(list["toolPack"], "all"); assert_eq!(list["schema"], 2);
+    assert_eq!(run_cli(&["config", "set", "toolPack", "core"], &home, &cwd, &[], None).await.0, 0);
+    assert_eq!(run_cli(&["config", "get", "toolPack"], &home, &cwd, &[], None).await.1.trim(), "core");
     assert!(run_cli(&["trust"], &home, &cwd, &[], None).await.1.contains("Trusted"));
     let (code, out, err) = run_cli(&["memory", "add", "Use tabs in this repo", "--scope", "project", "--json"], &home, &cwd, &[], None).await; assert_eq!(code, 0, "{err}");
     let entry: Value = serde_json::from_str(&out).unwrap(); assert!(entry["id"].as_str().unwrap().starts_with("mem_"));

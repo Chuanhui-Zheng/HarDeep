@@ -43,7 +43,7 @@ TUI options:
   --plan | --yolo          Start in read-only plan mode / Full access
   --model <id> --provider <id> --base-url <url> --kind <auto|openai-compatible|anthropic-compatible|deepseek|gemini> --effort <off|low|high|max>
   --trust | --untrusted    Override workspace trust for this invocation
-  --tool-pack core|all|core+<tool>,...  Tool manifest (default: core)
+  --tool-pack all|core|core+<tool>,...  Tool manifest (default: all; core is minimal)
 
 Examples:
   hardeep
@@ -221,7 +221,7 @@ pub fn format_blueprint(bp: &Value) -> String {
     lines.push(format!("  summary cache: {}", if ctx["summaryCache"]["enabled"].as_bool().unwrap_or(true) { format!("{} local entries, max {}, ttl {}d", ctx["summaryCache"]["entries"], ctx["summaryCache"]["maxEntries"], ctx["summaryCache"]["ttlDays"]) } else { "disabled".into() }));
     lines.push(format!("  tiers: {}", ctx["tiers"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" → ")).unwrap_or_default()));
     lines.push(String::new());
-    lines.push(format!("tools ({} pack: {} core / {} all, ~{} vs ~{} schema tok)", bp["tools"]["pack"].as_str().unwrap_or("core"), bp["tools"]["coreCount"], bp["tools"]["allCount"], bp["tools"]["coreSchemaTokens"], bp["tools"]["allSchemaTokens"]));
+    lines.push(format!("tools ({} pack: {} core / {} all, ~{} vs ~{} schema tok)", bp["tools"]["pack"].as_str().unwrap_or("all"), bp["tools"]["coreCount"], bp["tools"]["allCount"], bp["tools"]["coreSchemaTokens"], bp["tools"]["allSchemaTokens"]));
     lines.push(format!("  core: {}", bp["tools"]["core"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()));
     lines.push(format!("  extra: {}", bp["tools"]["extended"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()));
     lines.push(String::new());

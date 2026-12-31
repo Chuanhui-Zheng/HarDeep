@@ -290,6 +290,7 @@ async fn mcp_stdio_fixture_tools_resources_and_errors() {
 
 #[tokio::test]
 async fn mcp_streamable_http_transport() {
+    hardeep::provider::install_crypto();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap(); let addr = listener.local_addr().unwrap();
     let requests: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
     let req_clone = requests.clone();

@@ -119,6 +119,28 @@ async fn main_welcome_layout_status_bar_narrow_and_short_sizes() {
     host.shutdown().await;
 }
 
+#[tokio::test]
+async fn input_uses_real_terminal_cursor_for_ime_on_launch_and_main() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], false).await;
+    assert_eq!(app.screen, ScreenKind::Launch);
+    let s0 = app.render_screen(108, 32);
+    let (cx0, cy0) = s0.cursor.expect("launch input should expose a real cursor position for IME");
+    app.insert_input("nihao");
+    let s1 = app.render_screen(108, 32);
+    let (cx1, cy1) = s1.cursor.expect("launch cursor after typing");
+    assert_eq!(cy1, cy0);
+    assert!(cx1 > cx0, "caret should advance with input: {cx0} -> {cx1}");
+    app.clear_input();
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    assert_eq!(app.screen, ScreenKind::Main);
+    let s2 = app.render_screen(108, 32);
+    let (cx2, cy2) = s2.cursor.expect("main composer should expose a real cursor position for IME");
+    assert!(cx2 > 0 && cy2 > 0);
+    app.open_provider_overlay();
+    assert!(app.render_screen(108, 32).cursor.is_none(), "cursor should hide while an overlay is open");
+    host.shutdown().await;
+}
+
 #[test]
 fn ansi256_palette_does_not_collapse_to_white() {
     // Terminal.app uses TERM=xterm-256color without COLORTERM=truecolor.

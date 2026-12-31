@@ -166,10 +166,10 @@ pub fn sgr_style(style: &Style, mode: &str) -> String {
 struct Cell { ch: String, style: Style, skip: bool }
 impl Default for Cell { fn default() -> Self { Self { ch: " ".into(), style: Style::default(), skip: false } } }
 
-pub struct Screen { pub width: usize, pub height: usize, cells: Vec<Cell>, pub theme: Theme }
+pub struct Screen { pub width: usize, pub height: usize, cells: Vec<Cell>, pub theme: Theme, pub cursor: Option<(usize, usize)> }
 impl Screen {
     pub fn new(width: usize, height: usize, theme: &Theme) -> Self {
-        let mut s = Self { width, height, cells: vec![Cell::default(); width * height], theme: theme.clone() };
+        let mut s = Self { width, height, cells: vec![Cell::default(); width * height], theme: theme.clone(), cursor: None };
         s.fill(Style::new().bg(&theme.bg).fg(&theme.text));
         s
     }
@@ -1855,13 +1855,13 @@ impl TuiApp {
         screen.write(px + 2, box_y + 1, &truncate_width(&info, panel_w.saturating_sub(4)), Style::new().fg(&t.faint).bg(&t.panel), panel_w.saturating_sub(4));
         let inner_w = panel_w.saturating_sub(4);
         if self.input.is_empty() {
-            screen.write(px + 3, box_y + 3, "▌", Style::new().fg(&t.accent).bg(&t.panel).bold(), 1);
             screen.write(px + 5, box_y + 3, &truncate_width("Ask anything…  Describe a task or ask a question", inner_w.saturating_sub(2)), Style::new().fg(&t.faint).bg(&t.panel).italic(), inner_w.saturating_sub(2));
+            if self.overlay.is_none() && self.update_prompt.is_none() { screen.cursor = Some((px + 3, box_y + 3)); }
         } else {
             let shown = truncate_width(&self.input.replace('\n', " "), inner_w.saturating_sub(2));
             screen.write(px + 3, box_y + 3, &shown, Style::new().fg(&t.text_strong).bg(&t.panel), inner_w.saturating_sub(2));
             let cx = px + 3 + string_width(&self.input.replace('\n', " ").chars().take(self.cursor).collect::<String>());
-            screen.write(cx.min(px + panel_w - 2), box_y + 3, "▌", Style::new().fg(&t.accent).bg(&t.panel).bold(), 1);
+            if self.overlay.is_none() && self.update_prompt.is_none() { screen.cursor = Some((cx.min(px + panel_w - 2), box_y + 3)); }
         }
         y = box_y + box_h + 1;
         let hints = "Enter start · Shift+Tab mode · / commands · @ files · ^P model · ^K sessions";
@@ -1955,7 +1955,6 @@ impl TuiApp {
             screen.write(x0, yy, "▌", Style::new().fg(if active_line && self.overlay.is_none() { &t.accent } else { &t.border }).bg(&t.panel).bold(), 1);
             screen.write(x0 + main_w - 1, yy, "│", Style::new().fg(&t.border).bg(&t.panel), 1);
             if empty {
-                if i == 0 { screen.write(x0 + 3, yy, "▌", Style::new().fg(&t.accent).bg(&t.panel).bold(), 1); }
                 let placeholder = if self.running { "Queue a follow-up for the next turn…" } else { "Ask anything… \"Fix a failing test or explain this codebase\"" };
                 screen.write(x0 + 4, yy, &truncate_width(placeholder, inner_w.saturating_sub(1)), Style::new().fg(&t.faint).bg(&t.panel), inner_w.saturating_sub(1));
             } else {
@@ -1963,12 +1962,16 @@ impl TuiApp {
                 if let Some(line) = input_lines.get(line_idx.min(input_lines.len().saturating_sub(1))) {
                     screen.write(x0 + 3, yy, &truncate_width(line, inner_w), Style::new().fg(&t.text_strong).bg(&t.panel), inner_w);
                 }
-                if i == 0 {
-                    let before: String = self.input.chars().take(self.cursor).collect();
-                    let col = string_width(&before.replace('\t', "  ")) % inner_w.max(1);
-                    screen.write((x0 + 3 + col).min(x0 + main_w - 2), yy, "▌", Style::new().fg(&t.accent).bg(&t.panel).bold(), 1);
-                }
             }
+        }
+        if self.overlay.is_none() && self.update_prompt.is_none() {
+            let before: String = self.input.chars().take(self.cursor).collect();
+            let before_disp = before.replace('\t', "  ");
+            let prefix_lines = wrap_text(&before_disp, inner_w.max(1));
+            let caret_row = prefix_lines.len().saturating_sub(1).min(vis_count.saturating_sub(1));
+            let caret_col = string_width(prefix_lines.last().map(String::as_str).unwrap_or(""));
+            let caret_x = (x0 + 3 + caret_col).min(x0 + main_w - 2);
+            screen.cursor = Some((caret_x, box_y + caret_row));
         }
         // status bar
         let hy = h - 1;
@@ -2755,13 +2758,20 @@ impl TerminalGuard {
     fn enter() -> std::io::Result<Self> {
         terminal::enable_raw_mode()?;
         let mut out = std::io::stdout();
-        crossterm::execute!(out, crossterm::terminal::EnterAlternateScreen, crossterm::cursor::Hide, event::EnableMouseCapture, event::EnableBracketedPaste)?;
+        crossterm::execute!(out, crossterm::terminal::EnterAlternateScreen, event::EnableMouseCapture, event::EnableBracketedPaste)?;
+        // Keep the real terminal cursor at the input caret so IME preedit
+        // (pinyin composition) stays visible. DECSCUSR=5 is a blinking bar;
+        // OSC 12 sets its color to the theme accent where supported.
+        out.write_all(b"\x1b[5 q\x1b]12;#3ce6c4\x07")?;
+        out.flush()?;
         Ok(Self)
     }
 }
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         let mut out = std::io::stdout();
+        let _ = out.write_all(b"\x1b[0 q\x1b]112\x07");
+        let _ = out.flush();
         let _ = crossterm::execute!(out, event::DisableBracketedPaste, event::DisableMouseCapture, crossterm::terminal::LeaveAlternateScreen, crossterm::cursor::Show);
         let _ = terminal::disable_raw_mode();
     }
@@ -2811,10 +2821,18 @@ pub async fn run_tui(options: HostOptions, launch: TuiLaunchOptions) -> Result<i
                 // Single atomic write with terminal sync and autowrap disabled:
                 // a glyph-width mismatch or a slow terminal can no longer wrap
                 // rows and shift/distort popups or the rest of the frame.
+                let cursor = screen.cursor;
+                let accent = screen.theme.accent.clone();
                 let mut out = std::io::stdout().lock();
                 let _ = out.write_all(b"\x1b[?2026h\x1b[?7l\x1b[H");
                 let _ = out.write_all(frame.as_bytes());
-                let _ = out.write_all(b"\x1b[?7h\x1b[?2026l");
+                let _ = out.write_all(b"\x1b[?7h");
+                if let Some((cx, cy)) = cursor {
+                    let _ = write!(out, "\x1b[{};{}H\x1b]12;{}\x07\x1b[?25h", cy + 1, cx + 1, accent);
+                } else {
+                    let _ = out.write_all(b"\x1b[?25l");
+                }
+                let _ = out.write_all(b"\x1b[?2026l");
                 let _ = out.flush();
                 last_frame = frame;
             }

@@ -172,6 +172,37 @@ async fn input_caret_blinks_on_launch_and_main() {
 }
 
 #[test]
+fn fill_rect_clears_wide_glyph_halves_at_overlay_edges() {
+    let theme = builtin_themes().get("abyss").unwrap().clone();
+    let mut screen = Screen::new(24, 4, &theme);
+    screen.write(0, 2, "中文中文中文中文", Style::new(), 24);
+    screen.fill_rect(5, 1, 10, 3, Style::new());
+    screen.draw_box(5, 1, 10, 3, Style::new(), Style::new(), None, Style::new());
+    let lines = screen.to_lines();
+    for (y, line) in lines.iter().enumerate() {
+        assert!(string_width(line) <= 24, "row {y} width overflow: {line:?}");
+    }
+    let row = &lines[2];
+    let prefix: String = row.chars().take_while(|c| *c != '│').collect();
+    assert_eq!(string_width(&prefix), 5, "left border must stay at column 5: {row:?}");
+}
+
+#[tokio::test]
+async fn main_caret_advances_through_trailing_spaces() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
+    app.now_ms_override = Some(0);
+    let before = app.render_screen(108, 32).cursor.expect("caret visible");
+    app.insert_input(" ");
+    let one = app.render_screen(108, 32).cursor.expect("caret visible after first space");
+    assert_eq!(one.1, before.1);
+    assert_eq!(one.0, before.0 + 1, "space must move the blinking caret");
+    app.insert_input("  ");
+    let three = app.render_screen(108, 32).cursor.expect("caret visible after spaces");
+    assert_eq!(three.0, before.0 + 3);
+    host.shutdown().await;
+}
+
+#[test]
 fn ansi256_palette_does_not_collapse_to_white() {
     // Terminal.app uses TERM=xterm-256color without COLORTERM=truecolor.
     let bg = sgr_style(&Style::new().fg("#e6f2fb").bg("#05080d"), "256");

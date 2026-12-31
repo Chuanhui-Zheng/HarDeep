@@ -178,7 +178,31 @@ impl Screen {
     fn idx(&self, x: usize, y: usize) -> Option<usize> { if x < self.width && y < self.height { Some(y * self.width + x) } else { None } }
     pub fn fill(&mut self, style: Style) { for c in &mut self.cells { c.ch = " ".into(); c.style = style.clone(); c.skip = false; } }
     pub fn fill_rect(&mut self, x: usize, y: usize, w: usize, h: usize, style: Style) {
-        for yy in y..(y + h).min(self.height) { for xx in x..(x + w).min(self.width) { if let Some(i) = self.idx(xx, yy) { self.cells[i] = Cell { ch: " ".into(), style: style.clone(), skip: false }; } } }
+        if w == 0 || h == 0 { return; }
+        let right = x.saturating_add(w);
+        for yy in y..(y + h).min(self.height) {
+            // Clear orphaned halves of wide glyphs straddling either edge;
+            // otherwise a CJK char outside the rect can shift the entire row.
+            if x > 0 {
+                if let Some(i) = self.idx(x - 1, yy) {
+                    if self.cells[i].ch.width() == 2 {
+                        let old = self.cells[i].style.clone();
+                        self.cells[i] = Cell { ch: " ".into(), style: old, skip: false };
+                    }
+                }
+            }
+            for xx in x..right.min(self.width) {
+                if let Some(i) = self.idx(xx, yy) { self.cells[i] = Cell { ch: " ".into(), style: style.clone(), skip: false }; }
+            }
+            if right < self.width {
+                if let Some(i) = self.idx(right, yy) {
+                    if self.cells[i].skip {
+                        let old = self.cells[i].style.clone();
+                        self.cells[i] = Cell { ch: " ".into(), style: old, skip: false };
+                    }
+                }
+            }
+        }
     }
     pub fn dim_backdrop(&mut self) {
         if self.width * self.height > 4_000_000 { return; }
@@ -267,6 +291,32 @@ impl Screen {
         }
         out
     }
+}
+
+pub fn wrap_input_lines(text: &str, width: usize) -> Vec<String> {
+    // Input wrapping keeps every character (including trailing spaces) so the
+    // caret column/row matches what is displayed. Unlike wrap_text this does
+    // not trim or collapse whitespace.
+    let width = width.max(1);
+    let mut out = Vec::new();
+    for raw in text.split('\n') {
+        if raw.is_empty() { out.push(String::new()); continue; }
+        let mut line = String::new();
+        let mut used = 0usize;
+        for ch in raw.chars() {
+            let w = char_width(ch).max(1);
+            if used + w > width && !line.is_empty() {
+                out.push(line);
+                line = String::new();
+                used = 0;
+            }
+            line.push(ch);
+            used += w;
+        }
+        out.push(line);
+    }
+    if out.is_empty() { out.push(String::new()); }
+    out
 }
 
 pub fn char_width(c: char) -> usize { c.width().unwrap_or(0) }
@@ -1193,7 +1243,7 @@ impl TuiApp {
         self.force_redraw = true;
     }
     fn estimated_transcript_height(&self) -> usize {
-        let input_lines = if self.input.is_empty() { 1 } else { wrap_text(&self.input.replace('\t', "  "), self.cols.saturating_sub(8).max(1)).len() };
+        let input_lines = wrap_input_lines(&self.input.replace('\t', "  "), self.cols.saturating_sub(8).max(1)).len();
         let vis = input_lines.clamp(1, 4);
         let comp_top = self.rows.saturating_sub(2 + vis);
         let popup_h = if self.popup.is_some() { self.popup.as_ref().map(|p| p.matches.len().min(6) + 2).unwrap_or(0) } else { 0 };
@@ -1341,7 +1391,7 @@ impl TuiApp {
         let h = self.rows.max(6); let w = self.cols.max(20);
         let x0 = 2usize; let main_w = w.saturating_sub(4).max(20);
         let input_display = self.input.replace('\t', "  ");
-        let input_lines = if input_display.is_empty() { vec![String::new()] } else { wrap_text(&input_display, main_w.saturating_sub(4)) };
+        let input_lines = wrap_input_lines(&input_display, main_w.saturating_sub(4));
         let vis_count = input_lines.len().clamp(1, 4);
         let comp_top = h.saturating_sub(2 + vis_count);
         let popup_h = if self.popup.is_some() { self.popup.as_ref().map(|p| p.matches.len().min(6) + 2).unwrap_or(0) } else { 0 };
@@ -2017,7 +2067,7 @@ impl TuiApp {
         // layout
         let x0 = 2usize; let main_w = w.saturating_sub(4).max(20);
         let input_display = self.input.replace('\t', "  ");
-        let input_lines = if input_display.is_empty() { vec!["".to_string()] } else { wrap_text(&input_display, main_w.saturating_sub(4)) };
+        let input_lines = wrap_input_lines(&input_display, main_w.saturating_sub(4));
         let vis_count = input_lines.len().clamp(1, 4);
         let comp_top = h.saturating_sub(2 + vis_count);
         let popup_h = if self.popup.is_some() { self.popup.as_ref().map(|p| p.matches.len().min(6) + 2).unwrap_or(0) } else { 0 };
@@ -2067,7 +2117,7 @@ impl TuiApp {
         if self.input_focused() && self.input_blink_visible() {
             let before: String = self.input.chars().take(self.cursor).collect();
             let before_disp = before.replace('\t', "  ");
-            let prefix_lines = wrap_text(&before_disp, inner_w.max(1));
+            let prefix_lines = wrap_input_lines(&before_disp, inner_w.max(1));
             let caret_row = prefix_lines.len().saturating_sub(1).min(vis_count.saturating_sub(1));
             let caret_col = string_width(prefix_lines.last().map(String::as_str).unwrap_or(""));
             let caret_x = (x0 + 3 + caret_col).min(x0 + main_w - 2);

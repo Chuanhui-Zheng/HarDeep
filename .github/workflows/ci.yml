@@ -41,7 +41,7 @@ jobs:
       - name: Pack and install the tarball through npm
         run: |
           npm pack --pack-destination /tmp
-          npm install -g /tmp/hardeep-0.9.2.tgz
+          npm install -g /tmp/hardeep-0.9.3.tgz
           hardeep --version
           hardeep --help >/dev/null
           hardeep blueprint --json >/dev/null

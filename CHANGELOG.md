@@ -1,12 +1,32 @@
 # Changelog
 
 All notable changes to HarDeep. Dates follow the repository timeline
-(2026-09-12 → 2026-12-30). Releases v0.1.0 through v0.9.0 are milestones; the
-current release is **v0.9.2**.
+(2026-09-12 → 2026-12-31). Releases v0.1.0 through v0.9.2 are milestones; the
+current release is **v0.9.3**.
+
+## v0.9.3 — 2026-12-31
+
+Current release. Approval prompts, all built-in tools enabled by default and
+precision TUI fixes.
+
+- **Approval & TUI:** TUI registers the approval handler so `auto-edit` `bash`
+  requests show an APPROVAL REQUIRED modal (allow once / exact / session / deny)
+  instead of silently failing; the thin terminal caret bar blinks on launch and
+  main input boxes while the left rail stays steady; trailing spaces advance the
+  caret; overlay fills clear orphaned wide-glyph halves so CJK background text
+  no longer corrupts modal borders; real cursor stays at the input caret for IME.
+- **Tools:** default `all` exposes all 19 built-in tools (10 core + 9 extended
+  including `web_fetch`, `agent`, OCR and image reading) so the model calls them
+  automatically; legacy `schema: 1` configs with `toolPack: core` migrate to
+  `all`; `core` and `core+<tool>,<tool>` remain available as explicit minimal or
+  selective packs.
+- **Tests/runtime:** install rustls crypto provider in the MCP HTTP fixture;
+  TUI tests cover approval flow, caret blinking, trailing spaces and wide-glyph
+  overlay edges.
 
 ## v0.9.2 — 2026-12-30
 
-Current release. Focused tool-pack trimming, TUI rendering/scrolling fixes and
+Previous release. Focused tool-pack trimming, TUI rendering/scrolling fixes and
 packaging hardening.
 
 - **Tool packs:** default `core` reduced to 10 essential tools; `extended` has 9

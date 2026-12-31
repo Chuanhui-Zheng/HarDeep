@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Changelog — HarDeep</title>
-  <meta name="description" content="HarDeep development timeline from the first commit on 2026-09-12 through v0.1.0–v0.9.2 (current) on 2026-12-30.">
+  <meta name="description" content="HarDeep development timeline from the first commit on 2026-09-12 through v0.1.0–v0.9.3 (current) on 2026-12-31.">
   <meta name="theme-color" content="#06111f">
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="stylesheet" href="styles.css">
@@ -25,11 +25,11 @@
   <main id="main">
     <section class="page-hero">
       <div class="container">
-        <div class="eyebrow">From zero · 2026-09-12 → 2026-12-30</div>
+        <div class="eyebrow">From zero · 2026-09-12 → 2026-12-31</div>
         <h1>One hundred and eight days.<br>One kernel at a time.</h1>
-        <p>HarDeep was built in the open from an empty repository: foundation, provider, context tide, tools, runtime, TUI, CLI, website, docs, demo, provider/extension expansion and the current v0.9.2 release. Each kernel component was reviewed against DeepSeek Harness only. The final history keeps the same timeline in 2,517 commits with releases from v0.1.0 through v0.9.2.</p>
+        <p>HarDeep was built in the open from an empty repository: foundation, provider, context tide, tools, runtime, TUI, CLI, website, docs, demo, provider/extension expansion and the current v0.9.3 release. Each kernel component was reviewed against DeepSeek Harness only. The final history keeps the same timeline in 2,517 commits with releases from v0.1.0 through v0.9.3.</p>
         <div class="hero-meta" style="margin-top:20px">
-          <span class="pill"><span class="dot"></span>v0.1.0 → v0.9.2 (current)</span>
+          <span class="pill"><span class="dot"></span>v0.1.0 → v0.9.3 (current)</span>
           <span class="pill amber"><span class="dot"></span>MIT · original work</span>
           <span class="pill">pure Rust · zero npm runtime dependencies</span>
         </div>
@@ -40,17 +40,32 @@
       <div class="container">
         <div class="timeline">
           <article class="tl-item major" data-reveal>
+            <div class="tl-date"><b>2026-12-31</b>v0.9.3</div>
+            <div class="tl-card">
+              <div class="ver amber">● CURRENT RELEASE · v0.9.3</div>
+              <h3>Approval prompts, all tools by default and precision TUI fixes</h3>
+              <p>Current release wiring the approval UI, exposing all built-in tools out of the box, and polishing input caret and overlay rendering.</p>
+              <ul>
+                <li><strong>Tools:</strong> default <code>all</code> exposes all 19 built-in tools (10 core + 9 extended including <code>web_fetch</code>, <code>agent</code>, OCR and image reading); legacy <code>schema: 1</code> configs with <code>toolPack: core</code> migrate to <code>all</code>; explicit <code>core</code> and <code>core+&lt;tool&gt;</code> selective packs remain.</li>
+                <li><strong>Approval &amp; TUI:</strong> <code>auto-edit</code> <code>bash</code> requests render an APPROVAL REQUIRED modal (allow once/exact/session/deny); the thin input caret blinks on launch and main screens; trailing spaces advance the caret; modal edges stay aligned around background CJK wide glyphs; IME caret positioning is retained.</li>
+                <li><strong>Tests &amp; runtime:</strong> install the rustls crypto provider in the MCP HTTP fixture; TUI tests cover approval, caret blink, wide-glyph edges and trailing spaces.</li>
+                <li><strong>History:</strong> releases v0.1.0…v0.9.3 with v0.9.3 as latest.</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="tl-item" data-reveal>
             <div class="tl-date"><b>2026-12-30</b>v0.9.2</div>
             <div class="tl-card">
-              <div class="ver amber">● CURRENT RELEASE · v0.9.2</div>
+              <div class="ver">previous release · v0.9.2</div>
               <h3>Focused tool packs, smoother TUI rendering and hardened packaging</h3>
-              <p>Current release tightening default context, smoothing transcript scrolling and modal rendering, and hardening git/tarball installs.</p>
+              <p>Previous release tightening default context, smoothing transcript scrolling and modal rendering, and hardening git/tarball installs.</p>
               <ul>
-                <li><strong>Tool packs:</strong> default <code>all</code> exposes all 10 core and 9 extended tools so the model calls them automatically when needed; <code>core</code> remains the minimal pack and <code>core+ocr_document,read_image</code> adds selected tools; MCP resource helpers register only when a server is connected.</li>
+                <li><strong>Tool packs:</strong> default <code>core</code> trimmed to 10 essential tools, 9 opt-in extended tools, selective <code>core+ocr_document,read_image</code> syntax; MCP resource helpers register only when a server is connected.</li>
                 <li><strong>TUI:</strong> bracketed block context bar with percentage (<code>ctx [████▒▒▒▒] 50.0%</code>); dim modal backdrop with atomic synchronized frames; cached transcript layout and batched wheel events for smooth scrolling; green thinking/tool side rail without blank gaps or intermediate HAR headers; TTFT-excluded token speed.</li>
                 <li><strong>Terminal robustness:</strong> explicit 256-color fallback ignores <code>NO_COLOR</code>/<code>TERM=dumb</code> for the full-screen UI so home never renders all-white.</li>
                 <li><strong>Packaging:</strong> npm git installs prepare the native binary lazily on first launch; removed postinstall; safer download directory/error handling and <code>HARDEEP_NO_DOWNLOAD</code>.</li>
-                <li><strong>History:</strong> 2,517 commits on the 2026-09-12 → 2026-12-30 timeline; releases v0.1.0…v0.9.2 with v0.9.2 as latest.</li>
+                <li><strong>History:</strong> 2,517 commits on the 2026-09-12 → 2026-12-30 timeline; releases v0.1.0…v0.9.2 published in order.</li>
               </ul>
             </div>
           </article>
@@ -180,7 +195,7 @@
   <footer class="site-footer">
     <div class="container">
       <div class="footer-bottom" style="margin-top:0;border-top:0;padding-top:0">
-        <span>© 2026 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.9.2</span>
+        <span>© 2026 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.9.3</span>
         <span><a href="index.html">Home</a> · <a href="docs.html">Docs</a> · <a href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">GitHub ↗</a></span>
       </div>
     </div>

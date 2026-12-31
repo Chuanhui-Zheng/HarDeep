@@ -119,6 +119,18 @@ async fn main_welcome_layout_status_bar_narrow_and_short_sizes() {
     host.shutdown().await;
 }
 
+#[test]
+fn ansi256_palette_does_not_collapse_to_white() {
+    // Terminal.app uses TERM=xterm-256color without COLORTERM=truecolor.
+    let bg = sgr_style(&Style::new().fg("#e6f2fb").bg("#05080d"), "256");
+    assert!(!bg.ends_with(";48;5;255"), "dark background must not map to ANSI 255 white: {bg}");
+    assert!(bg.contains("48;5;232"), "default dark background should map to ANSI 232: {bg}");
+    let teal = sgr_style(&Style::new().fg("#3ce6c4"), "256");
+    assert_ne!(teal, "38;5;255", "teal accent must not map to white");
+    let red = sgr_style(&Style::new().fg("#ff6b7a"), "256");
+    assert!(!red.ends_with(";255"), "red accent must not map to white: {red}");
+}
+
 #[tokio::test]
 async fn palettes_are_black_teal_blue_and_ansi_modes_work() {
     let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;

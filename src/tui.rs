@@ -128,7 +128,7 @@ pub fn parse_hex(hex: &str) -> (u8, u8, u8) {
 }
 fn rgb_to_256(r: u8, g: u8, b: u8) -> u8 {
     let levels = [0u8, 95, 135, 175, 215, 255];
-    let mut best = (u8::MAX, 0i32, 0.0f64);
+    let mut best = (u8::MAX, 0i32, f64::MAX);
     for (ri, rv) in levels.iter().enumerate() { for (gi, gv) in levels.iter().enumerate() { for (bi, bv) in levels.iter().enumerate() {
         let d = 0.3 * (*rv as f64 - r as f64).powi(2) + 0.59 * (*gv as f64 - g as f64).powi(2) + 0.11 * (*bv as f64 - b as f64).powi(2);
         if d < best.2 { best = (16 + (36 * ri + 6 * gi + bi) as u8, 0, d); }

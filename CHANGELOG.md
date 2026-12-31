@@ -2,11 +2,33 @@
 
 All notable changes to HarDeep. Dates follow the repository timeline
 (2026-09-12 → 2026-12-30). Releases v0.1.0 through v0.9.0 are milestones; the
-current release is **v0.9.1**.
+current release is **v0.9.2**.
+
+## v0.9.2 — 2026-12-30
+
+Current release. Focused tool-pack trimming, TUI rendering/scrolling fixes and
+packaging hardening.
+
+- **Tool packs:** default `core` reduced to 10 essential tools; `extended` has 9
+  opt-in tools; added selective packs such as `core+ocr_document,read_image`.
+  MCP resource helpers now register only when an MCP server is connected, and
+  skills/memory/agent prompt instructions are gated by the active tool pack.
+- **TUI:** bracketed block context bar with percentage
+  (`ctx [████▒▒▒▒] 50.0%`); modal dim translucent-style backdrop; atomic
+  synchronized frame writes with autowrap disabled; cached transcript layout
+  and batched wheel events for smooth scrolling; green left bar on thinking and
+  tool rows with no blank gaps or intermediate HAR headers; token speed excludes
+  TTFT and counts reasoning tokens; explicit 256-color fallback ignores
+  `NO_COLOR`/`TERM=dumb` so the full-screen TUI never turns all-white.
+- **Packaging:** npm git installs prepare the native binary lazily on first
+  launch; removed `postinstall`; download directory/error handling;
+  `HARDEEP_NO_DOWNLOAD` for CI.
+- **Docs/tests:** README, website, docs and tests updated for the reduced tool
+  packs, selective syntax and new status bar.
 
 ## v0.9.1 — 2026-12-30
 
-Current release. The complete pure-Rust rewrite, black/teal/blue TUI, restored
+Previous release. The complete pure-Rust rewrite, black/teal/blue TUI, restored
 website palette with full-viewport layout, provider/API fixes and packaging
 work are consolidated into v0.9.1.
 
@@ -21,11 +43,10 @@ work are consolidated into v0.9.1.
   continues there. Every launch checks for a newer release and asks whether to
   update now or later (`y`/Enter vs `n`/Esc).
 - **Main TUI:** session bar with title and mouse-clickable `+ New session`;
-  mouse-wheel scrolling over the transcript; user questions right-aligned;
-  AI replies left-aligned; a visible dark stats box at the end of every reply
-  showing `input N tok · output N tok · N tk/s`; bottom bar with English
-  `Shift+Tab <mode>` and `ctx used/window` beside a 10-cell context bar that is
-  half teal / half grey at 50% usage. Main welcome content sits lower.
+  mouse-wheel scrolling over the transcript; user questions and AI replies left-aligned;
+  AI replies left-aligned; assistant headers showing time, `ttft`, input/output tokens and `N tk/s`; bottom bar with English
+  `Shift+Tab <mode>` and `ctx used/window` beside a longer dot-by-dot context bar that is
+  half teal ● / half grey ○ at 50% usage. Main welcome content sits lower.
 - **Sessions & modes:** default resume-last; Ctrl+N new session; Ctrl+K or
   `/sessions` manager supports `d` delete with confirmation; Shift+Tab cycles
   `plan → suggest → auto-edit → full-auto`; Tab never switches modes.

@@ -25,7 +25,7 @@
   <main id="main">
     <section class="page-hero">
       <div class="container">
-        <div class="eyebrow">HarDeep v0.9.1 · documentation</div>
+        <div class="eyebrow">HarDeep v0.9.2 · documentation</div>
         <h1>Everything the agent knows,<br>and everything it refuses to guess.</h1>
         <p>HarDeep is an original, pure-Rust, DeepSeek-native terminal coding harness: a full-screen TUI, a scriptable <code>exec</code> runner, a tide-staged context engine, curated tools with sandbox and approvals, multimodal vision, document OCR, MCP tools/resources and Pi-compatible packages. The core has zero npm runtime dependencies and needs no Node.js runtime.</p>
       </div>
@@ -69,7 +69,7 @@
 npm install -g github:Chuanhui-Zheng/HarDeep
 
 # or install directly with Cargo
-cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.1 --locked
+cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.2 --locked
 
 # or use the shell installer
 curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh
@@ -91,10 +91,10 @@ printf '%s' "$PROMPT" | hardeep exec --trust -</code></pre></div>
           <table class="doc-table">
             <thead><tr><th>Method</th><th>Command</th><th>Notes</th></tr></thead>
             <tbody>
-              <tr><td>npm (GitHub)</td><td><code>npm install -g github:Chuanhui-Zheng/HarDeep</code></td><td>Shows a styled terminal installer UI, downloads a release binary for your platform or builds it with Cargo, and installs <code>hardeep</code>/<code>hd</code>. No npm runtime dependencies.</td></tr>
-              <tr><td>Release asset</td><td><code>npm install -g hardeep-0.9.1.tgz</code></td><td>Attached to the GitHub Release together with <code>SHA256SUMS</code>; includes the Rust source and npm installer.</td></tr>
-              <tr><td>Cargo</td><td><code>cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.1 --locked</code></td><td>Builds the pure-Rust binary directly. Rust 1.85 or newer.</td></tr>
-              <tr><td>Shell installer</td><td><code>curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh</code></td><td>Downloads the platform binary from the v0.9.1 release, or falls back to Cargo.</td></tr>
+              <tr><td>npm (GitHub)</td><td><code>npm install -g github:Chuanhui-Zheng/HarDeep</code></td><td>Shows a styled terminal installer UI, downloads a release binary for your platform or builds it with Cargo, and installs <code>hardeep</code>/<code>hd</code>. The native binary is prepared on first launch (or during install when lifecycle scripts run). No npm runtime dependencies.</td></tr>
+              <tr><td>Release asset</td><td><code>npm install -g hardeep-0.9.2.tgz</code></td><td>Attached to the GitHub Release together with <code>SHA256SUMS</code>; includes the Rust source and npm installer.</td></tr>
+              <tr><td>Cargo</td><td><code>cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.2 --locked</code></td><td>Builds the pure-Rust binary directly. Rust 1.85 or newer.</td></tr>
+              <tr><td>Shell installer</td><td><code>curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh</code></td><td>Downloads the platform binary from the v0.9.2 release, or falls back to Cargo.</td></tr>
             </tbody>
           </table>
           <p><strong>Platforms:</strong> macOS, Linux and Windows shells. OS-enforced shell sandboxing uses Seatbelt on macOS and bubblewrap (<code>bwrap</code>) on Linux when present. Without either backend, commands run unsandboxed and still require approval outside full-auto; <code>hardeep doctor</code> reports the real backend. Document OCR uses the PDF text layer, <code>tesseract</code>, or native macOS Vision via the Swift toolchain when available.</p>
@@ -136,8 +136,8 @@ printf '%s' "$PROMPT" | hardeep exec --trust -</code></pre></div>
           <ul class="check-list">
             <li><strong>Launch screen:</strong> a giant 63-column × 9-row <code>HAR⋆DEEP</code> block wordmark, version/tagline, panel input box with route/effort/mode line, shortcut hints and cwd/version edges. <kbd>Enter</kbd> resumes the last opened session; typing a prompt carries it into that session.</li>
             <li><strong>Main view (no sidebar):</strong> top session bar with <code>◉ HAR⋆DEEP</code>, conversation title and a mouse-clickable <code>+ New session</code> button; full-width welcome or transcript; modal overlays; composer; bottom status bar. The welcome block sits slightly below the top-center.</li>
-            <li><strong>Transcript alignment:</strong> your messages are right-aligned in a blue-tinted bubble; AI replies stay on the left. Each assistant reply ends with a visible box showing <code>input N tok · output N tok · N tk/s</code> in light text on a dark panel. The mouse wheel scrolls the conversation.</li>
-            <li><strong>Bottom status bar:</strong> left shows <code>Shift+Tab &lt;mode&gt;</code> in English; right shows provider/model, effort, <code>ctx 11k/1M</code> and a 10-cell context bar. The first half of the bar is teal and the rest grey at 50% usage.</li>
+            <li><strong>Transcript alignment:</strong> your messages are left-aligned in a blue-tinted bubble; AI replies also stay on the left. Each assistant reply header shows total time, <code>ttft</code>, <code>N in / N out</code> tokens and <code>N tk/s</code>; there is no separate stats box. The mouse wheel scrolls the conversation.</li>
+            <li><strong>Bottom status bar:</strong> left shows <code>Shift+Tab &lt;mode&gt;</code> in English; right shows provider/model, effort and a bracketed block context bar like <code>ctx [████▒▒▒▒] 50.0%</code>. At 50% usage the first half is filled teal/red <code>█</code> blocks, the rest dithered grey <code>░</code> blocks, followed by the percentage.</li>
             <li><strong>Modes:</strong> <kbd>Shift+Tab</kbd> cycles <code>plan → suggest → auto-edit → full-auto</code>. Tab is not a mode key.</li>
             <li><strong>Sessions &amp; updates:</strong> <kbd>Ctrl+N</kbd> creates a session; <kbd>Ctrl+K</kbd> or <code>/sessions</code> opens the session manager where <code>n</code> creates, <code>f</code> forks, <code>a</code> archives and <code>d</code> deletes after confirmation. Every launch checks for updates and asks whether to update.</li>
           </ul>
@@ -175,14 +175,14 @@ hardeep prompt review src/lib.rs</code></pre></div>
 
         <section class="doc-section" id="context">
           <h2>Context tide</h2>
-          <p>Context Tide stages work in a fixed order: <strong>frozen spine → reasoning burn → duplicate collapse → evidence capsule → warm-prefix hold → append-only chronicle</strong>, plus fold consolidation and deterministic extractive fallback. Defaults: <code>compactAt 0.68</code>, warm hold to <code>0.76</code>, <code>criticalAt 0.86</code>, target <code>0.32</code>, capsule 2,600 chars, duplicate threshold 160 chars, max 24 folds. The status bar renders <code>ctx 11k/1M</code> at the bottom right alongside the progress bar.</p>
+          <p>Context Tide stages work in a fixed order: <strong>frozen spine → reasoning burn → duplicate collapse → evidence capsule → warm-prefix hold → append-only chronicle</strong>, plus fold consolidation and deterministic extractive fallback. Defaults: <code>compactAt 0.68</code>, warm hold to <code>0.76</code>, <code>criticalAt 0.86</code>, target <code>0.32</code>, capsule 2,600 chars, duplicate threshold 160 chars, max 24 folds. The status bar renders the context bar and percentage (e.g. <code>ctx [████▒▒▒▒] 50.0%</code>) at the bottom right.</p>
           <p>The evidence vault is content-addressed (<code>ev_&lt;16 hex&gt;</code>) and stored per session; oversized tool output is replaced by key lines plus an evidence id that <code>evidence_recall</code> can page or regex-search. Fold summaries are cached on disk by content hash, model and prompt version; an extractive fold covers summarizer failures.</p>
         </section>
 
         <section class="doc-section" id="tools">
           <h2>Tools</h2>
-          <p><strong>Core (default pack):</strong> <code>read_file</code>, <code>write_file</code>, <code>edit_file</code>, <code>glob</code>, <code>grep</code>, <code>bash</code>, <code>task_output</code>, <code>task_stop</code>, <code>evidence_recall</code>, <code>update_plan</code>, <code>memory_write</code>, <code>read_image</code>, <code>ocr_document</code>, <code>agent</code>, <code>mcp_list_resources</code>, <code>mcp_read_resource</code>.</p>
-          <p><strong>Extended (<code>--tool-pack all</code>):</strong> <code>list_dir</code>, <code>memory_read</code>, <code>web_fetch</code>, <code>skill_read</code>, <code>workflow_run</code>. Removed as redundant: <code>git_diff</code>, <code>git_status</code>, <code>apply_edits</code>, <code>delete_file</code>, <code>move_file</code>. Workspace paths are guarded against symlink escapes; <code>web_fetch</code> blocks localhost/private addresses; dangerous commands go through approval modes and OS sandboxing.</p>
+          <p><strong>Core (default pack, 10):</strong> <code>read_file</code>, <code>write_file</code>, <code>edit_file</code>, <code>glob</code>, <code>grep</code>, <code>bash</code>, <code>task_output</code>, <code>task_stop</code>, <code>evidence_recall</code>, <code>update_plan</code>.</p>
+          <p><strong>Extended (<code>--tool-pack all</code>, 9):</strong> <code>list_dir</code>, <code>memory_read</code>, <code>memory_write</code>, <code>web_fetch</code>, <code>skill_read</code>, <code>workflow_run</code>, <code>agent</code>, <code>read_image</code>, <code>ocr_document</code>. <strong>Selective pack:</strong> <code>--tool-pack core+ocr_document,read_image</code> enables the core pack plus only the named extended tools. <strong>MCP helpers</strong> (<code>mcp_list_resources</code>, <code>mcp_read_resource</code>) are registered only when an MCP server is connected, so MCP costs 0 tokens when unused. Removed as redundant: <code>git_diff</code>, <code>git_status</code>, <code>apply_edits</code>, <code>delete_file</code>, <code>move_file</code>. Workspace paths are guarded against symlink escapes; <code>web_fetch</code> blocks localhost/private addresses; dangerous commands go through approval modes and OS sandboxing.</p>
         </section>
 
         <section class="doc-section" id="multimodal">
@@ -235,7 +235,7 @@ hardeep prompt review src/lib.rs</code></pre></div>
   <footer class="site-footer">
     <div class="container">
       <div class="footer-bottom" style="margin-top:0;border-top:0;padding-top:0">
-        <span>© 2026 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.9.1 · pure Rust</span>
+        <span>© 2026 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.9.2 · pure Rust</span>
         <span><a href="index.html">Home</a> · <a href="changelog.html">Changelog</a> · <a href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">GitHub ↗</a></span>
       </div>
     </div>

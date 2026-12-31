@@ -85,6 +85,19 @@ fn body_builder_usage_and_cache() {
     assert_eq!(oa.cached_tokens, 500); assert_eq!(oa.cache_miss_tokens, 500);
     let anth = normalize_usage(&canonical_anthropic_usage(&json!({"input_tokens":100,"cache_read_input_tokens":300,"cache_creation_input_tokens":100,"output_tokens":20}))).unwrap();
     assert_eq!(anth.input_tokens, 500); assert_eq!(anth.cached_tokens, 300); assert_eq!(anth.cache_hit_rate, 0.6);
+    assert_eq!(anth.cache_miss_tokens, 200, "anthropic cache_creation is a subset of prompt tokens, not a miss report");
+    assert!(anth.cache_reported);
+    let oc = normalize_usage(&canonical_anthropic_usage(&json!({"input_tokens":33,"output_tokens":12,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"opencode":{"tokens":{"input":33,"output":12,"reasoning":10}}}))).unwrap();
+    assert_eq!(oc.reasoning_tokens, 10, "OpenCode gateway reasoning token count is kept");
+    let second = normalize_usage(&json!({"prompt_tokens":500,"completion_tokens":10,"prompt_cache_hit_tokens":400,"prompt_cache_miss_tokens":100})).unwrap();
+    let first_step = add_usage(None, Some(&anth));
+    assert_eq!(first_step.requests, Some(1));
+    let summed = add_usage(Some(&first_step), Some(&second));
+    assert!(summed.cache_reported, "aggregated usage keeps the cache-reported flag");
+    assert!((summed.cache_hit_rate - 0.7).abs() < 1e-9, "aggregated hit rate is recomputed: {}", summed.cache_hit_rate);
+    assert_eq!(summed.requests, Some(2));
+    assert_eq!(summed.cache_miss_tokens, 300);
+    assert_eq!(summed.cached_tokens, 700);
     let gem = normalize_usage(&canonical_gemini_usage(&json!({"promptTokenCount":400,"candidatesTokenCount":25,"cachedContentTokenCount":200,"thoughtsTokenCount":5}))).unwrap();
     assert_eq!(gem.input_tokens, 400); assert_eq!(gem.output_tokens, 30); assert_eq!(gem.cached_tokens, 200); assert_eq!(gem.reasoning_tokens, 5);
     assert!(normalize_usage(&Value::Null).is_none());
@@ -93,6 +106,9 @@ fn body_builder_usage_and_cache() {
     let off = effective_cost(&u, "deepseek-flash", &pricing, 0); // 1970-01-01 Thursday 00:00 UTC = off-peak
     let expected = 100.0 / 1_000_000.0 * 0.003 + 100.0 / 1_000_000.0 * 0.15 + 10.0 / 1_000_000.0 * 0.60;
     assert!((off - expected).abs() < 1e-12, "off={off} expected={expected}");
+    let breakdown = estimate_cost("deepseek-flash", &pricing, &u, 0);
+    let expected_saved = 100.0 / 1_000_000.0 * (0.15 - 0.003);
+    assert!((breakdown.cache_saved_usd - expected_saved).abs() < 1e-12, "cache savings apply to hit tokens: {}", breakdown.cache_saved_usd);
     assert!(format_usage_line(&deep).contains("in 1000 (cache 80%)"));
 }
 

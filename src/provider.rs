@@ -103,7 +103,7 @@ pub fn normalize_usage(raw: &Value) -> Option<Usage> {
         .or_else(|| obj.get("prompt_tokens_details").and_then(|v| v.get("cached_tokens")).and_then(Value::as_u64))
         .or_else(|| obj.get("input_tokens_details").and_then(|v| v.get("cached_tokens")).and_then(Value::as_u64))
         .or_else(|| obj.get("cache_read_input_tokens").and_then(Value::as_u64));
-    let cache_miss_raw = obj.get("prompt_cache_miss_tokens").and_then(Value::as_u64).or_else(|| obj.get("cache_creation_input_tokens").and_then(Value::as_u64));
+    let cache_miss_raw = obj.get("prompt_cache_miss_tokens").and_then(Value::as_u64);
     let cached = cache_read.unwrap_or(0);
     let miss = cache_miss_raw.unwrap_or_else(|| input.saturating_sub(cached));
     let reasoning = obj.get("completion_tokens_details").and_then(|v| v.get("reasoning_tokens")).and_then(Value::as_u64)
@@ -117,8 +117,10 @@ pub fn add_usage(a: Option<&Usage>, b: Option<&Usage>) -> Usage {
     if let Some(b) = b {
         r.input_tokens += b.input_tokens; r.output_tokens += b.output_tokens; r.total_tokens += b.total_tokens;
         r.cached_tokens += b.cached_tokens; r.cache_miss_tokens += b.cache_miss_tokens; r.reasoning_tokens += b.reasoning_tokens;
-        r.requests = Some(r.requests.unwrap_or(0) + 1);
+        r.cache_reported = r.cache_reported || b.cache_reported;
+        r.requests = Some(r.requests.unwrap_or(0) + b.requests.unwrap_or(1));
     }
+    r.cache_hit_rate = if r.input_tokens > 0 { (r.cached_tokens as f64 / r.input_tokens as f64).min(1.0) } else { 0.0 };
     r
 }
 /// DeepSeek peak pricing window (UTC, Monday-Friday): 01:00-04:00 and 06:00-10:00.
@@ -155,7 +157,7 @@ pub fn estimate_cost(model: &str, pricing: &ModelPricing, u: &Usage, at_secs: u6
     let hit = hit_tokens as f64 / 1_000_000.0 * tier.input_hit;
     let miss = miss_tokens as f64 / 1_000_000.0 * tier.input_miss;
     let out = u.output_tokens as f64 / 1_000_000.0 * tier.output;
-    let saved = miss_tokens as f64 / 1_000_000.0 * (tier.input_miss - tier.input_hit).max(0.0);
+    let saved = hit_tokens as f64 / 1_000_000.0 * (tier.input_miss - tier.input_hit).max(0.0);
     CostBreakdown {
         model: model.to_string(), period: if peak { "peak".into() } else { "off-peak".into() },
         currency: if pricing.currency.is_empty() { "USD".into() } else { pricing.currency.clone() },
@@ -500,6 +502,11 @@ pub fn canonical_anthropic_usage(usage: &Value) -> Value {
     if cache_read.is_some() || cache_create.is_some() {
         m.insert("prompt_tokens_details".into(), json!({"cached_tokens": cache_read.unwrap_or(0)}));
         m.insert("cache_creation_input_tokens".into(), json!(cache_create.unwrap_or(0)));
+    }
+    // OpenCode-style Anthropic-compatible gateways report thinking tokens under
+    // usage.opencode.tokens.reasoning; surface them as output_tokens_details.
+    if let Some(r) = usage.pointer("/opencode/tokens/reasoning").and_then(Value::as_u64) {
+        if r > 0 { m.insert("output_tokens_details".into(), json!({"reasoning_tokens": r})); }
     }
     Value::Object(m)
 }

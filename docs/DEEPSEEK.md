@@ -159,13 +159,21 @@ Override or add pricing in config:
 ```
 
 Every response computes a cost breakdown from real usage fields
-(`prompt_cache_hit_tokens`, `prompt_cache_miss_tokens`, output tokens), the
-active peak/off-peak tier, and the configured price. Totals persist under
-`meta.totals` (`costUsd`, `cacheSavedUsd`), per-reply stats include `costUsd`
-and `cacheSavedUsd`, `assistant_message` carries a `cost` object, and
-`turn_end` carries turn totals. The Context Tide ledger includes
-`lastRequestCostUsd`, `lastCacheSavedUsd`, `pricingPeriod`,
-`foldBreakevenHit`, `prefixHash` and `stablePrefixHash`.
+(`prompt_cache_hit_tokens` / `prompt_cache_miss_tokens` on DeepSeek,
+`prompt_tokens_details.cached_tokens` on OpenAI-compatible, and
+`cache_read_input_tokens` / `cache_creation_input_tokens` on
+Anthropic-compatible, where everything outside the cache read is counted as a
+miss), the active peak/off-peak tier, and the configured price. Cache savings
+are `hit_tokens × (miss − hit)` — what the hit tokens would have cost as
+misses. Totals persist under `meta.totals` (`costUsd`, `cacheSavedUsd`),
+per-reply stats include `costUsd` and `cacheSavedUsd`, `assistant_message`
+carries a `cost` object, and `turn_end` carries turn totals. Aggregated usage
+keeps `cacheReported` and recomputes `cacheHitRate` from summed cached/input
+tokens; Anthropic-compatible gateways that report
+`usage.opencode.tokens.reasoning` (OpenCode Go) surface it as `reasoningTokens`.
+The Context Tide ledger includes `lastRequestCostUsd`,
+`lastCacheSavedUsd`, `pricingPeriod`, `foldBreakevenHit`, `prefixHash` and
+`stablePrefixHash`.
 
 The warm-prefix hold gate uses `foldBreakevenHit`: the cache hit rate at which
 holding the current prefix is no cheaper than folding to the target ratio plus

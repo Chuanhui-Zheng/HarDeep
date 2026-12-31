@@ -474,7 +474,21 @@ async fn run_sessions(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Re
                 if parsed.has("json") { print_json(&json!({"id": session.id, "meta": session.meta, "messages": host.store.messages(&session)})); }
                 else {
                     println!("{}\n{} · {}/{} · mode {} · {} messages\n", session.meta.title, session.id, session.meta.provider, session.meta.model, session.meta.mode, session.events.len());
-                    for (i, ev) in session.events.iter().enumerate() { if let Some(msg) = ev.get("message") { let content = msg.get("content").cloned().unwrap_or(Value::Null); let preview = if content.is_null() { format!("[tool call] {}", msg.get("tool_calls").and_then(Value::as_array).map(|a| a.iter().filter_map(|c| c["function"]["name"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()) } else { title_from_prompt(&content, 160) }; println!("{:>3} {:<9} {}", i, msg["role"].as_str().unwrap_or(""), preview); } }
+                    for (i, ev) in session.events.iter().enumerate() {
+                        if let Some(msg) = ev.get("message") {
+                            let content = msg.get("content").cloned().unwrap_or(Value::Null);
+                            let role = msg["role"].as_str().unwrap_or("");
+                            let call_names = msg.get("tool_calls").and_then(Value::as_array).map(|a| a.iter().filter_map(|c| c["function"]["name"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+                            let text_empty = match &content { Value::Null => true, Value::String(s) => s.trim().is_empty(), Value::Array(a) => a.is_empty(), _ => false };
+                            let preview = if !call_names.is_empty() && (text_empty || content.is_null()) {
+                                format!("[tool call] {}", call_names)
+                            } else {
+                                let p = title_from_prompt(&content, 160);
+                                if p == "Untitled session" && role == "assistant" { "(no text)".to_string() } else { p }
+                            };
+                            println!("{:>3} {:<9} {}", i, role, preview);
+                        }
+                    }
                 }
             }
         }

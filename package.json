@@ -1,6 +1,6 @@
 {
   "name": "hardeep",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "HarDeep — a pure-Rust, DeepSeek-native terminal coding harness with a tide-staged context economy, multimodal vision, document OCR, MCP and Pi-compatible packages",
   "license": "MIT",
   "author": "Chuanhui Zheng",
@@ -31,8 +31,7 @@
     "NOTICE"
   ],
   "scripts": {
-    "postinstall": "node npm/install.js",
-    "build": "cargo build --release --locked",
+    "cargo:build": "cargo build --release --locked",
     "test": "cargo test --locked",
     "start": "node npm/cli.js"
   },

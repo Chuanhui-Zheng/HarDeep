@@ -12,55 +12,87 @@ Interrupted or truncated responses are recovered instead of silently succeeding.
 
 DeepSeek capabilities now work through OpenAI-compatible gateways and Anthropic-compatible endpoints too, not only the official kind. The Anthropic adapter forwards DeepSeek thinking settings and reasoning blocks, and OpenAI-compatible gateways receive thinking fields, strict tool schemas and native `deepseek_web_search` / `deepseek_read_url` tools. System prompts put stable instructions, memory and skills first so parent and subagent requests share a prefix; ledgers expose prefix hashes, reasoning replay token share, real peak/off-peak USD cost, cache savings and a corrected price-aware warm-hold break-even that accounts for the append-only stable prefix.
 
-The terminal interface now includes the launch screen with the giant `HAR⋆DEEP` wordmark, the full-width transcript, assistant timing and token stats, block context bar, clickable new-session button, approval modal, blinking input caret, CJK-safe overlay edges and all 19 built-in tools enabled by default. TUI rendering source is unchanged by the DeepSeek fixes; version snapshots and event fields were refreshed.
+The terminal interface in this release brings the polished workflow together: the launch screen with the giant `HAR⋆DEEP` wordmark, the full-width transcript, assistant timing and token stats, the clickable `+ New session` and `☰ Tree` controls, the block context bar, the approval modal, the blinking input caret, CJK-safe overlay edges and all 19 built-in tools enabled by default. The GIF below walks through the current TUI — conversation tree, Context Tide ledger with cost telemetry, approval prompt and CJK-safe composer caret — rendered by the same binary that ships in this release.
 
 ## v0.7.2 — 2026-12-26
 
 Icon, demo GIF and poster assets.
 
-Updated the project media and the public timeline around real captures of the Rust terminal interface. The icon suite now includes a transparent mark with SVG, PNG and favicon variants, while the animated demo was regenerated from the actual TUI renderer instead of an early mockup. A matching poster frame captured from the same session gives reduced-motion viewers and link previews a still image of the launch screen, session bar, transcript and Context Tide ledger.
+This release completes the media and timeline pass around the real terminal interface, and folds in the final interface polish from the approval and input work. The icon is now transparent with SVG, PNG and favicon variants; the animated demo was regenerated from the actual Rust TUI instead of an early mockup, and a poster frame captured from the same renderer gives link previews and reduced-motion viewers a still image of the launch screen, session bar, transcript and Context Tide ledger.
 
-The website changelog page was filled out as a complete milestone timeline covering the pure-Rust rewrite, architecture and six kernel reviews, Context Tide, providers, tools, CLI commands, repository checks, senses and packages, and the TUI redesign. It links each milestone to its release and stays dependency-free like the rest of the site. README and website now reference the same icon, demo animation and poster so the terminal interface is shown with its actual rendering everywhere.
+The website changelog page was filled out as a complete milestone timeline covering the pure-Rust rewrite, architecture and six kernel reviews, Context Tide, providers, tools, CLI commands, repository checks, senses and packages, and the TUI redesign. It links each milestone to its release and stays dependency-free like the rest of the site. README and website now reference the same icon, demo animation and poster so the terminal interface is shown with its actual rendering everywhere instead of a drawn approximation.
+
+The TUI change in this milestone is the launch update prompt. On startup, if a newer GitHub release exists, a centered modal appears over the shaded interface with the current and latest versions, a clear `[y] Update` or `[n] Later` choice, and a reminder that Enter accepts while Esc postpones. The prompt is modal but does not block the runtime update check; it shares the same version comparison used by `hardeep update --check`. The GIF below walks through the prompt appearing over the real transcript.
+
+Under the hood the media pipeline stays reproducible: the demo frames are emitted from the real `TuiApp` snapshots through the Rust example, assembled into GIFs with a fixed palette and committed under both `docs/` and the website assets, so README, Pages and release attachments never drift from the binary. The changelog page mirrors the same twenty milestones with dates, images and anchors while keeping the static deployment free of build tooling and external JavaScript.
 
 ## v0.7.1 — 2026-12-19
 
 Website 404 page and interaction script.
 
-Added the static website interaction script that drives the landing deck without a framework. It handles slide navigation with dots and keyboard controls, install tab switching between npm, Cargo, shell and release assets, copy buttons for commands, mobile navigation toggling and reduced-motion handling, all wired through the shared site layout.
+Added the static website interaction script that drives the landing deck without a framework. It handles slide navigation with dots and keyboard controls, install tab switching between npm, Cargo, shell and release assets, copy buttons for commands, mobile navigation toggling and reduced-motion handling, all wired through the shared site layout. The site also gained a proper `404.html` page with the HarDeep palette and a way back to the main pages. The script and error page keep the repository browser-only with no build step, so GitHub Pages serves the same files that are committed and every page still links the README, documentation and release pages from one layout.
 
-The site also gained a proper `404.html` page with the HarDeep palette and a way back to the main pages. The script and error page keep the repository browser-only with no build step, so GitHub Pages serves the same files that are committed and every page still links the README, documentation and release pages from one layout.
+The TUI change in this milestone is the full help overlay behind `/help` and `?`. It presents the keyboard map, slash commands, prompt and panel keys, and the Context Tide tier summary in one scrollable modal that dims the transcript behind it. The overlay keeps its own scroll offset, shows a position counter when the content is longer than the panel, closes with Esc and never swallows an in-flight turn. The GIF below scrolls through keyboard shortcuts, transcript controls, panels and the context pipeline explanation.
+
+The interaction script is intentionally small and dependency-free, wiring event delegation, install tab state, active navigation dots, clipboard feedback and a mobile drawer with accessible labels and focus handling. Motion is gated behind `prefers-reduced-motion`, and the 404 page reuses the shared header, footer and palette instead of a separate style. Together these changes make the documentation and release pages usable on phones and desktop without changing the Rust core.
+
+The site remains readable without JavaScript as well: navigation, install commands and release links are plain HTML, and scripts only add interactive enhancement.
+
+The script also keeps the GitHub link, release badge and docs anchors unreliant on external fonts or trackers, matching the project's dependency-free static site rule.
 
 ## v0.7.0 — 2026-12-13
 
 Tool, host and opt-in live API tests with OCR fixture.
 
-Completed the regression pass across tools, host wiring and provider behavior. The tool tests cover permission decisions, workspace confinement, background shell tasks and the full registry, while the host tests exercise trust changes, goal and memory wiring, manual compaction and update checks. Provider coverage includes setup, key precedence, route rebinding and the opt-in live API smoke test against a real endpoint.
+Completed the regression pass across tools, host wiring and provider behavior. The tool tests cover permission decisions, workspace confinement, background shell tasks and the full registry, while the host tests exercise trust changes, goal and memory wiring, manual compaction and update checks. Provider coverage includes setup, key precedence, route rebinding and the opt-in live API smoke test against a real endpoint. The OCR sample fixture was added and the remaining synthetic evaluation data was removed so every test exercises real code paths instead of canned benchmark numbers. The offline suite remains deterministic with local HTTP wire servers, while the live test stays opt-in behind an environment key and skips cleanly when none is configured.
 
-The OCR sample fixture was added and the remaining synthetic evaluation data was removed so every test exercises real code paths instead of canned benchmark numbers. The offline suite remains deterministic with local HTTP wire servers, while the live test stays opt-in behind an environment key and skips cleanly when none is configured.
+The TUI change in this milestone is the Context Tide ledger overlay behind `/context` or `/tide`. It renders the full context report in a modal panel with window, usable budget, reserve, spine and tool tokens, fold history, warm-prefix state, savings, reasoning replay share and the real USD cost split by peak or off-peak pricing. The panel scrolls independently, keeps the footer hint visible and closes with Esc, letting you inspect the exact request economics without leaving the session. The GIF below scrolls through the ledger and its cache/cost lines.
+
+The regression pass also tightened cleanup semantics: background shell tasks are stopped and reaped, temporary fixtures live under isolated homes and workspaces, and every test runs against local wire servers instead of external endpoints. Session reload tests confirm that assistant statistics, ledgers and folded context survive a restart. The opt-in live test still exercises a real provider when a key is present and skips honestly otherwise, keeping CI deterministic.
+
+Tool, host and provider regressions ran against local fixtures before every push, and the release notes record the exact commands so contributors can reproduce the same offline suite.
+
+The fixture also seeds a DeepSeek reasoning replay and cache hit so the ledger overlay shows real prefix hashes, token savings and cost numbers rather than placeholder labels.
 
 ## v0.6.4 — 2026-12-07
 
 Tool permissions, bash, workspace and live API tests.
 
-Expanded the integration suite around the tool layer. Approval modes and rules are checked across the permission matrix, including deny-over-allow precedence and risk decisions; bash tests verify process groups, teardown and leftover child cleanup; workspace tests cover `read_file`, `write_file`, `edit_file`, `glob`, `grep` and path guard failures. Checkpoint capture and rewind are exercised end to end, along with the plan, memory, evidence and registry tools.
+Expanded the integration suite around the tool layer. Approval modes and rules are checked across the permission matrix, including deny-over-allow precedence and risk decisions; bash tests verify process groups, teardown and leftover child cleanup; workspace tests cover `read_file`, `write_file`, `edit_file`, `glob`, `grep` and path guard failures. Checkpoint capture and rewind are exercised end to end, along with the plan, memory, evidence and registry tools. Provider and update-check tests were filled in alongside the opt-in live API smoke test and the OCR sample fixture. The suite also covers `web_fetch` URL validation, SSRF guards, HTML-to-text conversion and the version comparison used by `hardeep update --check`, so the tool and update paths are verified without network access.
 
-Provider and update-check tests were filled in alongside the opt-in live API smoke test and the OCR sample fixture. The suite also covers `web_fetch` URL validation, SSRF guards, HTML-to-text conversion and the version comparison used by `hardeep update --check`, so the tool and update paths are verified without network access.
+The TUI change in this milestone is the provider manager and editor. `/provider` opens a modal list showing the active route marker, provider id, kind, base URL and model count; pressing `a` opens an add form, `Enter` edits an existing connection and the editor exposes kind cycling, base URL editing, a masked API key field with a caret, a model list summary and inline validation messages. The layout wraps long URLs and keys safely and keeps the action hint fixed at the bottom. The GIF below switches from the provider list into the editor and moves through its fields.
+
+Permission tests exercise allow, deny, ask and full-auto modes, rule ordering and the exact/session grant caches; shell tests cover timeout, cancellation and orphan cleanup, and workspace tests check normalisation, symlink rejection and binary detection. Rewind tests capture checkpoints, preview the diff and restore files plus transcript state after a failed edit. Together they guard the paths where a tool mistake is expensive and make permission regressions visible before a release.
+
+The live smoke test remains opt-in and clearly marked skipped when no key is configured, so the standard suite never depends on a provider account.
 
 ## v0.6.2 — 2026-12-01
 
 Host wiring, trust, goals and compact tests.
 
-Covered the host wiring end to end with integration tests built around the real runtime. Setup tests walk provider and model configuration, API key precedence and overrides, key removal and the transition from an unconfigured host to a usable route. Workspace trust changes, memory reads and writes, goal persistence and continuation, workflow loading and manual compaction are each checked through the host rather than through isolated helpers.
+Covered the host wiring end to end with integration tests built around the real runtime. Setup tests walk provider and model configuration, API key precedence and overrides, key removal and the transition from an unconfigured host to a usable route. Workspace trust changes, memory reads and writes, goal persistence and continuation, workflow loading and manual compaction are each checked through the host rather than through isolated helpers. Session lifecycle tests cover creation, resume, fork, rename, archive and deletion on the durable JSONL store, with reloads verifying that transcript state and context survive a restart. The OCR sample fixture was added in this milestone so the document tools can be tested against a real image rather than only mocked inputs.
 
-Session lifecycle tests cover creation, resume, fork, rename, archive and deletion on the durable JSONL store, with reloads verifying that transcript state and context survive a restart. The OCR sample fixture was added in this milestone so the document tools can be tested against a real image rather than only mocked inputs.
+The TUI change in this milestone is the sessions manager overlay behind `Ctrl+K` or `/sessions`. It lists saved sessions with their active marker, id, updated time, provider/model route and title, wraps long titles inside the modal and supports live `/` search that filters the list as you type. From the same panel you can resume, create a new session, fork, archive or request a confirmed delete; the current session is highlighted so switching context is unambiguous. The GIF below moves through sessions, highlights entries and runs a search query.
+
+The host tests run without network by injecting a local selection and empty environment, then verifying that key precedence, provider edits and route rebinding update the live client and session metadata together. Goal tests advance turns with the completion marker and stop cleanly on exhaustion, memory tests verify project versus user vault separation, and compaction tests assert that manual folds preserve the frozen spine and append-only chronicles while keeping the API usage fields intact.
+
+Provider setup tests also cover removing a connection and rebinding stale sessions to the active route without losing their transcript or statistics.
+
+Fixture sessions are created with real ids and timestamps so list sorting, active markers and search filtering exercise the same code path as production.
 
 ## v0.6.0 — 2026-11-20
 
 Context, runtime and provider contract tests.
 
-Consolidated the contract tests for the Context Tide stages, the runtime session store and the provider wire protocols into a stable regression net. The suite checks fold boundaries, capsule evidence, summary cache reuse, warm-prefix behavior and extractive fallback, and follows the runtime host turn loop and SSE parsing paths used by the terminal interface.
+Consolidated the contract tests for the Context Tide stages, the runtime session store and the provider wire protocols into a stable regression net. The suite checks fold boundaries, capsule evidence, summary cache reuse, warm-prefix behavior and extractive fallback, and follows the runtime host turn loop and SSE parsing paths used by the terminal interface. The MCP section was extended with a streamable HTTP transport contract test against a local fixture server, covering initialization, tool and resource calls and error propagation alongside the existing stdio tests. These offline checks pin the behavior that later TUI and DeepSeek changes depend on, with no external services or API keys required.
 
-The MCP section was extended with a streamable HTTP transport contract test against a local fixture server, covering initialization, tool and resource calls and error propagation alongside the existing stdio tests. These offline checks pin the behavior that later TUI and DeepSeek changes depend on, with no external services or API keys required.
+The TUI change in this milestone is the model deck behind `/model` or `Ctrl+P`. It lists every configured provider/model pair with its context window and current effort, marks the active route and lets you move through entries with arrows or `j`/`k`. Pressing `e` cycles reasoning effort on models that support it, Enter switches the route and writes the selection back to configuration, while long lists scroll within a bounded modal and keep the footer hint visible. The GIF below walks through model entries and effort changes.
+
+The contract suite now fixes the invariants that later optimisations must not break: cold, warm and critical compaction thresholds, summary cache keys that deduplicate across engines, deterministic extractive fallback, bounded retry schedules and SSE parsing across arbitrary chunk boundaries. The MCP HTTP fixture also verifies session headers and JSON-RPC error propagation, giving the interface layer a reliable offline target for every subsequent release.
+
+The provider contract covers OpenAI-compatible, Anthropic-compatible, DeepSeek and Gemini request shapes as well as local detection probes and error normalisation.
+
+The model deck and tree keys share the same popup dispatcher, so adding new panels cannot bypass the modal guard or leak keys into the composer.
 
 ## v0.5.4 — 2026-11-14
 
@@ -70,6 +102,10 @@ Filled in the offline test net around the context engine, provider adapters and 
 
 Runtime tests exercise session store lifecycle, checkpoint restore and removal, approval broker grants and cache behavior, memory, goals, skills and workflows, and the MCP stdio and streamable HTTP fixtures with tools, resources and error paths. Extension package tests cover npm, git and local sources, prompt templates, themes and skill directories. The OCR fixture was cleaned up so document tests use a stable sample, and every test runs locally without calling external services.
 
+The TUI change in this milestone is live streaming feedback. While a response is arriving, the assistant block shows a spinner and a `⋯ thinking` line that streams the latest reasoning fragment in muted italics instead of hiding it until completion, while the status bar reports `working…` and the composer switches its placeholder to queue a follow-up for the next turn. Running tool rows keep a live elapsed timer and spinner that advance on each tick, so long `bash` calls never look frozen. The GIF below follows reasoning deltas into a running tool timer.
+
+Fixtures assert exact request bodies, headers and streamed chunks rather than loose substring matches, so a protocol regression cannot hide behind a passing smoke test. The runtime suite additionally covers approval grant caches, checkpoint restore and removal, memory and goal persistence, workflow validation, package installation metadata and resource helper tools. All state lives in temporary directories that are removed at the end of each test, keeping repeated runs idempotent and fast.
+
 ## v0.5.0 — 2026-11-08
 
 Headless command surface, update check and demo assets.
@@ -78,94 +114,152 @@ Completed the headless command surface alongside the interactive interface. `har
 
 The update check compares the installed version against the latest GitHub release, reports newer versions through `hardeep update --check`, and adds a launch-time prompt that asks whether to update now or later. The release also ships the first icon, animated demo GIF and poster frame assets, with the documentation refreshed to match the expanded command set and configuration model.
 
+The TUI change in this milestone is the block context progress bar embedded in the bottom status line. It renders `ctx [` followed by a fixed-width block gauge using `█` for used cells and `░` for the remaining budget, a closing bracket and a one-decimal percentage calculated from the live ledger against the model window. The bar shrinks on narrow terminals, turns from teal to red once the ratio crosses the critical threshold and updates after every request and compact, so context pressure is visible at a glance without opening `/context`. The GIF below shows the bar filling as the ledger grows.
+
+The headless commands reuse the same `Host` and `SessionRuntime` as the interactive view, so session ids, event shapes, approval decisions and exit codes are consistent between `hardeep exec` and the TUI. Help output is generated from one command table and flag parser with clear validation errors. The release also updates installation and configuration documentation to describe the installers, version checks and first-run trust flow.
+
+The icon and demo assets were generated from the same palette and renderer as the interface so README previews and the website share one visual identity.
+
 ## v0.4.2 — 2026-11-02
 
 Headless exec, doctor and blueprint.
 
-Added the headless `exec` runner with JSONL event output, verifier loops, goal auto-continuation, stdin input, image attachments and session resume. The command shares the same host runtime as the TUI, so approvals, context compaction, checkpoints and session persistence behave identically whether a run starts from a terminal panel or from a script.
+Added the headless `exec` runner with JSONL event output, verifier loops, goal auto-continuation, stdin input, image attachments and session resume. The command shares the same host runtime as the TUI, so approvals, context compaction, checkpoints and session persistence behave identically whether a run starts from a terminal panel or from a script. `doctor` reports the resolved route, credential presence, sandbox backend, local storage and available models, with JSON output for automation and an optional online probe. `blueprint` prints the resolved tool pack, context policy and provider configuration without inventing a default vendor, making it clear what the current workspace will actually run before the first request is sent.
 
-`doctor` reports the resolved route, credential presence, sandbox backend, local storage and available models, with JSON output for automation and an optional online probe. `blueprint` prints the resolved tool pack, context policy and provider configuration without inventing a default vendor, making it clear what the current workspace will actually run before the first request is sent.
+The TUI change in this milestone is the conversation tree navigation. A compact `☰ Tree` button now sits permanently in the session bar beside `+ New session`, works with mouse clicks and opens a modal tree built from the transcript: user prompts at the root level, assistant turns and tool calls as indented children, each row carrying a short preview and metadata. Moving the selection and pressing Enter or clicking an entry jumps the transcript to that block and closes the overlay, while Esc restores the previous view. The GIF below opens the tree, moves through turns and tools, and jumps back.
+
+The CLI additions are covered by integration tests that drive a local HTTP provider fixture, verify JSONL event ordering and resume a saved session from a second process. Doctor and blueprint reports are JSON-ready and never assume a vendor when no provider is configured. Help text and exit codes are documented alongside the headless contract, making the tool usable from scripts and CI without a terminal UI.
+
+The layout also keeps the session bar and composer pinned while the transcript scrolls behind overlays, so the user's context never disappears.
+
+Tree entries are rebuilt from the current transcript on every open, so tool calls, folded notices and jumped branches remain accurate after edits or resumes.
 
 ## v0.4.0 — 2026-10-26
 
 Complete terminal interface and harness contract docs.
 
-Finished the pure-Rust terminal interface. The launch screen shows the giant wordmark, route and effort line, composer and shortcut hints; the main view renders the full-width transcript with left-aligned prompts and replies, assistant timing and token headers, and mouse-wheel scrolling. Model and provider panels, sessions, memory, goals, rewind, tasks, agents, workflows, status and the Context Tide ledger all live in modal overlays, and every surface is drawn through the same cell-buffer renderer with synchronized frame updates.
+Finished the pure-Rust terminal interface. The launch screen shows the giant wordmark, route and effort line, composer and shortcut hints; the main view renders the full-width transcript with left-aligned prompts and replies, and every surface is drawn through the same cell-buffer renderer with synchronized frame updates. Model and provider panels, sessions, memory, goals, rewind, tasks, agents, workflows, status and the Context Tide ledger all live in modal overlays that dim the transcript behind them and restore the exact prior focus on close.
 
-This release also documented the interface, architecture, Context Tide engine and harness contract, and recorded the first six dated kernel reviews against DeepSeek Harness. `docs/TUI.md` covers layout, palette, key map and slash commands; `docs/ARCHITECTURE.md` describes layers, turn lifecycle, providers, persistence and MCP lifecycle; and `docs/HARNESS-CONTRACT.md` pins exit codes, JSON reports and runtime guarantees.
+This release also documented the interface, architecture, Context Tide engine and harness contract, and recorded the first six dated kernel reviews against DeepSeek Harness. `docs/TUI.md` covers layout, palette, key map and slash commands; `docs/ARCHITECTURE.md` describes layers, turn lifecycle, providers, persistence and MCP lifecycle; and `docs/HARNESS-CONTRACT.md` pins exit codes, JSON reports and runtime guarantees, so the contract between UI, host and provider is explicit rather than implied.
+
+The TUI change in this milestone is the reply header and mode status bar. Every completed assistant card carries a single header with total latency, time to first token, input and output tokens and decode throughput in `tk/s`, while the bottom bar shows `Shift+Tab <mode>` on the left and the active provider/model, effort, context bar and help hint on the right. Cycling modes updates the color of the mode label immediately without moving the cursor or disturbing an active turn. The GIF below cycles modes while showing the complete main transcript.
+
+The architecture documentation records the layer boundaries between core, provider, Context Tide, tools, runtime, host and UI, and explains the turn lifecycle, streaming events, cancellation, approval handoff and checkpoint storage. The kernel review notes compare each subsystem with DeepSeek Harness, listing what was adopted conceptually and what remained an explicit non-goal. This written contract made the later provider and context changes easier to validate without guesswork.
 
 ## v0.3.5 — 2026-10-20
 
 Launch screen, transcript, overlays and slash commands.
 
-Built out the interactive terminal experience around the new renderer. The launch screen now carries the block wordmark, setup flow, trust gate, update prompt and composer; the main view renders left-aligned transcript cards, markdown formatting for code blocks and tables, tool rows with summarised arguments, and assistant headers with total time, time to first token, input and output tokens and throughput. Mouse-wheel scrolling, input history and prompt templates make longer sessions workable.
+Built out the interactive terminal experience around the new renderer. The launch screen now carries the block wordmark, setup flow, trust gate, update prompt and composer; the main view renders left-aligned transcript cards, tool rows with summarised arguments, assistant headers and a scrolling viewport with position hints. Modal panels cover models, providers, sessions, memory, goals and rewind, with keyboard navigation and a conversation tree view that can jump between branches. Slash-command handling, theme cycling, clipboard copy and a full application state machine keep overlays modal while a turn is running, and snapshot tests capture the main screens and overlay states so layout regressions surface immediately.
 
-Modal panels cover models, providers, sessions, memory, goals and rewind, with keyboard navigation and a conversation tree view that can jump between branches. Slash-command handling, theme cycling, clipboard copy and a full application state machine keep overlays modal while a turn is running. Snapshot tests capture the main screens and overlay states so layout regressions surface immediately.
+The TUI change in this milestone is rich markdown rendering inside the transcript. Assistant replies now format headings, bold and italic spans, bullet and numbered lists, fenced code blocks with wrapped lines and box-drawn tables with aligned columns, all within the transcript width and without breaking the cell grid. Markdown is parsed into styled segments that survive wrapping and scrolling, so long answers remain readable in the narrow terminal instead of appearing as raw punctuation.
+
+The event loop drains host events into UI state on every tick, keeps a queued prompt when a turn is already running, tracks background shell tasks and their output, and records assistant statistics per reply. Overlay key handling is separated from the main screen state machine so modal panels cannot leak input to the composer, and a full ANSI snapshot helper captures both color and layout for regression tests across palettes and widths.
+
+Clipboard copy, prompt history, template expansion and quota-aware attachment hints complete the daily editing loop without leaving the terminal.
+
+Plain text fallback is preserved for terminals without color, and every styled segment carries explicit reset behavior so long sessions never accumulate escape state.
 
 ## v0.3.1 — 2026-10-14
 
 Cell-buffer renderer, styles and palettes.
 
-Introduced the original Rust cell-buffer terminal renderer. A width-aware cell grid handles CJK and wide glyphs, line wrapping, padding, box drawing and clipping, then serializes a full frame with SGR styling. The style system supports bold, dim, italic and underline attributes together with ANSI truecolor, 256-color and 16-color modes, color-depth overrides and four built-in palettes that share one theme model.
+Introduced the original Rust cell-buffer terminal renderer. A width-aware cell grid handles CJK and wide glyphs, line wrapping, padding, box drawing and clipping, then serializes a full frame with SGR styling. The style system supports bold, dim, italic and underline attributes together with ANSI truecolor, 256-color and 16-color modes, color-depth overrides and four built-in palettes that share one theme model. Key and paste decoding feeds the first launch and welcome screens, while synchronized output markers let the renderer repaint cleanly without flicker or stray wrapping. Snapshot and ANSI conversion helpers make the visual output testable, forming the basis for every later panel and overlay.
 
-Key and paste decoding feeds the first launch and welcome screens, while synchronized output markers let the renderer repaint cleanly without flicker or stray wrapping. Snapshot and ANSI conversion helpers make the visual output testable, forming the basis for every later panel and overlay.
+The TUI change in this milestone is the palette system itself. `abyss`, `dawn`, `kelp` and `mono` each define the full semantic palette — background, panel, overlay, text, muted, border, accent, amber, green, red, selection and context-bar colors — and the same drawn screen is recolored in place without restarting. The theme resolver honors explicit color modes and the selected palette, and `resolve_color_mode` degrades truecolor to 256 or 16 colors based on the environment. The GIF below cycles all four palettes over the same transcript.
+
+Screen construction is deterministic and allocation-light: cells store glyph plus style, fills and writes clip to bounds, and wide glyphs occupy their continuation columns so borders stay aligned. Colour downgrade converts truecolor RGB values to the nearest ANSI 256 or 16 palette entry while preserving contrast, and the theme model exposes semantic tokens instead of hard-coded colours so every new surface inherits the same visual language.
+
+Terminal resize repaints the full frame from state instead of patching old cells, which keeps borders, wraps and overlays aligned after any geometry change.
+
+The renderer's ANSI serializer emits one synchronized frame per repaint, which keeps scrolling, blinking and palette changes free of partial-line tearing.
 
 ## v0.2.5 — 2026-10-10
 
 Goals, memory, skills, workflows and MCP.
 
-Added persistent goals with status tracking and auto-continuation markers, the user and project memory vault, markdown skills with frontmatter and prompt templates, and JSON workflows validated by a workflow manager. Goals survive session restarts and can feed the system prompt, while skills and workflows are discovered from the workspace and user configuration without an external runtime.
+Added persistent goals with status tracking and auto-continuation markers, the user and project memory vault, markdown skills with frontmatter and prompt templates, and JSON workflows validated by a workflow manager. Goals survive session restarts and can feed the system prompt, while skills and workflows are discovered from the workspace and user configuration without an external runtime. MCP arrived with stdio and streamable HTTP transports, protocol version negotiation, timeouts and connection lifecycle management: discovered tools register under `mcp__<server>__<tool>`, resources are exposed through helper tools for listing and reading, and connection failures report actionable errors instead of hanging. Pi-compatible packages can be installed from npm, git or local paths to add prompts, themes, skills, MCP servers and extension manifests, with matching uninstall and listing commands. The runtime kernel review and API contract docs were updated in the same milestone, describing the host contract, failure handling and extension boundaries.
 
-The MCP client arrived with stdio and streamable HTTP transports, protocol version negotiation, timeouts and connection lifecycle management. Discovered tools register under `mcp__<server>__<tool>`, resources are exposed through helper tools for listing and reading, and connection failures report actionable errors instead of hanging. Pi-compatible packages can be installed from npm, git or local paths to add prompts, themes, skills, MCP servers and extension manifests, with matching uninstall and listing commands.
+The TUI change in this milestone is the slash-command palette above the composer. Typing `/` opens a bounded `COMMANDS` popup that filters by prefix or substring as you type, shows the command name, argument hint and one-line description, highlights the selected row and scrolls to keep it visible. The popup only appears on the launch and main screens when no overlay is open, closes automatically once arguments are typed, and includes extension prompt templates alongside built-in commands. The GIF below types `/`, narrows to `/context`, then jumps to `/model`.
 
-The runtime kernel review and API contract docs were updated in the same milestone, describing the host contract, failure handling and extension boundaries.
+Goals can be paused, resumed, completed or cleared, and their objective and status are injected into the system prompt for continuity across restarts. Memory entries are separated into user and project scopes with stable ids. MCP resources and tools are namespaced, disconnected on shutdown and reported through status helpers. Package installation records source and manifest in configuration, and the API contract docs pin the host, session, extension and MCP boundaries for later work.
 
 ## v0.2.2 — 2026-10-06
 
 Durable sessions, host turn loop and checkpoints.
 
-Built the runtime host and durable JSONL session store. Sessions keep metadata and transcripts in separate files, support resume, fork, rename, archive and delete, and reload cleanly into the host with provider selection, trust state and configuration already wired. Provider discovery, model configuration, API key updates and route refresh live in the same runtime, so the CLI and later TUI share one source of truth.
+Built the runtime host and durable JSONL session store. Sessions keep metadata and transcripts in separate files, support resume, fork, rename, archive and delete, and reload cleanly into the host with provider selection, trust state and configuration already wired. Provider discovery, model configuration, API key updates and route refresh live in the same runtime, so the CLI and later TUI share one source of truth. The streaming turn loop now executes tools, emits structured turn, tool and retry events, and captures file checkpoints before edits so rewind can preview and restore changes. Approval handling, subagent runs, workflow execution and manual compaction connect through the host, alongside goal and memory wiring and host-side trust changes.
 
-The streaming turn loop now executes tools, emits structured turn, tool and retry events, and captures file checkpoints before edits so rewind can preview and restore changes. Approval handling, subagent runs, workflow execution and manual compaction connect through the host, alongside goal and memory wiring and host-side trust changes.
+The TUI change in this milestone is the session bar at the top of the main view. It shows the HarDeep mark, the current conversation title with automatic title shortening from the first prompt, and a mouse-clickable `+ New session` button that starts a fresh session or shows the welcome panel when empty. The bar is repainted every frame so title changes from `/rename`, automatic titles and session switches appear immediately, while the title is truncated safely when the terminal narrows. The GIF below switches between a titled transcript and a fresh session.
+
+Metadata and transcript events are written append-only to JSONL files with atomic metadata updates, and session ids are validated before any filesystem access. The turn loop emits structured start, delta, tool, retry, usage and end events, supports abort and queueing, and isolates subagent runs with their own messages and approval context. Host setup centralises provider discovery, trust checks and configuration defaults so the CLI and UI exercise the same selectors and key resolution.
+
+Session metadata also records provider, model, mode and tool pack so resuming a conversation restores the same route before the next prompt is sent.
+
+The session bar is drawn before the transcript so modal panels and composer dividers never overwrite the clickable controls on the top row.
 
 ## v0.2.0 — 2026-10-02
 
 Curated tools, permissions, sandbox and evidence recall.
 
-Expanded the workspace tool set with evidence recall over the content-addressed vault, plan updates, memory reads and writes, multimodal image tools and OCR document extraction, all registered in a deterministic `create_default_registry` with JSON schemas and validation. `web_fetch` arrived with URL validation, private-IP blocking, hostname filtering and HTML-to-text conversion so remote pages can be fetched without exposing the workspace to obvious SSRF paths.
+Expanded the workspace tool set with evidence recall over the content-addressed vault, plan updates, memory reads and writes, multimodal image tools and OCR document extraction, all registered in a deterministic `create_default_registry` with JSON schemas and validation. `web_fetch` arrived with URL validation, private-IP blocking, hostname filtering and HTML-to-text conversion so remote pages can be fetched without exposing the workspace to obvious SSRF paths. The permission layer gained approval modes and rules with deny-over-allow precedence, risk classes and path confinement, plus sandbox detection and command wrappers for macOS Seatbelt and Linux bubblewrap. Commands can be probed before use, sandbox failures are reported honestly, and writable paths are resolved against the workspace boundary. `SECURITY.md` and the tool kernel review document the trust model and boundaries, folding the evidence, plan, memory and multimodal tool batch together with the registry, permission and sandbox work into one reviewed tool foundation.
 
-The permission layer gained approval modes and rules with deny-over-allow precedence, risk classes and path confinement, plus sandbox detection and command wrappers for macOS Seatbelt and Linux bubblewrap. Commands can be probed before use, sandbox failures are reported honestly, and writable paths are resolved against the workspace boundary. `SECURITY.md` and the tool kernel review document the trust model and boundaries.
+The TUI change in this milestone is the approval modal. When a tool needs permission, a centered `APPROVAL REQUIRED` panel appears over the dimmed transcript with the tool name, risk class and human-readable reason, the resolved target command or path, and the four choices Allow once, Allow exact, Allow session and Deny. Arrow keys or `j`/`k` move the selection, `y`/`e`/`a`/`n` and Enter confirm shortcuts are shown in the footer, and the caret always indicates the focused action while the pending call waits. The GIF below moves through all four outcomes.
 
-This release folds the evidence, plan, memory and multimodal tool batch together with the registry, permission and sandbox work into one reviewed tool foundation.
+The tool registry produces stable JSON schemas with required fields, enums and descriptions, validates arguments before dispatch and rejects unknown tools or malformed payloads with clear errors. Approval rules are normalised and evaluated with deny-over-allow precedence, while sandbox detection probes the platform backend and builds Seatbelt or bubblewrap wrappers with explicit writable paths. `web_fetch` adds private-IP and blocked-hostname checks plus HTML-to-text extraction, closing the most obvious network exfiltration path.
 
 ## v0.1.3 — 2026-09-29
 
 Search, shell execution and background tasks.
 
-Added workspace search and execution: `glob` and `grep` with ignore-case and binary skipping, directory listing, shell execution through `bash` and background task management with `task_output` and `task_stop`. Search respects workspace boundaries and ignored directories, and file reads report clear errors for missing, binary or non-UTF-8 inputs.
+Added workspace search and execution: `glob` and `grep` with ignore-case and binary skipping, directory listing, shell execution through `bash` and background task management with `task_output` and `task_stop`. Search respects workspace boundaries and ignored directories, and file reads report clear errors for missing, binary or non-UTF-8 inputs. Shell commands run through the platform shell inside a sandbox-aware wrapper, strip provider secrets and unrelated environment variables, and record a checkpoint before any edit. Background tasks expose accumulated output, wait and stop operations and task state, so long builds or test runs can continue while the agent works on something else.
 
-Shell commands run through the platform shell inside a sandbox-aware wrapper, strip provider secrets and unrelated environment variables, and record a checkpoint before any edit. Background tasks expose accumulated output, wait and stop operations and task state, so long builds or test runs can continue while the agent works on something else.
+The TUI change in this milestone is the tool-call row in the transcript. Each call renders as a compact rail line with its tool glyph and name, a one-line argument summary such as a file path or shell command, a live spinner and elapsed timer while running, and a duration plus success or failure mark when it completes. Tool rows expand to show captured output, keep their state across scrolls and redraws, and collapse back to a single line so long tool-heavy sessions stay scannable. The GIF below shows `read_file` completing and `bash` running through its test output.
+
+Search tools respect workspace containment and ignore rules, return deterministic ordering and skip binary or oversized files. The shell runner records task state, captures combined output with bounded buffers, propagates exit codes and supports timeouts and explicit stop; background tasks are listed and drained through their own tool calls. Every write or command that may mutate the workspace first snapshots the affected file so rewind and checkpoint restore have a reliable baseline.
+
+Search, shell and background task tools share the same workspace context and policy checks as file tools, so every operation sees the same boundary and checkpoint rules.
+
+Failed commands keep their stderr, exit status and duration on the same row, making failures reviewable without expanding every successful call.
 
 ## v0.1.2 — 2026-09-24
 
 Workspace read, write and edit file tools.
 
-Added the first workspace file tools: `read_file` with line ranges and binary detection, `write_file` with checkpoint capture, and `edit_file` with exact-string replacement. Paths are normalized and confined to the workspace, symlink escapes are resolved through the nearest real path, and ignored directories such as `node_modules` stay out of recursive operations.
+Added the first workspace file tools: `read_file` with line ranges and binary detection, `write_file` with checkpoint capture, and `edit_file` with exact-string replacement. Paths are normalized and confined to the workspace, symlink escapes are resolved through the nearest real path, and ignored directories such as `node_modules` stay out of recursive operations. Checkpoint capture and task state helpers landed alongside the file tools, giving every write a restore point and every shell-backed operation a place to attach output. Tool results use readable relative paths and explicit errors instead of silently truncating or escaping the workspace boundary.
 
-Checkpoint capture and task state helpers landed alongside the file tools, giving every write a restore point and every shell-backed operation a place to attach output. Tool results use readable relative paths and explicit errors instead of silently truncating or escaping the workspace boundary.
+The TUI change in this milestone is the composer input model. The launch and main screens share a framed input box with a leading accent bar, right border, multi-line wrapping for long prompts, a visible caret placed at the true cursor column and a blink cycle driven by the render clock. Editing keys insert, delete, move by character and accept pasted text, the placeholder switches between asking for a prompt and queueing a follow-up while a turn runs, and attachment or queue counts appear in the status line. The GIF below types a prompt into the composer while the caret blinks and wraps.
+
+The file tools use one path resolver that expands relative paths, rejects traversal and symlink escapes, and walks to the nearest existing parent when creating new files. Reads support offset and line limits with context around matches and report binary data honestly. Writes go through atomic temporary files and capture a checkpoint before replacing content, while edits require an exact unique match so accidental broad replacements are refused with a readable error.
+
+File tool outputs include stable relative paths and line numbers, which later search, edit and evidence features reuse for citations and diffs.
+
+The composer reserves its full wrapped height in the layout, so a multi-line prompt pushes the transcript up instead of hiding the last lines behind the box.
 
 ## v0.1.1 — 2026-09-19
 
 OCR Swift helper and security policy foundation.
 
-Added the macOS Vision OCR helper written in Swift together with document extraction boundaries and the first security policy layer. The native helper recognizes text from images and PDF pages, reports supported languages and surfaces actionable errors when a backend is missing rather than pretending extraction succeeded.
+Added the macOS Vision OCR helper written in Swift together with document extraction boundaries and the first security policy layer. The native helper recognizes text from images and PDF pages, reports supported languages and surfaces actionable errors when a backend is missing rather than pretending extraction succeeded. The policy foundation introduced workspace trust, path guards, environment filtering, writable-path resolution and mode cycling with a read-only plan mode. Sandbox detection and Seatbelt profile construction arrived here as well, establishing the rule that untrusted workspaces remain read-only until explicitly trusted and that every tool decision passes through one policy check.
 
-The policy foundation introduced workspace trust, path guards, environment filtering, writable-path resolution and mode cycling with a read-only plan mode. Sandbox detection and Seatbelt profile construction arrived here as well, establishing the rule that untrusted workspaces remain read-only until explicitly trusted and that every tool decision passes through one policy check.
+The TUI change in this milestone is the trust gate shown before any workspace action. A centered `trust gate` panel lists the resolved workspace and home paths, explains exactly what trusting the folder allows — project instructions, preferences, skills and workflows under `.hardeep` — and guarantees that it never widens the plan-mode ceiling or bypasses approvals and sandboxing. Two clear choices, `Trust & continue` and `Continue untrusted` with read-only plan mode, are navigated with arrows or Tab and confirmed with Enter, with the selected row highlighted. The GIF below moves between the two choices.
 
-## v0.1.0 — 2026-09-15
+The Swift helper is compiled on demand and invoked with bounded arguments and timeouts, and document extraction reports unsupported formats instead of guessing. Security decisions are centralised in one `decide_policy` function that classifies read, write, execute and network actions, resolves the effective mode and returns allow, ask or deny with a reason. Environment filtering strips provider credentials before any child process starts, and sandbox profiles are built from the resolved writable roots.
+
+OCR failures and sandbox probes return actionable guidance, keeping the trust boundary explicit even when a platform backend is unavailable.
+
+The trust screen is reachable in the real TUI and in tests through the same state machine, so the read-only claim is verified rather than only documented.
+
+## v0.1.0 — 2026-09-12
 
 Initial core, DeepSeek transport and Context Tide foundation.
 
-The first release establishes the original Rust core: repository boundary, MIT license, deterministic utilities, configuration, paths, trust store and secure credential handling. The DeepSeek-compatible provider transport lands with SSE parsing, bounded retries, usage normalization, summary caching and request/response wire types that later adapters build on.
+The first release establishes the original Rust core: repository boundary, MIT license, deterministic utilities, configuration, paths, trust store and secure credential handling. The DeepSeek-compatible provider transport lands with SSE parsing, bounded retries, usage normalization, summary caching and request/response wire types that later adapters build on. The Context Tide foundation arrives in the same milestone with reasoning burn, duplicate collapse, evidence capsules, warm-prefix hold, append-only chronicle folds, summary cache persistence and deterministic extractive fallback. The first kernel review documents record the core, provider and context designs alongside `CONTEXT-ENGINE.md`, setting the review-against-DeepSeek-Harness process used for every later component.
 
-The Context Tide foundation arrives in the same milestone with reasoning burn, duplicate collapse, evidence capsules, warm-prefix hold, append-only chronicle folds, summary cache persistence and deterministic extractive fallback. The first kernel review documents record the core, provider and context designs alongside `CONTEXT-ENGINE.md`, setting the review-against-DeepSeek-Harness process used for every later component.
+The TUI change in this milestone is the first launch screen. It centers the giant `HAR⋆DEEP` block wordmark, prints the version and tagline, frames the first composer with its route, effort and mode line, and draws the shortcut hints plus current directory and version edges at the bottom of the terminal. The renderer targets a 108×32 viewport, degrades gracefully on narrow terminals and treats every character as load-bearing layout rather than an unstructured log stream. The GIF below shows the launch screen and the first prompt being typed.
+
+Configuration loading merges user and project files with validation, normalises provider kinds and base URLs, resolves API keys from environment or auth storage, and keeps credentials out of logs and child environments. The provider layer defines canonical messages, tool calls, content parts, streaming events and usage records, with retry helpers and summary caching shared by later adapters. The context engine deterministic helpers cover token estimation, fold boundaries and evidence hashes so compaction and cache decisions can be tested offline before any model call.
+
+Release metadata, license, ignore rules and build files were committed together so the project builds and tests from a clean checkout without hidden setup.
+
+The launch screen also renders the current directory and version on its bottom edge, giving the first frame useful environment context before any session exists.

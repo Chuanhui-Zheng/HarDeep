@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Chuanhui-Zheng/HarDeep/releases/latest"><img alt="Latest release" src="https://img.shields.io/badge/release-v0.9.1-5de4d0"></a>
+  <a href="https://github.com/Chuanhui-Zheng/HarDeep/releases/latest"><img alt="Latest release" src="https://img.shields.io/badge/release-v0.9.2-5de4d0"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ffb454"></a>
   <a href="#install"><img alt="written in Rust" src="https://img.shields.io/badge/core-pure%20Rust-b7410e"></a>
   <a href="#install"><img alt="install with npm" src="https://img.shields.io/badge/install-npm%20installer-cb3837"></a>
@@ -28,10 +28,10 @@
 | Area | What it does |
 | --- | --- |
 | **Pure Rust core** | CLI, TUI renderer, provider client, Context Tide, tools, runtime, MCP and tests are Rust crates under `src/` (Cargo package `hardeep`). The only JavaScript in the repository is the thin npm installer/launcher and the static website script. |
-| **TUI** | Original Rust cell-buffer renderer. Launch screen with a giant `HAR⋆DEEP` block logo, input box, route line and shortcut hints. Main view is full-width with modal popups: top session bar (title + clickable **+ New session**), right-aligned user messages, left-aligned AI replies, mouse-wheel scrolling, per-reply token box (`input N tok · output N tok · N tk/s`), and bottom status bar with English `Shift+Tab <mode>`, `ctx 11k/1M` and a teal/grey context bar. Shift+Tab cycles modes; Tab never changes mode. Every launch checks for updates and asks whether to update now or later. |
+| **TUI** | Original Rust cell-buffer renderer. Launch screen with a giant `HAR⋆DEEP` block logo, input box, route line and shortcut hints. Main view is full-width with modal popups: top session bar (title + clickable **+ New session**), left-aligned user messages and AI replies, mouse-wheel scrolling, per-reply timing and token stats in the assistant header (`total · ttft · in/out · tk/s`), and bottom status bar with English `Shift+Tab <mode>` and a bracketed block context bar with percentage (`ctx [████▒▒▒▒] 50.0%`). Shift+Tab cycles modes; Tab never changes mode. Every launch checks for updates and asks whether to update now or later. |
 | **Context Tide** | Frozen spine, reasoning burn, duplicate collapse, evidence capsules + content-addressed vault (`evidence_recall`), warm-prefix hold, append-only chronicle folds, rare consolidation, persistent disk summary cache, deterministic extractive fallback. |
 | **Providers** | `auto` (default, probes the URL), `openai-compatible`, `anthropic-compatible`, `deepseek` official protocol, `gemini`. **No provider or model is created by default**; add DeepSeek yourself if you want it. OpenCode gateway URLs automatically receive `x-opencode-session`; stale saved session routes automatically rebind to the configured route. |
-| **Tools** | Curated after [Pi](https://github.com/earendil-works/pi): core pack (14 tools), extended pack (5), MCP resource helpers and auto-registered MCP tools. Sandbox, approvals, skills retained. `git_diff`/`git_status` and redundant batch wrappers removed. |
+| **Tools** | Curated after [Pi](https://github.com/earendil-works/pi): core pack (10 tools), extended pack (9, opt in with `--tool-pack all` or `core+<tool>,<tool>`), and MCP tools/helpers registered only when servers are configured. Sandbox, approvals, skills retained. `git_diff`/`git_status` and redundant batch wrappers removed. |
 | **Senses** | Image attachments via `/image` or `exec --image`; `read_image` sends real vision parts to all supported protocols. `ocr_document` extracts PDFs/scans via text layer, tesseract or macOS Vision. |
 | **MCP** | Stdio and streamable HTTP servers; tools discovered as `mcp__<server>__<tool>`; resources via `mcp_list_resources` / `mcp_read_resource`; `/mcp` panel and CLI. |
 | **Pi-compatible packages** | npm, git and local packages add prompts, themes, skills, MCP servers and extension manifests; static extension commands/prompts are indexed without adding a JS runtime dependency to the core. |
@@ -45,16 +45,16 @@
 npm install -g github:Chuanhui-Zheng/HarDeep
 
 # or pure Cargo
-cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.1 --locked
+cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.9.2 --locked
 
 # or the shell installer (prebuilt binary, Cargo fallback)
 curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh
 
 # or from the GitHub release asset
-npm install -g ./hardeep-0.9.1.tgz
+npm install -g ./hardeep-0.9.2.tgz
 ```
 
-The npm installer shows its own HarDeep banner, progress steps and coloured status panel (similar in spirit to Pi's installer, with an original black/teal/blue design). It is only a launcher/installer; after installation `hardeep` is a single native binary. Start inside a project:
+The npm installer shows its own HarDeep banner, progress steps and coloured status panel (similar in spirit to Pi's installer, with an original black/teal/blue design). The Git install avoids npm lifecycle-script races: on the first `hardeep` launch it fetches the release binary or builds it with Cargo, then caches it in the installed package. It is only a launcher/installer; after installation `hardeep` is a single native binary. Start inside a project:
 
 ```sh
 cd ~/src/your-app
@@ -67,8 +67,8 @@ First run: **trust gate → connect (kind `auto`, fetch detected models) → cho
 
 - **Launch screen:** giant 63-column × 9-row `HAR⋆DEEP` block wordmark, version/tagline, panel input box with route/effort/mode line, shortcut hints and cwd/version edges.
 - **Session bar (top):** `◉ HAR⋆DEEP`, conversation title and a mouse-clickable `+ New session` button. `Ctrl+N` creates a session; `Ctrl+K` or `/sessions` opens the manager to search, switch, fork, archive or delete (press `d` for confirmed deletion). The last opened session is reopened on the next launch.
-- **Main area:** welcome with the giant logo, route, workspace, tips and keys when empty (lowered slightly from the top-centre), full-width transcript otherwise. Your prompts are right-aligned; AI replies stay left-aligned. Each reply ends with a visible dark token box showing `input N tok · output N tok · N tk/s`. The mouse wheel scrolls the conversation.
-- **Bottom status bar:** `Shift+Tab <mode>` written in English on the left; `provider/model · effort · ctx 11k/1M · ? help` on the right, with a 10-cell progress bar that is teal for used context and grey for free context. `Shift+Tab` cycles `plan → suggest → auto-edit → full-auto`; Tab is not a mode key.
+- **Main area:** welcome with the giant logo, route, workspace, tips and keys when empty (lowered slightly from the top-centre), full-width transcript otherwise. Your prompts and AI replies are both left-aligned. Each assistant reply header shows total time, `ttft`, `N in / N out` tokens and `N tk/s`; there is no separate stats box below the reply. The mouse wheel scrolls the conversation.
+- **Bottom status bar:** `Shift+Tab <mode>` written in English on the left; `provider/model · effort · ctx [████▒▒▒▒] 50.0% · ? help` on the right, with a bracketed block progress bar (`█` filled teal/red blocks, `░` dithered grey remainder and a one-decimal percentage). `Shift+Tab` cycles `plan → suggest → auto-edit → full-auto`; Tab is not a mode key.
 - **Popups:** `/provider`, `/model`, `/context`, sessions, memory, goals, rewind, tasks, agents, workflows, MCP, extensions and prompt templates stay modal panels.
 - **Updates:** every launch checks for a newer GitHub release; when available a modal asks `Update now? [y] Update / [n] Later`. CLI: `hardeep update --check`.
 - **Palette:** default `abyss` is a black background with teal-green and blue accents: background `#05080d`, panel `#0a111a`, teal `#3ce6c4`, blue `#5aa9ff`, text `#e6f2fb`; user bubbles use dark blue `#0d2238`.
@@ -87,11 +87,13 @@ Add connections with `/provider` in the TUI, onboarding, or `hardeep config`; `h
 
 ## Tools
 
-**Core (default pack):** `read_file`, `write_file`, `edit_file`, `glob`, `grep`, `bash`, `task_output`, `task_stop`, `evidence_recall`, `update_plan`, `memory_write`, `read_image`, `ocr_document`, `agent`
+**Core (default pack, 10):** `read_file`, `write_file`, `edit_file`, `glob`, `grep`, `bash`, `task_output`, `task_stop`, `evidence_recall`, `update_plan`
 
-**Extended (`--tool-pack all`):** `list_dir`, `memory_read`, `web_fetch`, `skill_read`, `workflow_run`
+**Extended (`--tool-pack all`, 9):** `list_dir`, `memory_read`, `memory_write`, `web_fetch`, `skill_read`, `workflow_run`, `agent`, `read_image`, `ocr_document`
 
-**MCP (always enabled when servers are configured):** `mcp_list_resources`, `mcp_read_resource`, plus `mcp__<server>__<tool>` for each discovered remote tool.
+**Selective pack:** `--tool-pack core+ocr_document,read_image` enables the core pack plus only the named extended tools (for example to use OCR without paying for all 19 tools).
+
+**MCP (registered only when at least one MCP server is connected):** `mcp_list_resources`, `mcp_read_resource`, plus `mcp__<server>__<tool>` for each discovered remote tool. With no MCP servers configured they cost 0 schema tokens.
 
 Removed as redundant: `git_diff`, `git_status`, `apply_edits`, `delete_file`, `move_file` (use `bash` or the focused file tools). Sandbox, approval modes, deny-over-allow rules and skills remain.
 

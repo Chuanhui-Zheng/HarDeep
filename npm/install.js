@@ -118,7 +118,9 @@ function download(url, dest, redirects = 0) {
       const total = Number(res.headers['content-length'] || 0);
       let received = 0; let lastLine = '';
       const tmp = `${dest}.download`;
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
       const out = fs.createWriteStream(tmp, { mode: 0o755 });
+      out.on('error', (err) => { res.destroy(); try { fs.unlinkSync(tmp); } catch {} reject(err); });
       res.on('data', (chunk) => {
         received += chunk.length;
         if (COLOR && total > 0) {
@@ -166,7 +168,7 @@ function download(url, dest, redirects = 0) {
       }
     }
   }
-  if (!isExecutable(TARGET_BIN) && triple) {
+  if (!isExecutable(TARGET_BIN) && triple && process.env.HARDEEP_NO_DOWNLOAD !== '1') {
     const asset = `hardeep-${VERSION}-${triple}${process.platform === 'win32' ? '.exe' : ''}`;
     const url = `https://github.com/Chuanhui-Zheng/HarDeep/releases/download/v${VERSION}/${asset}`;
     if (COLOR) line(`  ${teal('↓')} ${bold('Downloading native binary')} ${dim(asset)}`);

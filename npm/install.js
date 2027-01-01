@@ -80,6 +80,29 @@ function fail(message) {
 function isExecutable(file) {
   try { const s = fs.statSync(file); return s.isFile() && s.size > 10000; } catch { return false; }
 }
+function newestSourceMtime(root) {
+  let newest = 0;
+  const visit = (p) => {
+    let st;
+    try { st = fs.statSync(p); } catch { return; }
+    if (st.isDirectory()) {
+      let entries = [];
+      try { entries = fs.readdirSync(p); } catch { return; }
+      for (const entry of entries) visit(path.join(p, entry));
+    } else if (st.isFile()) {
+      newest = Math.max(newest, st.mtimeMs);
+    }
+  };
+  for (const rel of ['Cargo.toml', 'Cargo.lock', 'src']) visit(path.join(root, rel));
+  return newest;
+}
+function staleSourceBuild(file, root) {
+  try {
+    if (!fs.statSync(file).isFile()) return false;
+    return newestSourceMtime(root) > fs.statSync(file).mtimeMs + 1000;
+  } catch { return false; }
+}
+
 function copyBinary(from) {
   fs.mkdirSync(BIN_DIR, { recursive: true });
   if (path.resolve(from) !== path.resolve(TARGET_BIN)) fs.copyFileSync(from, TARGET_BIN);
@@ -155,16 +178,30 @@ function download(url, dest, redirects = 0) {
     line('');
     return;
   }
+  const releaseCandidate = path.join(ROOT, 'target', 'release', BIN_NAME);
+  const debugCandidate = path.join(ROOT, 'target', 'debug', BIN_NAME);
   const envBin = process.env.HARDEEP_BINARY;
   if (envBin && isExecutable(envBin)) {
     copyBinary(envBin);
     step('✓', green, 'Installed native binary from HARDEEP_BINARY', envBin);
   } else {
-    for (const candidate of [path.join(ROOT, 'target', 'release', BIN_NAME), path.join(ROOT, 'target', 'debug', BIN_NAME)]) {
-      if (isExecutable(candidate)) {
-        copyBinary(candidate);
-        step('✓', green, 'Copied local Cargo build', path.relative(ROOT, candidate));
-        break;
+    const localCandidates = [releaseCandidate, debugCandidate];
+    const staleLocal = localCandidates.some((candidate) => isExecutable(candidate) && staleSourceBuild(candidate, ROOT));
+    if (staleLocal && fs.existsSync(path.join(ROOT, 'Cargo.toml'))) {
+      if (COLOR) line(`  ${teal('◆')} ${bold('Rust sources changed — rebuilding native binary')}`);
+      const built = await runCargo();
+      if (!built.ok) fail(`could not rebuild the local Rust binary:\n${built.error}`);
+      if (isExecutable(releaseCandidate)) {
+        copyBinary(releaseCandidate);
+        step('✓', green, 'Rebuilt local Cargo binary', path.relative(ROOT, releaseCandidate));
+      }
+    } else {
+      for (const candidate of localCandidates) {
+        if (isExecutable(candidate) && !staleSourceBuild(candidate, ROOT)) {
+          copyBinary(candidate);
+          step('✓', green, 'Copied local Cargo build', path.relative(ROOT, candidate));
+          break;
+        }
       }
     }
   }

@@ -25,8 +25,9 @@ Main screen (full-width, no sidebar):
   The assistant header shows total time, `ttft`, `N in / N out` tokens and `N tk/s`;
   there is no separate stats box below the reply. Tool
   cards use `│` rails and collapse after 5 lines (`Ctrl+O` expands). The mouse wheel and PgUp/PgDn scroll the conversation.
-- **Composer:** panel input box with up to 4 visible wrapped lines, history and
-  slash-command popup.
+- **Composer:** panel input box with up to 4 visible wrapped lines (longer input
+  scrolls with the cursor, also on the launch screen), history and slash-command
+  popup.
 - **Status bar (bottom row):** left `Shift+Tab <mode>` in English (plus
   running/toast/queue/attachments state), right
   `provider/model · effort · ctx [████▒▒▒▒] 50.0% · ? help`. The bracketed context

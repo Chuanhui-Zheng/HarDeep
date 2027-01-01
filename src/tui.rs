@@ -319,6 +319,20 @@ pub fn wrap_input_lines(text: &str, width: usize) -> Vec<String> {
     out
 }
 
+const INPUT_MAX_ROWS: usize = 4;
+/// The part of the wrapped input that fits in the box, and the caret inside it.
+struct InputView { lines: Vec<String>, caret_row: usize, caret_col: usize }
+/// Wraps `input` and scrolls it so the caret line is always among the visible rows.
+fn input_view(input: &str, cursor: usize, width: usize, max_rows: usize) -> InputView {
+    let before: String = input.chars().take(cursor).collect();
+    let prefix = wrap_input_lines(&before.replace('\t', "  "), width);
+    let caret_line = prefix.len().saturating_sub(1);
+    let caret_col = string_width(prefix.last().map(String::as_str).unwrap_or(""));
+    let first = caret_line.saturating_sub(max_rows.max(1) - 1);
+    let lines = wrap_input_lines(&input.replace('\t', "  "), width).into_iter().skip(first).take(max_rows.max(1)).collect();
+    InputView { lines, caret_row: caret_line - first, caret_col }
+}
+
 pub fn char_width(c: char) -> usize { c.width().unwrap_or(0) }
 pub fn string_width(s: &str) -> usize { s.width() }
 pub fn truncate_width(text: &str, width: usize) -> String {
@@ -1260,7 +1274,7 @@ impl TuiApp {
     }
     fn estimated_transcript_height(&self) -> usize {
         let input_lines = wrap_input_lines(&self.input.replace('\t', "  "), self.cols.saturating_sub(8).max(1)).len();
-        let vis = input_lines.clamp(1, 4);
+        let vis = input_lines.clamp(1, INPUT_MAX_ROWS);
         let comp_top = self.rows.saturating_sub(2 + vis);
         let popup_h = if self.popup.is_some() { self.popup.as_ref().map(|p| p.matches.len().min(6) + 2).unwrap_or(0) } else { 0 };
         comp_top.saturating_sub(popup_h + 2).saturating_sub(2).max(1)
@@ -1408,7 +1422,7 @@ impl TuiApp {
         let x0 = 2usize; let main_w = w.saturating_sub(4).max(20);
         let input_display = self.input.replace('\t', "  ");
         let input_lines = wrap_input_lines(&input_display, main_w.saturating_sub(4));
-        let vis_count = input_lines.len().clamp(1, 4);
+        let vis_count = input_lines.len().clamp(1, INPUT_MAX_ROWS);
         let comp_top = h.saturating_sub(2 + vis_count);
         let popup_h = if self.popup.is_some() { self.popup.as_ref().map(|p| p.matches.len().min(6) + 2).unwrap_or(0) } else { 0 };
         let trans_top = 2usize;
@@ -2014,20 +2028,22 @@ impl TuiApp {
         let tx = px + panel_w.saturating_sub(string_width(&tagline)) / 2;
         screen.write(tx, y, &tagline, Style::new().fg(&t.muted).bg(&t.bg), panel_w); y += 2;
         // input box
-        let box_h = 5usize; let box_y = y;
+        let box_y = y; let inner_w = panel_w.saturating_sub(4);
+        let max_rows = h.saturating_sub(box_y + 5).clamp(1, INPUT_MAX_ROWS);
+        let view = input_view(&self.input, self.cursor, inner_w.saturating_sub(2), max_rows);
+        let box_h = 4 + view.lines.len();
         screen.draw_box(px, box_y, panel_w, box_h, Style::new().fg(&t.border_strong).bg(&t.panel), Style::new().fg(&t.text).bg(&t.panel), None, Style::new());
         let sel = self.selection.as_ref(); let route = match sel { Some(s) => format!("{}/{}", s.provider, s.model), None => "no provider configured".into() };
         let info = format!("Build · {route} · {} · {}", sel.map(|s| s.effort.as_str()).unwrap_or("—"), self.mode);
         screen.write(px + 2, box_y + 1, &truncate_width(&info, panel_w.saturating_sub(4)), Style::new().fg(&t.faint).bg(&t.panel), panel_w.saturating_sub(4));
-        let inner_w = panel_w.saturating_sub(4);
         if self.input.is_empty() {
             screen.write(px + 5, box_y + 3, &truncate_width("Ask anything…  Describe a task or ask a question", inner_w.saturating_sub(2)), Style::new().fg(&t.faint).bg(&t.panel).italic(), inner_w.saturating_sub(2));
             if self.input_focused() && self.input_blink_visible() { screen.cursor = Some((px + 3, box_y + 3)); }
         } else {
-            let shown = truncate_width(&self.input.replace('\n', " "), inner_w.saturating_sub(2));
-            screen.write(px + 3, box_y + 3, &shown, Style::new().fg(&t.text_strong).bg(&t.panel), inner_w.saturating_sub(2));
-            let cx = px + 3 + string_width(&self.input.replace('\n', " ").chars().take(self.cursor).collect::<String>());
-            if self.input_focused() && self.input_blink_visible() { screen.cursor = Some((cx.min(px + panel_w - 2), box_y + 3)); }
+            for (i, line) in view.lines.iter().enumerate() {
+                screen.write(px + 3, box_y + 3 + i, line, Style::new().fg(&t.text_strong).bg(&t.panel), inner_w.saturating_sub(2));
+            }
+            if self.input_focused() && self.input_blink_visible() { screen.cursor = Some(((px + 3 + view.caret_col).min(px + panel_w - 2), box_y + 3 + view.caret_row)); }
         }
         y = box_y + box_h + 1;
         let hints = "Enter start · Shift+Tab mode · / commands · @ files · ^P model · ^K sessions";
@@ -2082,9 +2098,9 @@ impl TuiApp {
         screen.write(0, 1, &"─".repeat(w), Style::new().fg(&t.border).bg(&t.bg), w);
         // layout
         let x0 = 2usize; let main_w = w.saturating_sub(4).max(20);
-        let input_display = self.input.replace('\t', "  ");
-        let input_lines = wrap_input_lines(&input_display, main_w.saturating_sub(4));
-        let vis_count = input_lines.len().clamp(1, 4);
+        let inner_w = main_w.saturating_sub(4);
+        let view = input_view(&self.input, self.cursor, inner_w, INPUT_MAX_ROWS);
+        let vis_count = view.lines.len();
         let comp_top = h.saturating_sub(2 + vis_count);
         let popup_h = if self.popup.is_some() { self.popup.as_ref().map(|p| p.matches.len().min(6) + 2).unwrap_or(0) } else { 0 };
         let trans_top = 2usize; let trans_h = comp_top.saturating_sub(popup_h + 2).saturating_sub(trans_top).max(1);
@@ -2115,7 +2131,6 @@ impl TuiApp {
         screen.write(x0, comp_top, &"─".repeat(main_w), Style::new().fg(&t.border).bg(&t.bg), main_w);
         screen.fill_rect(x0, box_y, main_w, vis_count, Style::new().bg(&t.panel));
         let empty = self.input.is_empty();
-        let inner_w = main_w.saturating_sub(4);
         for i in 0..vis_count {
             let yy = box_y + i; let active_line = i == 0;
             screen.write(x0, yy, "▌", Style::new().fg(if active_line && self.overlay.is_none() { &t.accent } else { &t.border }).bg(&t.panel).bold(), 1);
@@ -2123,21 +2138,13 @@ impl TuiApp {
             if empty {
                 let placeholder = if self.running { "Queue a follow-up for the next turn…" } else { "Ask anything… \"Fix a failing test or explain this codebase\"" };
                 screen.write(x0 + 4, yy, &truncate_width(placeholder, inner_w.saturating_sub(1)), Style::new().fg(&t.faint).bg(&t.panel), inner_w.saturating_sub(1));
-            } else {
-                let line_idx = if input_lines.len() <= vis_count { i } else { 0 };
-                if let Some(line) = input_lines.get(line_idx.min(input_lines.len().saturating_sub(1))) {
-                    screen.write(x0 + 3, yy, &truncate_width(line, inner_w), Style::new().fg(&t.text_strong).bg(&t.panel), inner_w);
-                }
+            } else if let Some(line) = view.lines.get(i) {
+                screen.write(x0 + 3, yy, line, Style::new().fg(&t.text_strong).bg(&t.panel), inner_w);
             }
         }
         if self.input_focused() && self.input_blink_visible() {
-            let before: String = self.input.chars().take(self.cursor).collect();
-            let before_disp = before.replace('\t', "  ");
-            let prefix_lines = wrap_input_lines(&before_disp, inner_w.max(1));
-            let caret_row = prefix_lines.len().saturating_sub(1).min(vis_count.saturating_sub(1));
-            let caret_col = string_width(prefix_lines.last().map(String::as_str).unwrap_or(""));
-            let caret_x = (x0 + 3 + caret_col).min(x0 + main_w - 2);
-            screen.cursor = Some((caret_x, box_y + caret_row));
+            let caret_x = (x0 + 3 + view.caret_col).min(x0 + main_w - 2);
+            screen.cursor = Some((caret_x, box_y + view.caret_row));
         }
         // status bar
         let hy = h - 1;

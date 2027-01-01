@@ -116,19 +116,40 @@
     });
   });
 
-  // Slide deck: one section per viewport, fixed header, rail dots + keyboard paging.
+  // Slide deck: one section per viewport, fixed header, wheel/touch/keyboard paging.
   const slides = $$('.deck > .slide');
   if (slides.length) {
     document.documentElement.classList.add('deck-mode');
     const rail = $('#deckRail');
     const dots = [];
-    const goTo = (index) => {
-      const target = slides[Math.max(0, Math.min(slides.length - 1, index))];
+    const clampIndex = (index) => Math.max(0, Math.min(slides.length - 1, index));
+    let activeIndex = 0;
+    let navLockedUntil = 0;
+    let wheelAccum = 0;
+    let wheelLastAt = 0;
+    let wheelGesture = false;
+    let wheelTimer = null;
+
+    function setActive(index) {
+      activeIndex = index;
+      dots.forEach((dot, i) => {
+        dot.classList.toggle('active', i === index);
+        if (i === index) dot.setAttribute('aria-current', 'true'); else dot.removeAttribute('aria-current');
+      });
+    }
+
+    function goTo(index, options = {}) {
+      const next = clampIndex(index);
+      const target = slides[next];
       if (!target) return;
       const top = target.getBoundingClientRect().top + window.scrollY;
-      window.scrollTo({ top, behavior: reduceMotion ? 'auto' : 'smooth' });
+      const behavior = options.instant || reduceMotion ? 'auto' : 'smooth';
+      setActive(next);
+      window.scrollTo({ top, behavior });
       if (history.replaceState) history.replaceState(null, '', `#${target.id}`);
-    };
+      if (!options.noLock) navLockedUntil = performance.now() + 480;
+    }
+
     if (rail) {
       slides.forEach((slide, index) => {
         const button = document.createElement('button');
@@ -141,13 +162,7 @@
         dots.push(button);
       });
     }
-    const setActive = (index) => {
-      dots.forEach((dot, i) => {
-        dot.classList.toggle('active', i === index);
-        if (i === index) dot.setAttribute('aria-current', 'true'); else dot.removeAttribute('aria-current');
-      });
-    };
-    setActive(0);
+
     if ('IntersectionObserver' in window) {
       const slideObserver = new IntersectionObserver((entries) => {
         let best = null;
@@ -156,15 +171,11 @@
       }, { rootMargin: '-45% 0px -45% 0px', threshold: [0, 0.25, 0.5, 0.75, 1] });
       slides.forEach((slide) => slideObserver.observe(slide));
     }
-    const currentIndex = () => {
-      const marker = window.scrollY + window.innerHeight * 0.35;
-      let index = 0;
-      slides.forEach((slide, i) => {
-        const top = slide.getBoundingClientRect().top + window.scrollY;
-        if (top <= marker) index = i;
-      });
-      return index;
-    };
+
+    const hashIndex = slides.findIndex((slide) => `#${slide.id}` === window.location.hash);
+    if (hashIndex >= 0) goTo(hashIndex, { instant: true, noLock: true });
+    else setActive(0);
+
     document.addEventListener('keydown', (event) => {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
       const tag = (event.target && event.target.tagName) || '';
@@ -172,12 +183,42 @@
       if (event.key === 'ArrowDown' || event.key === 'PageDown' || (event.key === ' ' && !event.shiftKey)) {
         if (event.key === ' ' && tag === 'BUTTON') return;
         event.preventDefault();
-        goTo(currentIndex() + 1);
+        goTo(activeIndex + 1);
       } else if (event.key === 'ArrowUp' || event.key === 'PageUp' || (event.key === ' ' && event.shiftKey)) {
         event.preventDefault();
-        goTo(currentIndex() - 1);
+        goTo(activeIndex - 1);
       } else if (event.key === 'Home') { event.preventDefault(); goTo(0); }
       else if (event.key === 'End') { event.preventDefault(); goTo(slides.length - 1); }
     });
+
+    // Wheel / trackpad paging: one slide per gesture, with momentum guard so a
+    // single swipe cannot skip through the whole deck.
+    const deckActive = () => document.documentElement.classList.contains('deck-mode') && window.matchMedia('(min-width: 1101px)').matches;
+    window.addEventListener('wheel', (event) => {
+      if (!deckActive() || event.ctrlKey || event.metaKey) return;
+      if (event.deltaY === 0 || Math.abs(event.deltaY) < Math.abs(event.deltaX)) return;
+      const direction = event.deltaY > 0 ? 1 : -1;
+      const atEdge = (direction > 0 && activeIndex >= slides.length - 1) || (direction < 0 && activeIndex <= 0);
+      if (atEdge && !wheelGesture) return;
+      event.preventDefault();
+      const now = performance.now();
+      if (wheelGesture) {
+        clearTimeout(wheelTimer);
+        wheelTimer = window.setTimeout(() => { wheelGesture = false; wheelAccum = 0; }, 220);
+        return;
+      }
+      if (now < navLockedUntil) return;
+      if (now - wheelLastAt > 140) wheelAccum = 0;
+      wheelLastAt = now;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1;
+      wheelAccum += event.deltaY * unit;
+      if (Math.abs(wheelAccum) >= 24) {
+        wheelAccum = 0;
+        wheelGesture = true;
+        clearTimeout(wheelTimer);
+        wheelTimer = window.setTimeout(() => { wheelGesture = false; wheelAccum = 0; }, 220);
+        goTo(activeIndex + direction);
+      }
+    }, { passive: false });
   }
 })();

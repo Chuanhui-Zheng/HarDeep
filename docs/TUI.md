@@ -66,7 +66,7 @@ Workflows, Status, Help, MCP panel and extension/prompt lists.
 
 ## Slash commands
 
-All commands listed in `site/docs.html#tui-commands`, plus prompt templates and
+All commands listed in `site/install.html` and `src/commands.rs`, plus prompt templates and
 statically indexed package commands.
 
 ## Demo

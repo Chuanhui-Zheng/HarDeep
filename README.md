@@ -6,8 +6,9 @@
 
 <p align="center">
   <a href="https://chuanhui-zheng.github.io/HarDeep/"><b>Website</b></a> ·
-  <a href="https://chuanhui-zheng.github.io/HarDeep/docs.html"><b>Docs</b></a> ·
-  <a href="https://chuanhui-zheng.github.io/HarDeep/changelog.html"><b>Changelog</b></a> ·
+  <a href="https://chuanhui-zheng.github.io/HarDeep/install.html"><b>Install</b></a> ·
+  <a href="https://github.com/Chuanhui-Zheng/HarDeep/tree/main/docs"><b>Docs</b></a> ·
+  <a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/CHANGELOG.md"><b>Changelog</b></a> ·
   <a href="https://github.com/Chuanhui-Zheng/HarDeep/releases"><b>Releases</b></a> ·
   <a href="https://github.com/Chuanhui-Zheng/HarDeep/tree/main/docs/kernel-reviews"><b>Kernel Reviews</b></a>
 </p>
@@ -36,7 +37,7 @@
 | **MCP** | Stdio and streamable HTTP servers; tools discovered as `mcp__<server>__<tool>`; resources via `mcp_list_resources` / `mcp_read_resource`; `/mcp` panel and CLI. |
 | **Pi-compatible packages** | npm, git and local packages add prompts, themes, skills, MCP servers and extension manifests; static extension commands/prompts are indexed without adding a JS runtime dependency to the core. |
 | **Runtime** | Durable JSONL sessions (reopens the last opened session on launch), resume/fork/rename/archive/delete, subagents, JSON workflows, journaled rewind, persistent goals, memory, skills, headless `exec --jsonl` + verifier loops. |
-| **Website** | https://chuanhui-zheng.github.io/HarDeep/ — returns to the deep-navy, aqua and amber palette the project liked. Each slide fills one viewport with larger typography/UI, a fixed header, GitHub button, centered repo links and a highlighted install command. |
+| **Website** | https://chuanhui-zheng.github.io/HarDeep/ — four static pages: Home, The bill (Context Tide), Compare & evaluation, and Install. Deep-navy, aqua and amber palette; a fixed header carries the primary Install button beside GitHub. |
 
 ## Install
 
@@ -109,7 +110,7 @@ hardeep extension list
 hardeep prompt list
 ```
 
-Packages install under `~/.hardeep/packages` and record in `config.extensions.packages`. A `pi` (or `hardeep`) manifest may declare `extensions`, `prompts`, `themes`, `skills` and `mcpServers`, or conventional directories are discovered. Prompt templates support `$1…$9`, `$ARGUMENTS` and `$@`; themes/JSON overlays and skill dirs load dynamically. See `site/docs.html#extensions`.
+Packages install under `~/.hardeep/packages` and record in `config.extensions.packages`. A `pi` (or `hardeep`) manifest may declare `extensions`, `prompts`, `themes`, `skills` and `mcpServers`, or conventional directories are discovered. Prompt templates support `$1…$9`, `$ARGUMENTS` and `$@`; themes/JSON overlays and skill dirs load dynamically. See `docs/HARNESS-CONTRACT.md`.
 
 ## MCP and OCR
 
@@ -133,8 +134,11 @@ hardeep mcp resources
 ## Docs and reviews
 
 - Website: https://chuanhui-zheng.github.io/HarDeep/
-- Docs: https://chuanhui-zheng.github.io/HarDeep/docs.html
-- Changelog: https://chuanhui-zheng.github.io/HarDeep/changelog.html
+- Install: https://chuanhui-zheng.github.io/HarDeep/install.html
+- Why Context Tide: https://chuanhui-zheng.github.io/HarDeep/bill.html
+- Compare and evaluation: https://chuanhui-zheng.github.io/HarDeep/compare.html
+- Docs: https://github.com/Chuanhui-Zheng/HarDeep/tree/main/docs
+- Changelog: https://github.com/Chuanhui-Zheng/HarDeep/blob/main/CHANGELOG.md
 - Architecture: `docs/ARCHITECTURE.md` · DeepSeek optimizations: `docs/DEEPSEEK.md` · Context engine: `docs/CONTEXT-ENGINE.md` · TUI: `docs/TUI.md` · Harness contract: `docs/HARNESS-CONTRACT.md`
 - Six dated kernel reviews against DeepSeek Harness: `docs/KERNEL-REVIEWS.md`
 

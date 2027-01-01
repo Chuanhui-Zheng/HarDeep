@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Compare &amp; evaluation — HarDeep v0.7.3</title>
+  <meta name="description" content="HarDeep compared with DeepSeek Harness: six dated kernel reviews, what v0.7.3 verifies today, and an explicit list of what has not been measured yet. No synthetic benchmark numbers.">
+  <meta name="theme-color" content="#06111f">
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header" id="top">
+    <div class="container nav">
+      <a class="brand" href="index.html" aria-label="HarDeep home">
+        <img src="assets/icon.png" alt="" width="34" height="34">
+        <span>HAR<span class="star">✦</span>DEEP</span>
+        <small>v0.7.3</small>
+      </a>
+      <button class="nav-toggle" id="navToggle" aria-expanded="false" aria-controls="navLinks">menu</button>
+      <nav class="nav-links" id="navLinks" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a href="bill.html">The bill</a>
+        <a href="compare.html" aria-current="page">Compare</a>
+        <a class="btn btn-primary nav-install" href="install.html">Install</a>
+        <a class="nav-github" href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener" aria-label="HarDeep on GitHub">
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+          <span>GitHub</span>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero">
+      <div class="container">
+        <div class="eyebrow">Compare &amp; evaluation · HarDeep v0.7.3</div>
+        <h1>No synthetic scoreboard.</h1>
+        <p>HarDeep compares itself with <strong>DeepSeek Harness</strong> only. Six dated kernel reviews record what DeepSeek Harness does well and the defects those reviews exposed in HarDeep. Nothing on this page is a simulated score or an invented percentage.</p>
+      </div>
+    </section>
+
+    <section class="section-tight" id="reviews">
+      <div class="container">
+        <div class="section-head">
+          <div class="eyebrow">The six kernel reviews</div>
+          <h2>Reviewed after every kernel component.</h2>
+          <p>Each review is dated and lives in <a href="https://github.com/Chuanhui-Zheng/HarDeep/tree/main/docs/kernel-reviews" target="_blank" rel="noopener">docs/kernel-reviews/</a>. Later updates (provider protocols and auto-detection, multimodal, OCR, MCP, extensions, the TUI and the website) are recorded in the repository docs and CHANGELOG.</p>
+        </div>
+        <table class="doc-table">
+          <thead><tr><th>#</th><th>Date</th><th>Component reviewed</th><th>Review</th></tr></thead>
+          <tbody>
+            <tr><td>01</td><td>2026-09-19</td><td>Core config, sessions, message/model selection</td><td><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/kernel-reviews/01-core.md" target="_blank" rel="noopener">01-core.md ↗</a></td></tr>
+            <tr><td>02</td><td>2026-09-21</td><td>Provider transport, SSE, retries, summary cache</td><td><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/kernel-reviews/02-provider.md" target="_blank" rel="noopener">02-provider.md ↗</a></td></tr>
+            <tr><td>03</td><td>2026-09-30</td><td>Context compaction and cache economics</td><td><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/kernel-reviews/03-context.md" target="_blank" rel="noopener">03-context.md ↗</a></td></tr>
+            <tr><td>04</td><td>2026-10-12</td><td>Tool pipeline, permissions, sandbox</td><td><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/kernel-reviews/04-tools.md" target="_blank" rel="noopener">04-tools.md ↗</a></td></tr>
+            <tr><td>05</td><td>2026-11-23</td><td>Host, subagents, approvals, rewind, goals, memory</td><td><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/kernel-reviews/05-runtime.md" target="_blank" rel="noopener">05-runtime.md ↗</a></td></tr>
+            <tr><td>06</td><td>2026-11-26</td><td>Terminal interface</td><td><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/kernel-reviews/06-tui.md" target="_blank" rel="noopener">06-tui.md ↗</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="verified">
+      <div class="container">
+        <div class="section-head">
+          <div class="eyebrow">What is verified today</div>
+          <h2>Real tests, real code paths.</h2>
+        </div>
+        <div class="doc-grid">
+          <div class="doc-card">
+            <h4>Offline Rust test suite</h4>
+            <p><code>cargo test --locked</code> runs unit, integration and wire tests entirely offline against real code paths: context folds/cache/fallback, protocol conversions with local HTTP provider fixtures, tools/sandbox/tasks, runtime stores/approvals/MCP stdio+HTTP, CLI integration, and full TUI flows from API configuration to session resume.</p>
+          </div>
+          <div class="doc-card">
+            <h4>DeepSeek wire tests</h4>
+            <p><code>tests/deepseek.rs</code> checks exact request bodies and URLs for thinking toggles and summary routing, tool-loop <code>reasoning_content</code> replay, length continuation on <code>/beta</code> with <code>prefix: true</code>, capacity retries, incomplete/error finish states, strict and native tools, non-thinking subagents, pricing/cache cost fields and shared stable prefix hashes.</p>
+          </div>
+          <div class="doc-card">
+            <h4>Optional live checks</h4>
+            <p><code>hardeep doctor --online</code> tests your configured route, key and model list. An environment-gated live test runs with <code>HARDEEP_LIVE_TEST=1</code>. Repository and website consistency checks are part of the Rust test suite.</p>
+          </div>
+          <div class="doc-card">
+            <h4>One real route check during development</h4>
+            <p>A live OpenCode Go API call was verified during development with the configured key: streaming <code>deepseek-v4.1-flash</code> returned <code>OK</code> through the Anthropic-compatible adapter with session affinity. No key is stored in the repository.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-tight" id="not-claimed">
+      <div class="container">
+        <div class="section-head">
+          <div class="eyebrow">What is not claimed yet</div>
+          <h2>No invented numbers.</h2>
+        </div>
+        <ul class="check-list">
+          <li><b>No simulated benchmark numbers</b> — the earlier deterministic simulation (fake effective-unit scores, abstract comparison policies and generated report files) was removed and is not presented as evidence.</li>
+          <li><b>No measured provider latency or savings published</b> — DeepSeek optimizations are verified against deterministic local wire fixtures that inspect exact request bodies and URLs; cost fields are computed from those fixture usage numbers and the public price table.</li>
+          <li><b>Real DeepSeek Harness runs are still pending</b> — the comparison runs will be added when the harness is supplied for testing; only those future runs will produce comparison numbers.</li>
+          <li><b>No other baseline</b> — HarDeep compares itself only with DeepSeek Harness; reviews against other harnesses are not claimed.</li>
+        </ul>
+        <p class="mini-note">Source of truth: <a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noopener">docs/BENCHMARKS.md ↗</a>, <a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/KERNEL-REVIEWS.md" target="_blank" rel="noopener">docs/KERNEL-REVIEWS.md ↗</a>, and <a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG.md ↗</a> for v0.7.3 (2027-01-01).</p>
+      </div>
+    </section>
+
+    <section class="section-tight">
+      <div class="container">
+        <div class="cta-band compact-cta">
+          <div>
+            <div class="eyebrow">Read the evidence</div>
+            <h2>Break it with real traces.</h2>
+            <p>Inspect the reviews and the test suite on GitHub, then run it yourself.</p>
+          </div>
+          <div class="cta-actions">
+            <a class="btn btn-primary" href="install.html">Install HarDeep</a>
+            <a class="btn btn-amber" href="https://github.com/Chuanhui-Zheng/HarDeep/tree/main/docs/kernel-reviews" target="_blank" rel="noopener">Kernel reviews ↗</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <img src="assets/icon.png" alt="" width="38" height="38">
+          <div><a class="brand" href="index.html" style="font-size:.86rem">HAR<span class="star">✦</span>DEEP</a><p>A pure-Rust DeepSeek-native terminal coding harness with a tide-staged context economy. Built from zero by Chuanhui Zheng.</p></div>
+        </div>
+        <div class="footer-col"><h4>Site</h4><a href="index.html">Home</a><a href="bill.html">The bill</a><a href="compare.html">Compare &amp; evaluation</a><a href="install.html">Install</a></div>
+        <div class="footer-col"><h4>Reference</h4><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/DEEPSEEK.md" target="_blank" rel="noopener">DeepSeek notes ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/CONTEXT-ENGINE.md" target="_blank" rel="noopener">Context engine ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noopener">Evaluation status ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/tree/main/docs/kernel-reviews" target="_blank" rel="noopener">Kernel reviews ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog ↗</a></div>
+        <div class="footer-col"><h4>Project</h4><a href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">GitHub ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/releases" target="_blank" rel="noopener">Releases ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/LICENSE" target="_blank" rel="noopener">MIT License ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/issues" target="_blank" rel="noopener">Issues ↗</a></div>
+      </div>
+      <div class="footer-bottom">
+        <span>© 2027 Chuanhui Zheng · <span class="mit">MIT licensed</span> · v0.7.3 · built from scratch in Rust</span>
+        <span>DeepSeek is a trademark of DeepSeek AI. HarDeep is independent and not affiliated with or endorsed by DeepSeek AI.</span>
+      </div>
+    </div>
+  </footer>
+  <script src="app.js" defer></script>
+</body>
+</html>

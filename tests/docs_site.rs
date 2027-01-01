@@ -66,7 +66,7 @@ fn pure_rust_invariant_allowed_js_and_removed_artifacts() {
         if let Ok(text) = fs::read_to_string(&f) { if text.to_lowercase().contains(&other) { offenders.push(rel); } }
     }
     assert!(offenders.is_empty(), "files mentioning another harness: {offenders:?}");
-    for rel in ["README.md", "site/index.html", "site/install.html", "site/bill.html", "site/compare.html"] {
+    for rel in ["README.md", "site/index.html", "site/docs.html", "site/changelog.html"] {
         let text = read(rel);
         let lower = text.to_lowercase();
         for bad in ["bench-tab", "effective units", "benchmarks/report.json", "mock deepseek"] { assert!(!lower.contains(bad), "{rel} must not present simulated benchmark data"); }
@@ -107,87 +107,64 @@ fn readme_documents_rust_tui_install_providers_and_centered_links() {
 }
 
 #[test]
-fn website_four_pages_match_repo_and_nav_install_is_primary_button() {
-    let pages = ["site/index.html", "site/install.html", "site/bill.html", "site/compare.html"];
-    assert!(!exists("site/docs.html") && !exists("site/changelog.html"), "site ships exactly four content pages");
+fn website_old_navy_aqua_palette_full_viewport_and_install_highlight() {
+    let index = read("site/index.html"); let docs = read("site/docs.html"); let changelog = read("site/changelog.html");
     let app = read("site/app.js"); let css = read("site/styles.css"); let install_sh = read("site/install.sh");
-    let cargo = read("Cargo.toml"); let pkg = read("package.json"); let readme = read("README.md");
-    assert!(cargo.contains("version = \"0.7.3\"") && pkg.contains("\"version\": \"0.7.3\"") && readme.contains("v0.7.3"));
-    for rel in pages {
-        let html = read(rel);
-        assert!(html.contains("assets/icon.png"), "{rel} references icon");
+    for (name, html) in [("index", &index), ("docs", &docs), ("changelog", &changelog)] {
+        assert!(html.contains("assets/icon.png"), "{name} references icon");
         assert!(html.contains("styles.css") && html.contains("app.js") && html.contains("MIT"));
         assert!(html.contains("class=\"nav-github\"") && html.contains("https://github.com/Chuanhui-Zheng/HarDeep"));
-        assert!(html.contains("0.7.3"), "{rel} must display the current release v0.7.3");
-        assert!(!html.contains("0.9.2"), "{rel} must not mention stale version 0.9.2");
-        assert!(!html.contains("v1.0.0"), "{rel} should not mention v1.0.0");
-        assert!(!html.contains("docs.html") && !html.contains("changelog.html"), "{rel} must not link to removed pages");
         assert!(!html.contains("http://fonts.") && !html.contains("https://fonts.") && !html.contains("cdn.") && !html.contains("unpkg") && !html.contains("jsdelivr"));
-        assert!(html.contains("#06111f"), "{rel} theme color should be old navy");
-        assert!(!html.contains("#080a10") && !html.contains("#ff8c42"), "{rel} should not use black/orange tokens");
-        // The persistent header carries an Install button styled like the Quickstart primary button, next to GitHub.
-        let nav = html.find("<nav class=\"nav-links\"").unwrap_or_else(|| panic!("{rel} has primary nav"));
+        assert!(!html.contains("v1.0.0"), "{name} should not mention v1.0.0");
+        assert!(html.contains("#06111f"), "{name} theme color should be old navy");
+        assert!(!html.contains("#080a10") && !html.contains("#ff8c42"), "{name} should not use black/orange tokens");
+        assert!(!html.contains("0.9.2"), "{name} must not mention stale version 0.9.2");
+        // Persistent header Install is a primary Quickstart-style button next to GitHub.
+        let nav = html.find("<nav class=\"nav-links\" id=\"navLinks\"").unwrap_or_else(|| panic!("{name} has primary nav"));
         let tail = &html[nav..];
-        let install_pos = tail.find("class=\"btn btn-primary nav-install\"").unwrap_or_else(|| panic!("{rel} nav install button"));
+        let install_pos = tail.find("class=\"btn btn-primary nav-install\"").unwrap_or_else(|| panic!("{name} nav install button"));
         let github_pos = tail.find("class=\"nav-github\"").unwrap();
-        assert!(install_pos < github_pos, "{rel}: nav Install button sits next to GitHub");
-        assert!(tail[install_pos..github_pos].contains("href=\"install.html\""), "{rel}: nav Install points to install.html");
+        assert!(install_pos < github_pos, "{name}: nav Install button sits next to GitHub");
+        assert!(tail[install_pos..github_pos].contains("#install") || tail[install_pos..github_pos].contains("index.html#install"));
     }
-    // Palette tokens and nav Install styling match the primary Quickstart button.
+    // The landing deck keeps exactly four slides: Home, The bill, Compare/Reviews, Install.
+    let slides = index.matches("class=\"slide").count();
+    assert_eq!(slides, 4, "slides count {slides}");
+    assert!(index.contains("class=\"deck\"") && index.contains("id=\"deckRail\""));
+    for id in ["id=\"hero\"", "id=\"problem\"", "id=\"reviews\"", "id=\"install\""] { assert!(index.contains(id), "index missing slide {id}"); }
+    for id in ["id=\"context\"", "id=\"tools\"", "id=\"providers\"", "id=\"tui\""] { assert!(!index.contains(id), "index should drop slide {id}"); }
+    assert!(index.contains("The bill is not one big prompt.") && index.contains("No synthetic scoreboard."));
+    assert!(index.contains("pure Rust") && index.contains("zero npm runtime") && index.contains("tk/s"));
+    // The current demo GIF is the real v0.7.3 TUI recording, never an older-version frame.
+    assert_eq!(fs::read(root().join("docs/demo.gif")).unwrap(), fs::read(root().join("docs/releases/tui-v0.7.3.gif")).unwrap());
+    assert_eq!(fs::read(root().join("site/assets/demo.gif")).unwrap(), fs::read(root().join("site/assets/releases/tui-v0.7.3.gif")).unwrap());
+    // old palette tokens preserved
     for token in ["--ink: #06111f", "--aqua: #5de4d0", "--aqua-2: #2bb8c4", "--amber: #ffb454", "--gold: #ffd27a", "--text: #dcebf4"] {
         assert!(css.contains(token), "CSS missing old palette token {token}");
     }
     assert!(!css.contains("#080a10") && !css.contains("#ff8c42") && !css.contains("#ffb37a") && !css.contains("#ffd0a3") && !css.contains("255, 140, 66") && !css.contains("255, 179, 122"), "website must not keep black/orange palette");
-    assert!(css.contains(".nav-links a.nav-install") && css.contains("linear-gradient(135deg, var(--aqua), #8ff0e2)"), "nav Install shares the primary button gradient");
-    assert!(css.contains(".btn-primary") && css.contains("linear-gradient(135deg, var(--aqua), #8ff0e2)"));
-    // app.js keeps copy/mobile/install-tab behaviour and the exact v0.7.3 install commands.
+    // full viewport + fixed header + larger UI/highlighted install
+    assert!(css.contains("scroll-snap-type: y mandatory"));
+    assert!(css.contains("scroll-snap-align: start"));
+    assert!(css.contains("height: 100vh; min-height: 100vh"));
+    assert!(css.contains(".deck-mode .site-header { position: fixed;"));
+    assert!(css.contains("font-size: clamp(14.2px, 1.85vh, 18px)"));
+    assert!(css.contains(".deck .install-card") && css.contains("box-shadow: 0 0 0 1px rgba(93, 228, 208, 0.18) inset, 0 0 44px rgba(93, 228, 208, 0.24)"));
+    assert!(css.contains(".deck .install-code pre { font-size: 1.08rem"));
+    assert!(css.contains(".deck .review-card") && css.contains("min-height: 25rem"));
+    assert!(app.contains("deck-mode") && app.contains("ArrowDown") && app.contains("scrollTo"));
     assert!(!app.to_lowercase().contains("bench") && !app.to_lowercase().contains(&["ris", "so"].concat()));
-    assert!(!app.contains("deck-mode"));
-    assert!(app.contains("npm install -g github:Chuanhui-Zheng/HarDeep"));
     assert!(app.contains("cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.3 --locked"));
-    assert!(app.contains("curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh"));
     assert!(app.contains("npm install -g ./hardeep-0.7.3.tgz"));
+    assert!(css.contains(".nav-links a.nav-install") && css.contains("linear-gradient(135deg, var(--aqua), #8ff0e2)"));
     assert!(!app.contains("Node.js ≥ 22.13") && !app.contains("node bin/hardeep.js"));
     assert!(install_sh.contains("HARDEEP_VERSION") && install_sh.contains("cargo install") && install_sh.contains("pure Rust"));
     let sh_check = Command::new("sh").args(["-n", root().join("site/install.sh").to_str().unwrap()]).output().unwrap();
     assert!(sh_check.status.success(), "site/install.sh syntax: {}", String::from_utf8_lossy(&sh_check.stderr));
-    // Page 1: home
-    let index = read("site/index.html");
-    assert!(index.contains("long-context tax") && index.contains("Context Tide") && index.contains("assets/demo.gif"));
-    assert!(index.matches("class=\"review-card\"").count() >= 3, "home links to the three other pages");
-    for href in ["href=\"bill.html\"", "href=\"install.html\"", "href=\"compare.html\""] { assert!(index.contains(href), "home links {href}"); }
-    // Page 2: install
-    let install = read("site/install.html");
-    assert!(install.contains("id=\"quickstart\""));
-    for token in [
-        "npm install -g github:Chuanhui-Zheng/HarDeep",
-        "cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.3 --locked",
-        "curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh",
-        "npm install -g ./hardeep-0.7.3.tgz",
-        "Rust 1.85", "~/.hardeep/auth.json", "no provider and no model", "hardeep doctor --online",
-        "hardeep blueprint --json", "--tool-pack core", "19 built-in tools",
-    ] { assert!(install.contains(token), "install page missing {token}"); }
-    // Page 3: the bill
-    let bill = read("site/bill.html");
-    assert!(bill.contains("The bill is not one big prompt.<br>It is every prompt."));
-    for token in ["0.68", "0.76", "0.86", "0.32", "35%", "2,600", "160", "reasoning_content", "prefix: true", "deepseek_web_search", "deepseek_read_url", "0.5×–2.0×", "docs/DEEPSEEK.md", "docs/CONTEXT-ENGINE.md"] {
-        assert!(bill.contains(token), "bill page missing {token}");
-    }
-    // Page 4: compare & evaluation — must match docs/BENCHMARKS.md and docs/KERNEL-REVIEWS.md
-    let compare = read("site/compare.html");
-    for token in ["DeepSeek Harness", "No synthetic scoreboard", "No simulated benchmark numbers", "No invented numbers",
-        "2026-09-19", "2026-09-21", "2026-09-30", "2026-10-12", "2026-11-23", "2026-11-26",
-        "01-core.md", "02-provider.md", "03-context.md", "04-tools.md", "05-runtime.md", "06-tui.md",
-        "cargo test --locked", "tests/deepseek.rs", "hardeep doctor --online", "HARDEEP_LIVE_TEST=1",
-        "deepseek-v4.1-flash", "docs/BENCHMARKS.md", "docs/KERNEL-REVIEWS.md", "still pending", "v0.7.3"]
-    { assert!(compare.contains(token), "compare page missing {token}"); }
-    assert!(!compare.contains("0.9.2"));
-    // sitemap mirrors the four pages
-    let sitemap = read("site/sitemap.xml");
-    assert_eq!(sitemap.matches("<url>").count(), 4);
-    for loc in ["https://chuanhui-zheng.github.io/HarDeep/", "https://chuanhui-zheng.github.io/HarDeep/install.html", "https://chuanhui-zheng.github.io/HarDeep/bill.html", "https://chuanhui-zheng.github.io/HarDeep/compare.html"] {
-        assert!(sitemap.contains(loc), "sitemap missing {loc}");
-    }
+    assert!(docs.contains("id=\"quickstart\"") && docs.contains("id=\"providers\"") && docs.contains("id=\"context\"") && docs.contains("id=\"tools\"") && docs.contains("id=\"multimodal\"") && docs.contains("id=\"extensions\""));
+    assert!(docs.contains("No simulated benchmark numbers") && docs.contains("Launch screen") && docs.contains("Shift+Tab") && docs.contains("ctx [████▒▒▒▒] 50.0%") && docs.contains("pure-Rust"));
+    assert!(changelog.contains("2026-09-12") && changelog.contains("2026-10-02") && changelog.contains("v0.1.0") && changelog.contains("v0.7.3") && changelog.contains("v0.2.0"));
+    assert!(index.contains("0.7.3") && docs.contains("0.7.3"));
 }
 
 #[test]

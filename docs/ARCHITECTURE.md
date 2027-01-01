@@ -59,7 +59,7 @@ permission matrix and denial/approval flow.
 meta/context/evidence/checkpoints), summary cache, goals.json, memory.jsonl,
 workflows, skills, packages and trust.json. Project `.hardeep/` resources load
 only when trusted (config limited to theme and toolPack). Full storage reference
-is in `docs/HARNESS-CONTRACT.md`.
+is in `site/docs.html#storage`.
 
 ## MCP lifecycle
 

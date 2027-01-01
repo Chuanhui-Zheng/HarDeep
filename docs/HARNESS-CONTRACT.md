@@ -49,7 +49,7 @@ by `config set`.
 
 ## Extension / package API
 
-Pi-compatible packages are installed under `~/.hardeep/packages` and indexed from `pi`/`hardeep` manifests or conventional `extensions/ prompts/ themes/ skills/` directories. Extension contract names stay compatible (`registerTool`/`overrideTool`, `registerCommand`, `registerPrompt`, `registerTheme`, `registerMcpServer`, hooks); in this Rust release static command/prompt declarations and manifests are indexed without executing arbitrary scripts. Prompt templates support `$1…$9`, `$ARGUMENTS` and `$@`; themes JSON overlays are loaded into the theme map; skill directories load on demand; static extension command/prompt declarations are indexed. See `site/install.html and docs/HARNESS-CONTRACT.md`.
+Pi-compatible packages are installed under `~/.hardeep/packages` and indexed from `pi`/`hardeep` manifests or conventional `extensions/ prompts/ themes/ skills/` directories. Extension contract names stay compatible (`registerTool`/`overrideTool`, `registerCommand`, `registerPrompt`, `registerTheme`, `registerMcpServer`, hooks); in this Rust release static command/prompt declarations and manifests are indexed without executing arbitrary scripts. Prompt templates support `$1…$9`, `$ARGUMENTS` and `$@`; themes JSON overlays are loaded into the theme map; skill directories load on demand; static extension command/prompt declarations are indexed. See `site/docs.html#extensions`.
 
 ## MCP
 

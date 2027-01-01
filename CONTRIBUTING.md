@@ -14,13 +14,13 @@ harnesses; comparison is limited to DeepSeek Harness and recorded in
 - Keep tests free of simulated benchmark data and mock-API end-to-end claims.
   Real provider checks must be opt-in via environment (`HARDEEP_LIVE_TEST=1`
   with `tests/live.rs`) or `hardeep doctor --online`.
-- Provider changes: update `site/install.html` and `site/bill.html`, README and protocol tests.
+- Provider changes: update `site/docs.html`, README and protocol tests.
 - TUI changes: update `tests/tui.rs`, `docs/TUI.md` and regenerate the demo GIF
   if visuals changed.
 - Packaging changes: keep the npm installer in `npm/` a thin launcher/installer
   only; application code stays in Rust under `src/`.
 - Do not commit API keys, secrets or generated benchmark data.
-- Keep tool lists in README/site pages and `src/tools.rs` synchronized.
+- Keep tool lists in README/site/docs and `src/tools.rs` synchronized.
 
 ## Commit/release timeline
 

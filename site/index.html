@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>HarDeep — DeepSeek without the long-context tax</title>
-  <meta name="description" content="HarDeep is a from-scratch, pure-Rust, DeepSeek-native terminal coding harness with a tide-staged context economy, curated tools, OCR, vision, MCP and Pi-compatible packages. MIT licensed. Current release v0.7.3.">
+  <meta name="description" content="HarDeep is a from-scratch, pure-Rust, DeepSeek-native terminal coding harness with a tide-staged context economy, multimodal vision, document OCR, MCP and Pi-compatible packages. MIT licensed, zero npm runtime dependencies.">
   <meta name="theme-color" content="#06111f">
   <meta property="og:title" content="HarDeep — DeepSeek without the long-context tax">
-  <meta property="og:description" content="A pure-Rust, DeepSeek-native terminal coding harness: Context Tide, curated tools, auto-detected providers, OCR, vision and MCP. Current release v0.7.3.">
+  <meta property="og:description" content="A pure-Rust, DeepSeek-native terminal coding harness: Context Tide, curated tools, auto-detected provider protocols, MCP, OCR, vision and Pi-compatible packages.">
   <meta property="og:image" content="https://chuanhui-zheng.github.io/HarDeep/assets/icon.png">
   <meta property="og:url" content="https://chuanhui-zheng.github.io/HarDeep/">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body class="deck-page">
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header" id="top">
     <div class="container nav">
@@ -25,10 +25,11 @@
       </a>
       <button class="nav-toggle" id="navToggle" aria-expanded="false" aria-controls="navLinks">menu</button>
       <nav class="nav-links" id="navLinks" aria-label="Primary">
-        <a href="index.html" aria-current="page">Home</a>
-        <a href="bill.html">The bill</a>
-        <a href="compare.html">Compare</a>
-        <a class="btn btn-primary nav-install" href="install.html">Install</a>
+        <a href="#problem">The bill</a>
+        <a href="#reviews">Compare</a>
+        <a href="docs.html">Docs</a>
+        <a href="changelog.html">Changelog</a>
+        <a class="btn btn-primary nav-install" href="#install">Install</a>
         <a class="nav-github" href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener" aria-label="HarDeep on GitHub">
           <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
           <span>GitHub</span>
@@ -37,8 +38,10 @@
     </div>
   </header>
 
-  <main id="main">
-    <section class="hero">
+  <nav class="deck-rail" id="deckRail" aria-label="Page sections"></nav>
+
+  <main id="main" class="deck">
+    <section class="slide hero" id="hero" data-slide="Hero">
       <div class="container">
         <div class="hero-grid">
           <div class="hero-copy">
@@ -48,16 +51,16 @@
             </div>
             <div class="eyebrow">DeepSeek-native · written in Rust from zero</div>
             <h1>DeepSeek, without the <span class="grad">long-context tax.</span></h1>
-            <p class="hero-lede">A from-scratch terminal coding harness built for DeepSeek. <strong>Context Tide</strong> evaporates history before it folds, holds a warm prefix while the cache is hot, and appends chronicles instead of rewriting the past.</p>
+            <p class="hero-lede">A from-scratch, pure-Rust terminal coding harness for DeepSeek. <strong>Context Tide</strong> evaporates history before it folds, holds a warm prefix while the cache is hot, and appends chronicles instead of rewriting the past. Every kernel component is reviewed against <strong>DeepSeek Harness</strong> — with no synthetic benchmark numbers.</p>
             <div class="hero-actions">
-              <a class="btn btn-primary" href="install.html">Install HarDeep</a>
-              <a class="btn btn-ghost" href="bill.html">Why the bill grows</a>
+              <a class="btn btn-primary" href="#install">Install HarDeep <span aria-hidden="true">↓</span></a>
+              <a class="btn btn-ghost" href="docs.html">Read the docs</a>
               <a class="btn btn-ghost" href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">GitHub ↗</a>
             </div>
             <div class="hero-meta">
               <span class="pill"><span class="dot"></span>pure Rust · zero npm runtime deps</span>
               <span class="pill amber"><span class="dot"></span>MIT license · original work</span>
-              <span class="pill">current release v0.7.3</span>
+              <span class="pill">macOS · Linux · Windows shells</span>
             </div>
           </div>
           <div class="hero-visual">
@@ -72,72 +75,94 @@
             <div class="float-chip" aria-hidden="true"><span class="bar"><i></i></span> <span>demonstration animation · rendered from the real TUI</span></div>
           </div>
         </div>
-      </div>
-    </section>
-
-    <section class="section-tight">
-      <div class="container">
-        <div class="section-head">
-          <div class="eyebrow">Three pages, no noise</div>
-          <h2>Everything else in three links.</h2>
-        </div>
-        <div class="review-grid">
-          <a class="review-card" href="bill.html">
-            <div class="rev-k">The bill</div>
-            <h3>The bill is not one big prompt. It is every prompt.</h3>
-            <p>Why long DeepSeek sessions get expensive, and how Context Tide keeps the cached prefix alive: evaporate first, fold second, append instead of rewrite.</p>
-            <span class="rev-link">Read the bill ↗</span>
-          </a>
-          <a class="review-card" href="install.html">
-            <div class="rev-k">Install</div>
-            <h3>One native binary. Four ways in.</h3>
-            <p>npm installer, Cargo, the shell installer, or the v0.7.3 release tarball. Requirements, first run and verification steps in one place.</p>
-            <span class="rev-link">Install HarDeep ↗</span>
-          </a>
-          <a class="review-card" href="compare.html">
-            <div class="rev-k">Compare &amp; evaluation</div>
-            <h3>Reviewed against DeepSeek Harness. No synthetic scoreboard.</h3>
-            <p>Six dated kernel reviews and the real tests behind v0.7.3 — plus an explicit list of what has not been measured yet.</p>
-            <span class="rev-link">See what is verified ↗</span>
-          </a>
+        <div class="stats stats-4">
+          <div class="stat"><b>Rust</b><span>One native binary, zero npm runtime dependencies, zero Node.js requirement.</span><small>from scratch · MIT</small></div>
+          <div class="stat"><b>4 + auto</b><span>OpenAI-compatible, Anthropic-compatible, DeepSeek official and Gemini protocols.</span><small>auto-detected from the URL</small></div>
+          <div class="stat"><b>MCP · OCR · vision</b><span>MCP tools/resources, document OCR, image attachments and Pi-compatible packages.</span><small>curated tools inside</small></div>
+          <div class="stat"><b>DeepSeek Harness</b><span>the only reference compared in the six dated kernel reviews.</span><small>no invented numbers</small></div>
         </div>
       </div>
     </section>
 
-    <section class="section section-alt">
+    <section class="slide section-alt" id="problem" data-slide="Why">
       <div class="container">
         <div class="section-head center">
-          <div class="eyebrow">What you get</div>
-          <h2>A focused harness for DeepSeek coding loops.</h2>
-          <p>No feature dumping: four things HarDeep does well, and nothing it pretends to do.</p>
+          <div class="eyebrow">The real long-context problem</div>
+          <h2>The bill is not one big prompt.<br>It is every prompt.</h2>
+          <p>By the time a coding session feels slow, the model has read the same reasoning, file slices and failing test logs dozens of times. DeepSeek's prefix cache helps — until a harness edits the front of the prompt and throws the cached prefix away.</p>
         </div>
-        <div class="feature-strip">
-          <article class="mini-card"><div class="ico">≈</div><h3>Context Tide</h3><p>Six staged passes keep history small before any model summary runs, and keep the prefix cache alive while it is still hot.</p></article>
-          <article class="mini-card"><div class="ico">◈</div><h3>DeepSeek-native requests</h3><p>Explicit thinking on/off, reasoning replay with tools, prefix continuation on truncated replies, strict tools and native web tools — also through OpenAI- and Anthropic-compatible gateways.</p></article>
-          <article class="mini-card"><div class="ico">⌘</div><h3>Curated tools and senses</h3><p>19 built-in tools enabled by default, including OCR and image reading, plus MCP tools and Pi-compatible packages when you configure them.</p></article>
-          <article class="mini-card"><div class="ico">▤</div><h3>A real terminal UI</h3><p>Full-screen pure-Rust TUI with a launch screen, session bar, approval modal, live context bar and per-reply token and timing stats.</p></article>
+        <div class="problem-grid">
+          <article class="tax-card"><div class="num"><span></span>TAX 01</div><h3>Re-send inflation</h3><p>Every step re-sends the system prompt, the full tool schema catalog, old reasoning and every tool output. Old reasoning keeps billing as input long after it stopped helping.</p></article>
+          <article class="tax-card"><div class="num"><span></span>TAX 02</div><h3>The invalidation cliff</h3><p>A moving summary baseline sits near the start of history. Rewrite it and every token after it becomes a cache miss. Compact eagerly and a session spends its life cold-starting a prefix it just paid to build.</p></article>
+          <article class="tax-card"><div class="num"><span></span>TAX 03</div><h3>Tool-output floods</h3><p>A failing test log can be ten thousand characters; the next decision may depend on two lines inside it. Keeping it raw bloats every future request; throwing it away loses the evidence.</p></article>
         </div>
-        <div class="stats stats-4">
-          <div class="stat"><b>v0.7.3</b><span>Current release, published 2027-01-01. Twenty milestones from 2026-09-12.</span><small>MIT · original work</small></div>
-          <div class="stat"><b>4 + auto</b><span>OpenAI-compatible, Anthropic-compatible, DeepSeek official and Gemini protocols, auto-detected from your URL.</span><small>you add your endpoint</small></div>
-          <div class="stat"><b>19 tools</b><span>10 core + 9 extended tools; core-only and selective tool packs available.</span><small>MCP adds more when configured</small></div>
-          <div class="stat"><b>1 native binary</b><span>Pure Rust from the first commit. Node.js is only used by the optional npm installer.</span><small>macOS · Linux · Windows shells</small></div>
+        <div class="quote-strip">
+          <span class="qmark" aria-hidden="true">“</span>
+          <div><b>Our bet:</b> the cheapest token is the one the model never sees; the second cheapest is the one it already cached. Context Tide spends zero model calls before it has to, then folds history in a form that keeps the shared prefix alive.</div>
         </div>
       </div>
     </section>
 
-    <section class="section-tight">
+
+
+
+
+    <section class="slide" id="reviews" data-slide="Reviews">
       <div class="container">
+        <div class="section-head center compact-head">
+          <div class="eyebrow">Compared after every component</div>
+          <h2>Reviewed against DeepSeek Harness.<br>No synthetic scoreboard.</h2>
+          <p>HarDeep is original code. After each kernel component we reviewed DeepSeek Harness, recorded what it does better, and fixed real bugs. No simulated benchmark numbers are published: real DeepSeek Harness runs will be added when the harness is provided for evaluation.</p>
+        </div>
+        <div class="review-grid">
+          <a class="review-card" href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/kernel-reviews/03-context.md" target="_blank" rel="noopener">
+            <div class="rev-k">Review 03 · Context</div><h3>Long-context compaction</h3><p>DeepSeek Harness uses deterministic checkpoints and overflow-driven pruning. HarDeep's answer: evaporate before folding, hold while the prefix is warm, and append chronicles instead of moving a baseline.</p><div class="rev-tags"><span>evidence capsules</span><span>warm-prefix hold</span><span>append-only folds</span></div>
+            <span class="rev-link">Read the review ↗</span>
+          </a>
+          <a class="review-card" href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/kernel-reviews/02-provider.md" target="_blank" rel="noopener">
+            <div class="rev-k">Review 02 · Provider</div><h3>SSE, retries and summary cache</h3><p>Retry only before output exists, never replay a partial stream, and make summary work content-addressed. Hardened after comparison: CRLF handling, abort-before-retry, idle teardown and stream_options fallback.</p><div class="rev-tags"><span>SSE parsing</span><span>retry budgets</span><span>summary cache</span></div>
+            <span class="rev-link">Read the review ↗</span>
+          </a>
+          <a class="review-card" href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/kernel-reviews/06-tui.md" target="_blank" rel="noopener">
+            <div class="rev-k">Review 06 · TUI</div><h3>Pure-Rust interface, clear layout</h3><p>Original cell-buffer renderer: a launch screen with a giant HAR⋆DEEP block logo, full-width main view, clickable New session, mouse-wheel scrolling, left-aligned user messages, assistant-header timing and <code>tk/s</code> stats, bracketed block context bar with percentage and black/teal/blue palette.</p><div class="rev-tags"><span>header stats</span><span>context bar</span><span>mouse + sessions</span></div>
+            <span class="rev-link">Read the review ↗</span>
+          </a>
+        </div>
+        <p class="center-note">All six reviews live in <code>docs/kernel-reviews/</code>. We compare with DeepSeek Harness only.</p>
+      </div>
+    </section>
+
+    <section class="slide section-alt" id="install" data-slide="Install">
+      <div class="container">
+        <div class="section-head center compact-head">
+          <div class="eyebrow">Four ways in · pure Rust native binary</div>
+          <h2>Install HarDeep. No runtime dependencies.</h2>
+          <p>The core is one Rust binary. The npm installer shows a styled progress UI and fetches or builds that native binary for your platform; Cargo users can install the same v0.7.3 release directly.</p>
+        </div>
+        <div class="install-grid">
+          <div class="install-card">
+            <div class="install-tabs" role="tablist" aria-label="Install methods">
+              <button class="install-tab" role="tab" aria-selected="true" data-install="npm">npm (GitHub)</button>
+              <button class="install-tab" role="tab" aria-selected="false" data-install="shell">shell installer</button>
+              <button class="install-tab" role="tab" aria-selected="false" data-install="cargo">cargo</button>
+              <button class="install-tab" role="tab" aria-selected="false" data-install="release">release asset</button>
+            </div>
+            <div class="install-code">
+              <pre><code id="installCode">npm install -g github:Chuanhui-Zheng/HarDeep</code></pre>
+              <button class="copy-btn" id="copyInstall" type="button">copy</button>
+            </div>
+            <p class="install-note" id="installNote">The npm package is only a thin installer and launcher: it prints a styled HarDeep install panel, downloads or builds the native Rust binary, and installs the <code>hardeep</code> and <code>hd</code> commands. No Node.js runtime is used by HarDeep itself.</p>
+          </div>
+          <div class="steps">
+            <div class="step"><div><h3>Start inside a project</h3><p><code>cd ~/src/your-app &amp;&amp; hardeep</code>. Trust the workspace, then connect any endpoint with kind <code>auto</code> (or pick a protocol explicitly) and fetch models.</p></div></div>
+            <div class="step"><div><h3>Ask for work, watch the bars</h3><p>Your prompt appears on the right, the reply on the left with an input/output/tk·s box. Approve risky tool calls. The bottom bar shows <code>Shift+Tab &lt;mode&gt;</code> and a bracketed <code>ctx [████▒▒▒▒] 50.0%</code> block bar.</p></div></div>
+            <div class="step"><div><h3>Verify before you trust</h3><p><code>hardeep doctor --online</code> checks the route, key, sandbox and model list. <code>hardeep blueprint --json</code> prints the exact context policy and tool set.</p></div></div>
+            <div class="step"><div><h3>Bring packages or go headless</h3><p><code>hardeep extension install &lt;npm|git|dir&gt;</code>, <code>hardeep mcp add …</code>, or <code>hardeep exec --jsonl "…"</code> for CI.</p></div></div>
+          </div>
+        </div>
         <div class="cta-band compact-cta">
-          <div>
-            <div class="eyebrow">HarDeep v0.7.3</div>
-            <h2>Give DeepSeek less to re-read.</h2>
-            <p>MIT licensed. Pure Rust from first commit to v0.7.3. Inspect the code, check the reviews, or install it in one command.</p>
-          </div>
-          <div class="cta-actions">
-            <a class="btn btn-primary" href="install.html">Install HarDeep</a>
-            <a class="btn btn-amber" href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">View source ↗</a>
-          </div>
+          <div><div class="eyebrow">HarDeep v0.7.3</div><h2>Give DeepSeek less to re-read.</h2><p>MIT licensed. Pure Rust from first commit to v0.7.3. Compare with DeepSeek Harness, break it with real traces, and send the evidence.</p></div>
+          <div class="cta-actions"><a class="btn btn-primary" href="docs.html#quickstart">Quickstart</a><a class="btn btn-amber" href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">View source ↗</a></div>
         </div>
       </div>
     </section>
@@ -150,12 +175,12 @@
           <img src="assets/icon.png" alt="" width="38" height="38">
           <div><a class="brand" href="index.html" style="font-size:.86rem">HAR<span class="star">✦</span>DEEP</a><p>A pure-Rust DeepSeek-native terminal coding harness with a tide-staged context economy. Built from zero by Chuanhui Zheng.</p></div>
         </div>
-        <div class="footer-col"><h4>Site</h4><a href="index.html">Home</a><a href="bill.html">The bill</a><a href="compare.html">Compare &amp; evaluation</a><a href="install.html">Install</a></div>
-        <div class="footer-col"><h4>Reference</h4><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/DEEPSEEK.md" target="_blank" rel="noopener">DeepSeek notes ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/CONTEXT-ENGINE.md" target="_blank" rel="noopener">Context engine ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noopener">Evaluation status ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/tree/main/docs/kernel-reviews" target="_blank" rel="noopener">Kernel reviews ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog ↗</a></div>
-        <div class="footer-col"><h4>Project</h4><a href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">GitHub ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/releases" target="_blank" rel="noopener">Releases ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/LICENSE" target="_blank" rel="noopener">MIT License ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/issues" target="_blank" rel="noopener">Issues ↗</a></div>
+        <div class="footer-col"><h4>Product</h4><a href="docs.html#quickstart">Quickstart</a><a href="docs.html#tui">Terminal UI</a><a href="docs.html#cli">CLI reference</a><a href="docs.html#context">Context engine</a><a href="changelog.html">Changelog</a></div>
+        <div class="footer-col"><h4>Reference</h4><a href="docs.html#providers">Providers</a><a href="docs.html#tools">Tools</a><a href="docs.html#extensions">Extensions &amp; MCP</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/tree/main/docs/kernel-reviews" target="_blank" rel="noopener">Kernel reviews ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/releases" target="_blank" rel="noopener">Releases ↗</a></div>
+        <div class="footer-col"><h4>Project</h4><a href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">GitHub ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/LICENSE" target="_blank" rel="noopener">MIT License ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/NOTICE" target="_blank" rel="noopener">Original-work notice ↗</a><a href="https://github.com/Chuanhui-Zheng/HarDeep/issues" target="_blank" rel="noopener">Issues ↗</a></div>
       </div>
       <div class="footer-bottom">
-        <span>© 2027 Chuanhui Zheng · <span class="mit">MIT licensed</span> · v0.7.3 · built from scratch in Rust</span>
+        <span>© 2027 Chuanhui Zheng · <span class="mit">MIT licensed</span> · built from scratch in Rust</span>
         <span>DeepSeek is a trademark of DeepSeek AI. HarDeep is independent and not affiliated with or endorsed by DeepSeek AI.</span>
       </div>
     </div>

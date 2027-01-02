@@ -15,7 +15,7 @@ use std::hash::{Hash, Hasher};
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -542,6 +542,7 @@ pub enum Overlay {
     Sessions { index: usize, query: String, mode: SessionMode, entries: Vec<SessionMeta>, message: Option<String> },
     Tree { index: usize, entries: Vec<TreeEntry> },
     Text { title: String, lines: Vec<String>, scroll: usize },
+    Thinking { text: String, meta: String, scroll: usize },
     Help { scroll: usize },
 }
 #[derive(Clone, Debug)]
@@ -784,6 +785,7 @@ impl TuiApp {
             ("yolo", "", "", "enter full-auto mode"),
             ("goal", "", "[objective | pause | resume | done | clear]", "persistent goal"),
             ("context", "tide", "", "inspect the context ledger, hold band and chronicles"),
+            ("thinking", "", "", "open the latest thinking block for review"),
             ("compact", "", "", "force an append-only chronicle fold now"),
             ("memory", "", "", "open the memory vault"),
             ("remember", "", "<fact>", "save a durable project/user memory"),
@@ -1170,7 +1172,8 @@ impl TuiApp {
                 "p" => { self.open_model_overlay(); return Ok(()); }
                 "o" => { self.expand_all = !self.expand_all; self.toast(if self.expand_all { "Tools expanded" } else { "Tools collapsed" }, "muted"); return Ok(()); }
                 "g" => { self.open_context_overlay().await; return Ok(()); }
-                "t" => { self.cycle_theme(None); return Ok(()); }
+                "t" => { self.open_latest_thinking(); return Ok(()); }
+                "y" => { self.cycle_theme(None); return Ok(()); }
                 "l" => { self.clear_input(); return Ok(()); }
                 _ => {}
             }
@@ -1259,6 +1262,12 @@ impl TuiApp {
             if delta > 0 { *scroll = scroll.saturating_sub(delta as usize); } else { *scroll = (*scroll + (-delta) as usize).min(max); }
             self.force_redraw = true; return;
         }
+        if let Some(Overlay::Thinking { text, meta, scroll }) = &mut self.overlay {
+            let wrapped = thinking_review_lines(text, meta, popup_text_width(cols, 100));
+            let max = wrapped.len().saturating_sub(popup_text_rows(rows));
+            if delta > 0 { *scroll = scroll.saturating_sub(delta as usize); } else { *scroll = (*scroll + (-delta) as usize).min(max); }
+            self.force_redraw = true; return;
+        }
         if let Some(Overlay::Help { scroll }) = &mut self.overlay {
             let help = help_lines();
             let wrapped = wrap_popup_lines(&help, popup_text_width(cols, 96));
@@ -1309,14 +1318,24 @@ impl TuiApp {
             }
             let (x0, main_w, trans_top, trans_h, _) = self.transcript_metrics();
             if x >= x0 && x < x0 + main_w && y >= trans_top && y < trans_top + trans_h {
-                let (lines, _starts, tool_hits) = self.build_transcript_layout(main_w);
+                let (lines, _starts, hits) = self.build_transcript_layout(main_w);
                 let total = lines.len(); let max_scroll = total.saturating_sub(trans_h);
                 let scroll = self.scroll.min(max_scroll);
                 let end = total.saturating_sub(scroll);
                 let start = end.saturating_sub(trans_h);
                 let line_idx = start + (y - trans_top);
-                if let Some((_, id)) = tool_hits.iter().find(|(l, _)| *l == line_idx).cloned() {
-                    if self.expanded_tools.contains(&id) { self.expanded_tools.remove(&id); } else { self.expanded_tools.insert(id); }
+                if let Some((_, target)) = hits.iter().find(|(l, _)| *l == line_idx).cloned() {
+                    match target {
+                        HitTarget::Tool(id) | HitTarget::Group(id) => {
+                            if self.expanded_tools.contains(&id) { self.expanded_tools.remove(&id); } else { self.expanded_tools.insert(id); }
+                        }
+                        HitTarget::Thinking(bi) => {
+                            let payload = if let Some(Block::Assistant { reasoning, latency_ms, .. }) = self.transcript.get(bi) {
+                                if !reasoning.trim().is_empty() { Some((reasoning.clone(), thinking_meta(reasoning, *latency_ms))) } else { None }
+                            } else { None };
+                            if let Some((text, meta)) = payload { self.overlay = Some(Overlay::Thinking { text, meta, scroll: 0 }); }
+                        }
+                    }
                     self.force_redraw = true;
                 }
             }
@@ -1697,6 +1716,23 @@ impl TuiApp {
                 }
                 self.overlay = Some(Overlay::Text { title, lines, scroll });
             }
+            Overlay::Thinking { text, meta, mut scroll } => {
+                if matches!(key.name.as_str(), "escape" | "enter") { self.overlay = None; return Ok(()); }
+                let wrapped = thinking_review_lines(&text, &meta, popup_text_width(self.cols, 100));
+                let max = wrapped.len().saturating_sub(popup_text_rows(self.rows));
+                match key.name.as_str() {
+                    "up" => scroll = scroll.saturating_sub(1),
+                    "down" => scroll = (scroll + 1).min(max),
+                    "pgup" => scroll = scroll.saturating_sub(8),
+                    "pgdn" => scroll = (scroll + 8).min(max),
+                    "home" => scroll = 0,
+                    "end" => scroll = max,
+                    "char" if matches!(key.text.as_deref(), Some("k") | Some("K")) => scroll = scroll.saturating_sub(1),
+                    "char" if matches!(key.text.as_deref(), Some("j") | Some("J")) => scroll = (scroll + 1).min(max),
+                    _ => {}
+                }
+                self.overlay = Some(Overlay::Thinking { text, meta, scroll });
+            }
             Overlay::Help { mut scroll } => {
                 if matches!(key.name.as_str(), "escape" | "enter") || (key.name == "char" && key.text.as_deref() == Some("?")) { self.overlay = None; return Ok(()); }
                 let help = help_lines();
@@ -1719,6 +1755,28 @@ impl TuiApp {
         Ok(())
     }
     pub async fn cmd_new_from_overlay(&mut self) { self.overlay = None; let _ = self.cmd_new().await; }
+    pub fn open_thinking_review(&mut self, text: String, meta: String) {
+        self.overlay = Some(Overlay::Thinking { text, meta, scroll: 0 });
+        self.force_redraw = true;
+    }
+    pub fn open_latest_thinking(&mut self) {
+        if let Some(s) = &self.streaming {
+            if !s.reasoning.trim().is_empty() {
+                let meta = thinking_meta(&s.reasoning, Some(self.now_ms().saturating_sub(s.started_at)));
+                let text = s.reasoning.clone();
+                self.open_thinking_review(text, meta);
+                return;
+            }
+        }
+        let payload = self.transcript.iter().rev().find_map(|b| {
+            if let Block::Assistant { reasoning, latency_ms, .. } = b {
+                if !reasoning.trim().is_empty() { return Some((reasoning.clone(), thinking_meta(reasoning, *latency_ms))); }
+            }
+            None
+        });
+        if let Some((text, meta)) = payload { self.open_thinking_review(text, meta); }
+        else { self.toast("No thinking captured yet", "muted"); }
+    }
     pub fn cycle_theme(&mut self, name: Option<&str>) {
         let names: Vec<String> = self.themes.keys().cloned().collect();
         if let Some(n) = name { if self.themes.contains_key(n) { self.theme_name = n.to_string(); self.toast(&format!("theme: {n}"), "accent"); return; } self.toast(&format!("Unknown theme: {n}"), "error"); return; }
@@ -1754,6 +1812,7 @@ impl TuiApp {
             "plan" => { let _ = self.host.set_mode(self.runtime.as_ref(), "plan").await; self.mode = "plan".into(); self.toast("mode: plan", "accent"); }
             "yolo" => { let _ = self.host.set_mode(self.runtime.as_ref(), "full-auto").await; self.mode = "full-auto".into(); self.toast("mode: full-auto", "accent"); }
             "context" | "tide" | "ledger" => self.open_context_overlay().await,
+            "thinking" => { self.open_latest_thinking(); }
             "compact" => {
                 if let Some(rt) = self.runtime.clone() {
                     match self.host.compact(&rt).await {
@@ -2263,15 +2322,15 @@ impl TuiApp {
                 Block::Error { message } => { 4u8.hash(&mut h); message.len().hash(&mut h); }
             }
         }
-        if has_running { (self.now_ms() / 1000).hash(&mut h); }
+        if has_running { (self.now_ms() / 1000, self.tick_count / 4).hash(&mut h); }
         h.finish()
     }
     fn refresh_layout_cache(&self, width: usize) {
         let key = self.layout_fingerprint(width);
         let stale = self.layout_cache.borrow().as_ref().map(|c| c.key != key).unwrap_or(true);
         if stale {
-            let (lines, block_starts, tool_hits) = self.build_completed_layout(width);
-            *self.layout_cache.borrow_mut() = Some(LayoutCache { key, lines, block_starts, tool_hits });
+            let (lines, block_starts, hits) = self.build_completed_layout(width);
+            *self.layout_cache.borrow_mut() = Some(LayoutCache { key, lines, block_starts, hits });
         }
     }
     fn build_streaming_lines(&self, width: usize) -> Vec<TLine> {
@@ -2280,7 +2339,32 @@ impl TuiApp {
         if let Some(s) = &self.streaming {
             let mut header = vec![Seg { right: false, text: "●".into(), style: Style::new().fg(&t.accent).bold() }, Seg { right: false, text: " HAR".into(), style: Style::new().fg(&t.accent).bold() }, Seg { right: false, text: format!("  {} streaming", spinner(self.tick_count)), style: Style::new().fg(&t.muted) }];
             push!(header, None);
-            if !s.reasoning.is_empty() { let last = s.reasoning.lines().last().unwrap_or(""); push!(vec![Seg { right: false, text: "▏".into(), style: Style::new().fg(&t.green).bold() }, Seg { right: false, text: " ⋯ thinking".into(), style: Style::new().fg(&t.accent2).italic() }, Seg { right: false, text: format!("  {}", truncate_width(last, w.saturating_sub(18))), style: Style::new().fg(&t.muted).italic() }], None); }
+            if !s.reasoning.trim().is_empty() {
+                let elapsed = self.now_ms().saturating_sub(s.started_at) as f64 / 1000.0;
+                let think_lines = thinking_display_lines(&s.reasoning);
+                let head = vec![
+                    Seg { right: false, text: "✶".into(), style: Style::new().fg(&t.purple).bold() },
+                    Seg { right: false, text: " HAR".into(), style: Style::new().fg(&t.accent).bold() },
+                    Seg { right: false, text: format!(" · 凝思中… {:.1}s", elapsed), style: Style::new().fg(&t.cyan).italic() },
+                    Seg { right: false, text: format!(" · {} 行 · Ctrl+T 查看", think_lines.len()), style: Style::new().fg(&t.muted) },
+                ];
+                push!(head, None);
+                let max_rows = 3usize;
+                let start = think_lines.len().saturating_sub(max_rows);
+                if start > 0 {
+                    push!(vec![
+                        Seg { right: false, text: "│ ".into(), style: Style::new().fg(&t.purple) },
+                        Seg { right: false, text: format!("… 上方省略 {} 行", start), style: Style::new().fg(&t.faint).italic() },
+                    ], None);
+                }
+                for line in think_lines.iter().skip(start) {
+                    let clipped = truncate_width(line, w.saturating_sub(4));
+                    push!(vec![
+                        Seg { right: false, text: "│ ".into(), style: Style::new().fg(&t.purple) },
+                        Seg { right: false, text: clipped, style: Style::new().fg(&t.muted).italic() },
+                    ], None);
+                }
+            }
             if s.text.is_empty() { push!(vec![Seg { right: false, text: "  ".into(), style: Style::new() }, Seg { right: false, text: "▌".into(), style: Style::new().fg(&t.accent).bold() }], None); }
             else {
                 let md = format_markdown_lines(&s.text, w.saturating_sub(4), &t);
@@ -2290,30 +2374,100 @@ impl TuiApp {
         }
         lines
     }
-    fn build_transcript_layout(&self, width: usize) -> (Vec<TLine>, Vec<(usize, usize)>, Vec<(usize, String)>) {
+    fn build_transcript_layout(&self, width: usize) -> (Vec<TLine>, Vec<(usize, usize)>, Vec<(usize, HitTarget)>) {
         self.refresh_layout_cache(width);
-        let (mut lines, starts, hits, mut clen) = {
+        let (mut lines, starts, hits) = {
             let c = self.layout_cache.borrow();
             let c = c.as_ref().unwrap();
-            (c.lines.clone(), c.block_starts.clone(), c.tool_hits.clone(), 0usize)
+            (c.lines.clone(), c.block_starts.clone(), c.hits.clone())
         };
-        let _ = clen;
         lines.extend(self.build_streaming_lines(width));
         while lines.last().map(|l| l.segs.is_empty() && l.bg.is_none()).unwrap_or(false) { lines.pop(); }
         (lines, starts, hits)
     }
-    fn build_completed_layout(&self, width: usize) -> (Vec<TLine>, Vec<(usize, usize)>, Vec<(usize, String)>) {
+    fn build_completed_layout(&self, width: usize) -> (Vec<TLine>, Vec<(usize, usize)>, Vec<(usize, HitTarget)>) {
         let t = self.theme(); let w = width.max(28); let mut lines: Vec<TLine> = Vec::new();
         let mut block_starts: Vec<(usize, usize)> = Vec::new();
-        let mut tool_hits: Vec<(usize, String)> = Vec::new();
+        let mut hits: Vec<(usize, HitTarget)> = Vec::new();
+        let now = self.now_ms(); let tick = self.tick_count;
         macro_rules! push { ($segs:expr, $bg:expr) => { lines.push(TLine { segs: $segs, bg: $bg }) }; }
-        for (bi, block) in self.transcript.iter().enumerate() {
+        let mut bi = 0usize;
+        while bi < self.transcript.len() {
+            if is_hidden_thinking(&self.transcript[bi]) {
+                block_starts.push((bi, lines.len()));
+                bi += 1;
+                continue;
+            }
+            let group_kind = if let Block::Tool { name, args_summary, .. } = &self.transcript[bi] {
+                if name == "bash" && is_collapsible_bash_command(args_summary) { Some("bash") }
+                else if is_explore_tool(name) { Some("explore") }
+                else { None }
+            } else { None };
+            if let Some(kind) = group_kind {
+                let mut indices = vec![bi];
+                let mut hidden_between = Vec::new();
+                let mut j = bi + 1;
+                while j < self.transcript.len() {
+                    if is_hidden_thinking(&self.transcript[j]) { hidden_between.push(j); j += 1; continue; }
+                    let same = if let Block::Tool { name, args_summary, .. } = &self.transcript[j] {
+                        if kind == "bash" { name == "bash" && is_collapsible_bash_command(args_summary) } else { is_explore_tool(name) }
+                    } else { false };
+                    if same { indices.push(j); j += 1; } else { break; }
+                }
+                for idx in &indices { block_starts.push((*idx, lines.len())); }
+                for idx in &hidden_between { block_starts.push((*idx, lines.len())); }
+                if indices.len() == 1 {
+                    if let Block::Tool { id, name, args_summary, output, status, duration_ms, started_at, expanded, .. } = &self.transcript[bi] {
+                        let is_expanded = self.expand_all || *expanded || self.expanded_tools.contains(id);
+                        let card = render_tool_card(name, args_summary, output, status, *duration_ms, *started_at, now, tick, is_expanded, !is_expanded, w, &t);
+                        let target = HitTarget::Tool(id.clone());
+                        for line in card { lines.push(line); hits.push((lines.len() - 1, target.clone())); }
+                    }
+                } else {
+                    let first_id = if let Block::Tool { id, .. } = &self.transcript[indices[0]] { id.clone() } else { String::new() };
+                    let key = format!("group:{kind}:{first_id}");
+                    let expanded = self.expand_all || self.expanded_tools.contains(&key);
+                    let summary = if kind == "bash" { bash_group_summary(&indices, &self.transcript, expanded, now, tick, &t) } else { explore_group_summary(&indices, &self.transcript, expanded, now, tick, &t) };
+                    lines.push(summary); hits.push((lines.len() - 1, HitTarget::Group(key.clone())));
+                    if expanded {
+                        for idx in &indices {
+                            if let Block::Tool { name, args_summary, output, status, duration_ms, started_at, .. } = &self.transcript[*idx] {
+                                let card = render_tool_card(name, args_summary, output, status, *duration_ms, *started_at, now, tick, true, false, w, &t);
+                                for line in card { lines.push(line); hits.push((lines.len() - 1, HitTarget::Group(key.clone()))); }
+                            }
+                        }
+                    } else {
+                        for idx in &indices {
+                            if let Block::Tool { output, status, .. } = &self.transcript[*idx] {
+                                if status == "failed" && !output.trim().is_empty() {
+                                    let clean = strip_ansi(output); let all: Vec<&str> = clean.trim_end_matches('\n').lines().collect(); let start = all.len().saturating_sub(3);
+                                    for (i, line) in all[start..].iter().enumerate() {
+                                        let segs = vec![
+                                            Seg { right: false, text: "   ".into(), style: Style::new() },
+                                            Seg { right: false, text: if i == 0 { "⎿  ".into() } else { "   ".into() }, style: Style::new().fg(&t.red) },
+                                            Seg { right: false, text: truncate_width(line, w.saturating_sub(7)), style: Style::new().fg(&t.red) },
+                                        ];
+                                        lines.push(TLine { segs, bg: None });
+                                        hits.push((lines.len() - 1, HitTarget::Group(key.clone())));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let next_visible = next_visible_block(&self.transcript, j);
+                let next_is_tool = matches!(next_visible, Some((_, Block::Tool { .. })));
+                let next_intermediate = match next_visible { Some((ni, Block::Assistant { .. })) => matches!(next_visible_block(&self.transcript, ni + 1), Some((_, Block::Tool { .. }))), _ => false };
+                if !(next_is_tool || next_intermediate) { push!(vec![], None); }
+                bi = j; continue;
+            }
             block_starts.push((bi, lines.len()));
+            let block = &self.transcript[bi];
             match block {
                 Block::User { text, clock, images } => {
                     let max_bubble = ((w as f64 * 0.72) as usize).clamp(24, w.saturating_sub(2));
-                    let lines = wrap_text(text, max_bubble.saturating_sub(4).max(4));
-                    let content_w = lines.iter().map(|l| string_width(l)).max().unwrap_or(0);
+                    let wrapped_lines = wrap_text(text, max_bubble.saturating_sub(4).max(4));
+                    let content_w = wrapped_lines.iter().map(|l| string_width(l)).max().unwrap_or(0);
                     let bubble_w = (content_w + 4).max(5).min(max_bubble);
                     let label = format!("YOU{} {}", clock.as_ref().map(|c| format!(" · {c}")).unwrap_or_default(), if *images > 0 { format!(" · {images} image{}", if *images == 1 { "" } else { "s" }) } else { String::new() });
                     let lw = string_width(&label).min(max_bubble.saturating_sub(3));
@@ -2322,17 +2476,19 @@ impl TuiApp {
                         Seg { right: false, text: truncate_width(&label, lw), style: Style::new().fg(&t.user_label).bold() },
                     ];
                     push!(hsegs, None);
-                    for line in lines {
+                    for line in wrapped_lines {
                         let text_w = string_width(&line).min(bubble_w.saturating_sub(3));
                         let pad = bubble_w.saturating_sub(text_w + 3);
-                        let mut segs = Vec::new();
-                        segs.push(Seg { right: false, text: "▌".into(), style: Style::new().fg(&t.user_label) });
-                        segs.push(Seg { right: false, text: format!("  {line}{}", " ".repeat(pad)), style: Style::new().fg(&t.text).bg(&t.user_bg) });
+                        let segs = vec![
+                            Seg { right: false, text: "▌".into(), style: Style::new().fg(&t.user_label) },
+                            Seg { right: false, text: format!("  {line}{}", " ".repeat(pad)), style: Style::new().fg(&t.text).bg(&t.user_bg) },
+                        ];
                         push!(segs, None);
                     }
                 }
                 Block::Assistant { text, reasoning, latency_ms, ttft_ms, usage, .. } => {
-                    let intermediate = matches!(self.transcript.get(bi + 1), Some(Block::Tool { .. }));
+                    let next_visible = next_visible_block(&self.transcript, bi + 1);
+                    let intermediate = matches!(next_visible, Some((_, Block::Tool { .. })));
                     if !intermediate {
                         let mut header = vec![Seg { right: false, text: "●".into(), style: Style::new().fg(&t.assistant_label).bold() }, Seg { right: false, text: " HAR".into(), style: Style::new().fg(&t.assistant_label).bold() }];
                         let mut meta = Vec::new(); if let Some(l) = latency_ms { meta.push(format_duration(*l as f64)); } if let Some(tt) = ttft_ms { meta.push(format!("ttft {}", format_duration(*tt as f64))); }
@@ -2343,50 +2499,25 @@ impl TuiApp {
                         if !meta.is_empty() { header.push(Seg { right: false, text: format!("  · {}", meta.join(" · ")), style: Style::new().fg(&t.faint) }); }
                         push!(header, None);
                     }
-                    if !reasoning.is_empty() {
-                        let rtok = estimate_tokens(reasoning);
-                        let summary = format!("reasoned · {rtok} tok{}", latency_ms.map(|l| format!(" · {}", format_duration(l as f64))).unwrap_or_default());
-                        push!(vec![Seg { right: false, text: "▏".into(), style: Style::new().fg(&t.green).bold() }, Seg { right: false, text: " ⋯ thinking".into(), style: Style::new().fg(&t.accent2).italic() }, Seg { right: false, text: format!("  {summary}"), style: Style::new().fg(&t.muted).italic() }], None);
+                    if !reasoning.trim().is_empty() {
+                        lines.push(thinking_summary_line(reasoning, *latency_ms, &t));
+                        hits.push((lines.len() - 1, HitTarget::Thinking(bi)));
                     }
                     if !text.trim().is_empty() {
                         for md in format_markdown_lines(text, w.saturating_sub(4), &t) {
-                            let mut segs = vec![Seg { right: false, text: "  ".into(), style: Style::new() }]; segs.extend(md.0); push!(segs, md.1);
+                            let mut segs = vec![Seg { right: false, text: "  ".into(), style: Style::new() }];
+                            segs.extend(md.0);
+                            push!(segs, md.1);
                         }
                     }
                 }
                 Block::Tool { id, name, args_summary, output, status, duration_ms, started_at, expanded, .. } => {
-                    let tool_expanded = self.expand_all || *expanded || self.expanded_tools.contains(id);
-                    let running = status == "running";
-                    let status_color = if running { &t.accent2 } else if status == "done" { &t.green } else if status == "aborted" { &t.amber } else { &t.red };
-                    let glyph = if running { spinner(self.tick_count) } else if status == "done" { "✓" } else if status == "aborted" { "■" } else { "✗" };
-                    let arrow = if tool_expanded { "▾" } else { "▸" };
-                    let meta = if running { format!("running {}", format_duration((self.now_ms().saturating_sub(*started_at)) as f64)) } else { duration_ms.map(|d| format_duration(d as f64)).unwrap_or_default() };
-                    let left = format!(" {arrow} {glyph} {name}");
-                    let room = w.saturating_sub(string_width(&left) + string_width(&meta) + 3);
-                    let args = truncate_width(args_summary, room.max(4));
-                    let text = format!("{left}  {args}");
-                    let full = pad_width(&format!("{text} {meta}"), w, "left");
-                    let mut segs = vec![Seg { right: false, text: "▏".into(), style: Style::new().fg(&t.green).bg(&t.tool_header_bg).bold() }, Seg { right: false, text: format!(" {arrow}"), style: Style::new().fg(&t.faint).bg(&t.tool_header_bg) }, Seg { right: false, text: format!(" {glyph}"), style: Style::new().fg(status_color).bg(&t.tool_header_bg).bold() }, Seg { right: false, text: format!(" {name}"), style: Style::new().fg(&t.text_strong).bg(&t.tool_header_bg).bold() }];
-                    if !args.is_empty() { segs.push(Seg { right: false, text: format!("  {args}"), style: Style::new().fg(&t.muted).bg(&t.tool_header_bg) }); }
-                    if !meta.is_empty() { let gap = w.saturating_sub(segs.iter().map(|s| string_width(&s.text)).sum::<usize>() + string_width(&meta) + 1).max(1); segs.push(Seg { right: false, text: format!("{}{meta} ", " ".repeat(gap)), style: Style::new().fg(&t.faint).bg(&t.tool_header_bg) }); } else { let gap = w.saturating_sub(segs.iter().map(|s| string_width(&s.text)).sum::<usize>()); if gap > 0 { segs.push(Seg { right: false, text: " ".repeat(gap), style: Style::new().bg(&t.tool_header_bg) }); } }
-                    let _ = full;
-                    tool_hits.push((lines.len(), id.clone()));
-                    push!(segs, None);
-                    if tool_expanded {
-                        let out_clean = strip_ansi(output);
-                        let out_lines: Vec<&str> = out_clean.lines().collect();
-                        let max_out = 80usize;
-                        if out_lines.is_empty() {
-                            let msg = if running { format!("{} working…", spinner(self.tick_count)) } else { "(no output)".into() };
-                            push!(vec![Seg { right: false, text: "▏".into(), style: Style::new().fg(&t.green).bg(&t.tool_bg).bold() }, Seg { right: false, text: " ".into(), style: Style::new().bg(&t.tool_bg) }, Seg { right: false, text: "│ ".into(), style: Style::new().fg(status_color).bg(&t.tool_bg) }, Seg { right: false, text: format!("{msg}"), style: Style::new().fg(&t.muted).bg(&t.tool_bg).italic() }], None);
-                        } else {
-                            for line in out_lines.iter().take(max_out) { push!(vec![Seg { right: false, text: "▏".into(), style: Style::new().fg(&t.green).bg(&t.tool_bg).bold() }, Seg { right: false, text: " ".into(), style: Style::new().bg(&t.tool_bg) }, Seg { right: false, text: "│ ".into(), style: Style::new().fg(status_color).bg(&t.tool_bg) }, Seg { right: false, text: truncate_width(line, w.saturating_sub(4)), style: Style::new().fg(&t.code_text).bg(&t.tool_bg) }], None); }
-                            if out_lines.len() > max_out {
-                                let tail = format!("… {} more line{} · click header to collapse", out_lines.len() - max_out, if out_lines.len() - max_out == 1 { "" } else { "s" });
-                                push!(vec![Seg { right: false, text: "▏".into(), style: Style::new().fg(&t.green).bg(&t.tool_bg).bold() }, Seg { right: false, text: " ".into(), style: Style::new().bg(&t.tool_bg) }, Seg { right: false, text: "│ ".into(), style: Style::new().fg(status_color).bg(&t.tool_bg) }, Seg { right: false, text: truncate_width(&tail, w.saturating_sub(4)), style: Style::new().fg(&t.faint).bg(&t.tool_bg).italic() }], None);
-                            }
-                        }
-                    }
+                    let is_expanded = self.expand_all || *expanded || self.expanded_tools.contains(id);
+                    let family = tool_family(name);
+                    let hint = !is_expanded && matches!(family, ToolFamily::Read | ToolFamily::Find) && !output.trim().is_empty();
+                    let card = render_tool_card(name, args_summary, output, status, *duration_ms, *started_at, now, tick, is_expanded, hint, w, &t);
+                    let target = HitTarget::Tool(id.clone());
+                    for line in card { lines.push(line); hits.push((lines.len() - 1, target.clone())); }
                 }
                 Block::Notice { tone, text } => {
                     let color = match tone.as_str() { "success" => &t.green, "warning" => &t.amber, "error" => &t.red, "muted" => &t.muted, _ => &t.accent2 };
@@ -2398,17 +2529,18 @@ impl TuiApp {
                     for line in wrap_text(message, w.saturating_sub(5)) { segs = vec![Seg { right: false, text: " ▌".into(), style: Style::new().fg(&t.red).bg(&t.error_bg) }, Seg { right: false, text: format!("  {line}"), style: Style::new().fg(&t.error_text).bg(&t.error_bg) }]; push!(segs, Some(t.error_bg.clone())); }
                 }
             }
-            let next = self.transcript.get(bi + 1);
+            let next_visible = next_visible_block(&self.transcript, bi + 1);
+            let cur_assistant = matches!(block, Block::Assistant { .. });
             let cur_tool = matches!(block, Block::Tool { .. });
-            let cur_intermediate_assistant = matches!(block, Block::Assistant { .. }) && matches!(next, Some(Block::Tool { .. }));
-            let next_tool = matches!(next, Some(Block::Tool { .. }));
-            let next_intermediate_assistant = matches!(next, Some(Block::Assistant { .. })) && matches!(self.transcript.get(bi + 2), Some(Block::Tool { .. }));
-            let tool_to_streaming = cur_tool && next.is_none() && self.streaming.is_some();
-            let suppress_gap = cur_intermediate_assistant || (cur_tool && (next_tool || next_intermediate_assistant || tool_to_streaming));
-            if !suppress_gap { push!(vec![], None); }
+            let next_is_tool = matches!(next_visible, Some((_, Block::Tool { .. })));
+            let next_intermediate = match next_visible { Some((ni, Block::Assistant { .. })) => matches!(next_visible_block(&self.transcript, ni + 1), Some((_, Block::Tool { .. }))), _ => false };
+            if !((cur_assistant && next_is_tool) || (cur_tool && (next_is_tool || next_intermediate))) {
+                push!(vec![], None);
+            }
+            bi += 1;
         }
         while lines.last().map(|l| l.segs.is_empty() && l.bg.is_none()).unwrap_or(false) { lines.pop(); }
-        (lines, block_starts, tool_hits)
+        (lines, block_starts, hits)
     }
     fn build_transcript_lines(&self, width: usize) -> Vec<TLine> { self.build_transcript_layout(width).0 }
     fn render_overlay(&self, screen: &mut Screen, overlay: &Overlay) {
@@ -2629,6 +2761,31 @@ impl TuiApp {
                 let footer = if max_scroll > 0 { format!("↑↓ scroll · {}/{} · Esc close", sc + 1, max_scroll + 1) } else { "↑↓ scroll · Esc close".into() };
                 write_popup_footer(screen, cx, y + h - 2, &footer, Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
             }
+            Overlay::Thinking { text, meta, scroll } => {
+                let w = (sw.saturating_sub(6)).min(100).max(48); let h = (sh.saturating_sub(4)).min(28).max(12);
+                let x = (sw.saturating_sub(w)) / 2; let y = (sh.saturating_sub(h)) / 2;
+                screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
+                screen.draw_box(x, y, w, h, Style::new().fg(&t.purple).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(" THINKING "), Style::new().fg(&t.purple).bg(&t.overlay_bg).bold());
+                let cx = x + 2; let cw = w.saturating_sub(4); let rows = h.saturating_sub(4);
+                let wrapped = thinking_review_lines(text, meta, cw);
+                let max_scroll = wrapped.len().saturating_sub(rows);
+                let sc = (*scroll).min(max_scroll);
+                for (i, line) in wrapped.iter().skip(sc).take(rows).enumerate() {
+                    let yy = y + 2 + i;
+                    if line.starts_with('✶') {
+                        screen.write(cx, yy, line, Style::new().fg(&t.accent).bg(&t.overlay_bg).bold(), cw);
+                    } else if let Some(rest) = line.strip_prefix("│ ") {
+                        screen.write(cx, yy, "│ ", Style::new().fg(&t.purple).bg(&t.overlay_bg).bold(), 2);
+                        screen.write(cx + 2, yy, rest, Style::new().fg(&t.muted).bg(&t.overlay_bg).italic(), cw.saturating_sub(2));
+                    } else if line.starts_with('─') {
+                        screen.write(cx, yy, line, Style::new().fg(&t.border).bg(&t.overlay_bg), cw);
+                    } else {
+                        screen.write(cx, yy, line, Style::new().fg(&t.muted).bg(&t.overlay_bg), cw);
+                    }
+                }
+                let footer = if max_scroll > 0 { format!("↑↓ scroll · {}/{} · Esc close", sc + 1, max_scroll + 1) } else { "↑↓ scroll · Esc close".into() };
+                write_popup_footer(screen, cx, y + h - 2, &footer, Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
+            }
             Overlay::Help { scroll } => {
                 let w = (sw.saturating_sub(6)).min(96).max(48); let h = (sh.saturating_sub(4)).min(28).max(12);
                 let x = (sw.saturating_sub(w)) / 2; let y = (sh.saturating_sub(h)) / 2;
@@ -2651,7 +2808,9 @@ impl Seg { fn plain(text: String) -> Self { Self { text, style: Style::new(), ri
 }
 #[derive(Clone)]
 struct TLine { segs: Vec<Seg>, bg: Option<String> }
-struct LayoutCache { key: u64, lines: Vec<TLine>, block_starts: Vec<(usize, usize)>, tool_hits: Vec<(usize, String)> }
+#[derive(Clone, Debug)]
+enum HitTarget { Tool(String), Group(String), Thinking(usize) }
+struct LayoutCache { key: u64, lines: Vec<TLine>, block_starts: Vec<(usize, usize)>, hits: Vec<(usize, HitTarget)> }
 fn draw_transcript_line(screen: &mut Screen, line: &TLine, x0: usize, sy: usize, main_w: usize) {
     let mut cx = x0;
     if let Some(bg) = &line.bg { screen.fill_rect(x0, sy, main_w, 1, Style::new().bg(bg)); }
@@ -2808,8 +2967,8 @@ fn compact_cwd(cwd: &str, home: &str, max_width: usize) -> String {
 }
 fn help_lines() -> Vec<String> {
     vec![
-        "Keyboard".into(), "  Enter          send prompt / confirm".into(), "  Shift+Tab      cycle approval mode (plan → suggest → auto-edit → full-auto)".into(), "  Tab            completion in popups (never switches mode)".into(), "  Esc            cancel running turn / close popup / clear input".into(), "  Ctrl+N         new session".into(), "  Ctrl+K         session manager (n new · d delete · f fork · / search)".into(), "  Ctrl+P         model deck".into(), "  Ctrl+G         Context Tide ledger".into(), "  Ctrl+O         expand or collapse tool output".into(), "  Ctrl+T         cycle palette".into(), "  Ctrl+C         cancel turn, then quit".into(), "  PgUp/PgDn      scroll transcript".into(), "  Mouse          click + New session · wheel scrolls".into(), String::new(),
-        "Slash commands".into(), "  /model /provider /sessions /tree /new /fork /rename /archive /delete".into(), "  /context /compact /rewind /theme /image /prompt /mcp /ext".into(), "  /memory /remember /tasks /agents /workflows /goal /status".into(), "  /help /trust /update /copy /export /quit".into(), String::new(),
+        "Keyboard".into(), "  Enter          send prompt / confirm".into(), "  Shift+Tab      cycle approval mode (plan → suggest → auto-edit → full-auto)".into(), "  Tab            completion in popups (never switches mode)".into(), "  Esc            cancel running turn / close popup / clear input".into(), "  Ctrl+N         new session".into(), "  Ctrl+K         session manager (n new · d delete · f fork · / search)".into(), "  Ctrl+P         model deck".into(), "  Ctrl+G         Context Tide ledger".into(), "  Ctrl+O         expand or collapse tool output".into(), "  Ctrl+T         review the latest thinking (or click its summary line)".into(), "  Ctrl+Y         cycle palette".into(), "  Ctrl+C         cancel turn, then quit".into(), "  PgUp/PgDn      scroll transcript".into(), "  Mouse          click + New session · click tool/thinking lines · wheel scrolls".into(), String::new(),
+        "Slash commands".into(), "  /model /provider /sessions /tree /new /fork /rename /archive /delete".into(), "  /context /thinking /compact /rewind /theme /image /prompt /mcp /ext".into(), "  /memory /remember /tasks /agents /workflows /goal /status".into(), "  /help /trust /update /copy /export /quit".into(), String::new(),
         "Context Tide tiers".into(), "  frozen spine → reasoning burn → duplicate collapse → evidence capsule".into(), "  → warm-prefix hold → append-only chronicle → consolidation → extractive fallback".into(),
     ]
 }
@@ -2840,6 +2999,345 @@ fn summarize_tool_args(name: &str, args: &Value) -> String {
         _ => clip(&args.to_string(), 90),
     }
 }
+
+// ── tool cards / thinking display ───────────────────────────────────────
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ToolFamily { Run, Read, Find, Write, Other }
+
+fn tool_family(name: &str) -> ToolFamily {
+    match name {
+        "bash" | "task_output" | "task_stop" | "agent" | "workflow_run" => ToolFamily::Run,
+        "read_file" | "read_image" | "ocr_document" | "memory_read" | "skill_read" | "mcp_read_resource" | "evidence_recall" => ToolFamily::Read,
+        "grep" | "glob" | "list_dir" | "mcp_list_resources" => ToolFamily::Find,
+        "write_file" | "edit_file" | "memory_write" | "update_plan" => ToolFamily::Write,
+        _ => ToolFamily::Other,
+    }
+}
+fn explore_kind(name: &str) -> Option<&'static str> {
+    match name {
+        "read_file" | "read_image" | "ocr_document" | "memory_read" | "skill_read" | "mcp_read_resource" | "evidence_recall" => Some("read"),
+        "grep" | "glob" => Some("search"),
+        "list_dir" | "mcp_list_resources" => Some("list"),
+        _ => None,
+    }
+}
+fn is_explore_tool(name: &str) -> bool { explore_kind(name).is_some() }
+fn tool_verb(name: &str) -> Option<&'static str> {
+    match name {
+        "bash" => Some("Run"),
+        "read_file" | "read_image" | "ocr_document" | "memory_read" | "skill_read" | "mcp_read_resource" | "evidence_recall" => Some("Read"),
+        "write_file" | "memory_write" => Some("Write"),
+        "edit_file" => Some("Patch"),
+        "grep" => Some("Search"),
+        "glob" | "list_dir" | "mcp_list_resources" => Some("Find"),
+        "web_fetch" => Some("Fetch"),
+        "agent" => Some("Agent"),
+        "workflow_run" => Some("Workflow"),
+        "task_output" => Some("Output"),
+        "task_stop" => Some("Stop"),
+        "update_plan" => Some("Plan"),
+        _ => None,
+    }
+}
+fn tool_title(name: &str) -> String {
+    if let Some(v) = tool_verb(name) { return v.to_string(); }
+    if let Some(rest) = name.strip_prefix("mcp__") {
+        if let Some((server, tool)) = rest.split_once("__") { return format!("mcp·{server}:{tool}"); }
+    }
+    name.to_string()
+}
+fn tool_accent<'a>(name: &str, t: &'a Theme) -> &'a str {
+    match name {
+        "bash" => &t.amber,
+        "agent" | "workflow_run" | "task_output" | "task_stop" => &t.gold,
+        "read_file" | "read_image" | "ocr_document" | "memory_read" | "skill_read" | "mcp_read_resource" | "evidence_recall" => &t.cyan,
+        "grep" | "glob" | "list_dir" | "mcp_list_resources" => &t.purple,
+        "write_file" | "edit_file" | "memory_write" => &t.green,
+        "web_fetch" => &t.accent2,
+        _ => &t.accent,
+    }
+}
+fn is_hidden_thinking(block: &Block) -> bool {
+    matches!(block, Block::Assistant { text, reasoning, .. } if text.trim().is_empty() && !reasoning.trim().is_empty())
+}
+fn next_visible_block(blocks: &[Block], from: usize) -> Option<(usize, &Block)> {
+    let mut i = from;
+    while i < blocks.len() {
+        if is_hidden_thinking(&blocks[i]) { i += 1; continue; }
+        return Some((i, &blocks[i]));
+    }
+    None
+}
+fn strip_emphasis(text: &str) -> String {
+    if !text.contains("**") { return text.to_string(); }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if i + 1 < chars.len() && chars[i] == '*' && chars[i + 1] == '*' {
+            let prev_ok = i == 0 || { let p = chars[i - 1]; !(p.is_alphanumeric() || p == '*' || p == '/') };
+            let next_ok = i + 2 < chars.len() && !chars[i + 2].is_whitespace() && chars[i + 2] != '*';
+            if prev_ok && next_ok {
+                let mut close = None;
+                let mut j = i + 2;
+                let mut count = 0usize;
+                while j + 1 < chars.len() && count < 200 {
+                    if chars[j] == '\n' || chars[j] == '*' && !(chars[j + 1] == '*' && j > i + 2 && !chars[j - 1].is_whitespace()) { break; }
+                    if chars[j] == '*' && chars[j + 1] == '*' {
+                        let after_ok = j + 2 >= chars.len() || { let n = chars[j + 2]; !(n.is_alphanumeric() || n == '*') };
+                        if j > i + 2 && !chars[j - 1].is_whitespace() && after_ok { close = Some(j); break; }
+                    }
+                    j += 1; count += 1;
+                }
+                if let Some(end) = close {
+                    for c in &chars[i + 2..end] { out.push(*c); }
+                    i = end + 2;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]); i += 1;
+    }
+    out
+}
+fn thinking_display_lines(text: &str) -> Vec<String> {
+    text.lines().map(|line| strip_emphasis(line.trim_end())).filter(|line| !line.trim().is_empty()).map(|line| line.to_string()).collect()
+}
+fn thinking_meta(text: &str, elapsed_ms: Option<u64>) -> String {
+    let mut parts = Vec::new();
+    if let Some(ms) = elapsed_ms { if ms > 0 { parts.push(format_duration(ms as f64)); } }
+    parts.push(format!("{} 行", thinking_display_lines(text).len()));
+    parts.push(format!("{} chars", text.chars().count()));
+    parts.join(" · ")
+}
+fn thinking_review_lines(text: &str, meta: &str, width: usize) -> Vec<String> {
+    let width = width.max(8);
+    let mut out: Vec<String> = wrap_text(&format!("✶ HAR · 已推理 · {meta}"), width);
+    for line in thinking_display_lines(text) {
+        for part in wrap_text(&line, width.saturating_sub(2)) { out.push(format!("│ {part}")); }
+    }
+    if out.len() <= 1 { out.push("│ (empty)".into()); }
+    out
+}
+fn thinking_summary_line(reasoning: &str, elapsed_ms: Option<u64>, t: &Theme) -> TLine {
+    let mut meta = Vec::new();
+    if let Some(ms) = elapsed_ms { if ms > 0 { meta.push(format_duration(ms as f64)); } }
+    meta.push(format!("{} 行", thinking_display_lines(reasoning).len()));
+    meta.push(format!("{} chars", reasoning.chars().count()));
+    TLine {
+        bg: None,
+        segs: vec![
+            Seg { right: false, text: "✶".into(), style: Style::new().fg(&t.purple).bold() },
+            Seg { right: false, text: " HAR · 已推理".into(), style: Style::new().fg(&t.accent).bold() },
+            Seg { right: false, text: format!(" · {}", meta.join(" · ")), style: Style::new().fg(&t.muted) },
+            Seg { right: false, text: " · Ctrl+T 回看".into(), style: Style::new().fg(&t.accent2).italic() },
+        ],
+    }
+}
+fn bash_command_text(summary: &str) -> String {
+    summary.trim().trim_start_matches('$').trim().to_string()
+}
+fn is_collapsible_bash_command(summary: &str) -> bool {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let command = bash_command_text(summary);
+    if command.is_empty() || command.chars().count() > 200 { return false; }
+    let re = RE.get_or_init(|| regex::Regex::new(r"(?i)(>[&>]*(?:\s|$)|\b(rm|cp|mv|mkdir|rmdir|touch|chmod|chown|ln|tee|dd)\b|\bgit\s+(commit|push|pull|checkout|merge|rebase|reset|cherry-pick|revert|apply)\b|\b(npm|yarn|pnpm|bun)\s+(install|ci|publish|uninstall|remove|add)\b|\bsed\s+(-i|--in-place)\b|\bfind\s+.*(-delete|-exec|-ok)\b|\bmake\b|\btsc\s+(--build|-b)\b)").unwrap());
+    !re.is_match(&command)
+}
+fn tool_output_style(line: &str, is_error: bool, t: &Theme) -> Style {
+    if is_error { return Style::new().fg(&t.red); }
+    let lt = line.trim_start();
+    if lt.starts_with("+++") || lt.starts_with("---") || lt.starts_with("@@") { Style::new().fg(&t.cyan).bold() }
+    else if lt.starts_with('+') { Style::new().fg(&t.green) }
+    else if lt.starts_with('-') { Style::new().fg(&t.red) }
+    else if lt.starts_with("warning") || lt.starts_with("warn:") { Style::new().fg(&t.amber) }
+    else if lt.starts_with("error") || lt.starts_with("Error") || lt.starts_with("FAIL") || lt.contains("FAILED") || lt.starts_with("panicked") { Style::new().fg(&t.red) }
+    else if lt.contains("test result: ok") || lt.starts_with("ok ") || lt.starts_with("passed") || lt.contains("... ok") { Style::new().fg(&t.green) }
+    else { Style::new().fg(&t.muted) }
+}
+fn tool_body_line(first: bool, text: String, style: Style, t: &Theme) -> TLine {
+    TLine {
+        bg: None,
+        segs: vec![
+            Seg { right: false, text: if first { "⎿  ".into() } else { "   ".into() }, style: Style::new().fg(&t.faint) },
+            Seg { right: false, text, style },
+        ],
+    }
+}
+fn tool_header_line(name: &str, object: &str, status: &str, elapsed_ms: Option<u64>, width: usize, tick: u64, hint: bool, t: &Theme) -> TLine {
+    let running = status == "running";
+    let failed = status != "done" && status != "running" && status != "aborted";
+    let (glyph, glyph_color) = if running { (spinner(tick).to_string(), &t.accent2) }
+        else if failed { ("✗".into(), &t.red) }
+        else if status == "aborted" { ("■".into(), &t.amber) }
+        else { ("✓".into(), &t.green) };
+    let label = if running { "运行中" } else if failed { "失败" } else if status == "aborted" { "已中止" } else { "完成" };
+    let status_color = if running { &t.accent2 } else if failed { &t.red } else if status == "aborted" { &t.amber } else { &t.green };
+    let title = tool_title(name);
+    let accent = tool_accent(name, t);
+    let clean_obj = if name == "bash" { bash_command_text(object) } else { object.trim().to_string() };
+    let mut suffix = format!(" · {label}");
+    if let Some(ms) = elapsed_ms { if ms > 0 || !running { suffix.push(' '); suffix.push_str(&format_duration(ms as f64)); } }
+    let hint_text = " · Ctrl+O 展开";
+    let show_hint = hint && !running;
+    let prefix_w = string_width(&glyph) + 1 + string_width(&title) + if clean_obj.is_empty() { 0 } else { 2 };
+    let suffix_w = string_width(&suffix) + if show_hint { string_width(hint_text) } else { 0 };
+    let obj_budget = width.saturating_sub(prefix_w + suffix_w + 1);
+    let clipped_obj = if clean_obj.is_empty() || obj_budget == 0 { String::new() } else { truncate_width(&clean_obj, obj_budget) };
+    let mut segs = vec![
+        Seg { right: false, text: glyph, style: Style::new().fg(glyph_color).bold() },
+        Seg { right: false, text: " ".into(), style: Style::new() },
+        Seg { right: false, text: title, style: Style::new().fg(accent).bold() },
+    ];
+    if !clipped_obj.is_empty() { segs.push(Seg { right: false, text: "  ".into(), style: Style::new() }); segs.push(Seg { right: false, text: clipped_obj, style: Style::new().fg(&t.muted) }); }
+    segs.push(Seg { right: false, text: suffix, style: Style::new().fg(status_color) });
+    if show_hint { segs.push(Seg { right: false, text: hint_text.into(), style: Style::new().fg(&t.accent2).italic() }); }
+    TLine { segs, bg: None }
+}
+fn render_tool_card(name: &str, args_summary: &str, output: &str, status: &str, duration_ms: Option<u64>, started_at: u64, now: u64, tick: u64, expanded: bool, hint: bool, width: usize, t: &Theme) -> Vec<TLine> {
+    let running = status == "running";
+    let is_error = status != "done" && status != "running" && status != "aborted";
+    let elapsed = if running { Some(now.saturating_sub(started_at)) } else { duration_ms };
+    let mut lines = vec![tool_header_line(name, args_summary, status, elapsed, width, tick, hint && !expanded, t)];
+    let clean = strip_ansi(output).trim_end_matches('\n').to_string();
+    if clean.is_empty() { return lines; }
+    let all: Vec<&str> = clean.lines().collect();
+    let text_width = width.saturating_sub(4);
+    if expanded {
+        const MAX_EXPANDED: usize = 240;
+        let max = all.len().min(MAX_EXPANDED);
+        for (i, line) in all.iter().take(max).enumerate() {
+            lines.push(tool_body_line(i == 0, truncate_width(line, text_width), tool_output_style(line, is_error, t), t));
+        }
+        if all.len() > max {
+            lines.push(tool_body_line(false, format!("… +{} 行（完整输出可在 /export 查看）", all.len() - max), Style::new().fg(&t.faint).italic(), t));
+        }
+        return lines;
+    }
+    if is_error {
+        let max = 4usize;
+        let omitted = all.len().saturating_sub(max);
+        let mut first = true;
+        if omitted > 0 {
+            lines.push(tool_body_line(true, format!("… +{omitted} 行 · Ctrl+O 展开"), Style::new().fg(&t.accent2).italic(), t));
+            first = false;
+        }
+        for line in &all[omitted..] {
+            lines.push(tool_body_line(first, truncate_width(line, text_width), Style::new().fg(&t.red), t));
+            first = false;
+        }
+        return lines;
+    }
+    match tool_family(name) {
+        ToolFamily::Read | ToolFamily::Find => lines,
+        ToolFamily::Run => {
+            let max = 2usize;
+            let omitted = all.len().saturating_sub(max);
+            let mut first = true;
+            if omitted > 0 {
+                lines.push(tool_body_line(true, format!("… +{omitted} 行 · Ctrl+O 展开"), Style::new().fg(&t.accent2).italic(), t));
+                first = false;
+            }
+            for line in &all[omitted..] {
+                lines.push(tool_body_line(first, truncate_width(line, text_width), tool_output_style(line, false, t), t));
+                first = false;
+            }
+            lines
+        }
+        _ => {
+            let max = 2usize;
+            if all.len() <= max {
+                for (i, line) in all.iter().enumerate() {
+                    lines.push(tool_body_line(i == 0, truncate_width(line, text_width), tool_output_style(line, false, t), t));
+                }
+            } else {
+                for (i, line) in all.iter().take(max).enumerate() {
+                    lines.push(tool_body_line(i == 0, truncate_width(line, text_width), tool_output_style(line, false, t), t));
+                }
+                lines.push(tool_body_line(false, format!("… +{} 行 · Ctrl+O 展开", all.len() - max), Style::new().fg(&t.accent2).italic(), t));
+            }
+            lines
+        }
+    }
+}
+#[derive(Default)]
+struct GroupStats { done: usize, failed: usize, pending: usize, elapsed_ms: u64 }
+fn group_stats(indices: &[usize], blocks: &[Block], now: u64) -> GroupStats {
+    let mut st = GroupStats::default();
+    let mut started_min = u64::MAX;
+    let mut end_max = 0u64;
+    let mut sum = 0u64;
+    for idx in indices {
+        if let Some(Block::Tool { status, duration_ms, started_at, .. }) = blocks.get(*idx) {
+            match status.as_str() { "running" => st.pending += 1, "failed" => st.failed += 1, _ => st.done += 1 }
+            if let Some(d) = duration_ms {
+                sum += *d;
+                if *started_at > 0 { started_min = started_min.min(*started_at); end_max = end_max.max(started_at.saturating_add(*d)); }
+            } else if status == "running" && *started_at > 0 {
+                started_min = started_min.min(*started_at);
+                end_max = end_max.max(now);
+            }
+        }
+    }
+    st.elapsed_ms = if started_min != u64::MAX && end_max > started_min { end_max - started_min } else { sum };
+    st
+}
+fn group_glyph<'a>(st: &GroupStats, tick: u64, t: &'a Theme) -> (String, &'a str) {
+    if st.pending > 0 { (spinner(tick).to_string(), &t.accent2) }
+    else if st.failed > 0 { ("✗".into(), &t.red) }
+    else { ("✓".into(), &t.green) }
+}
+fn bash_group_summary(indices: &[usize], blocks: &[Block], expanded: bool, now: u64, tick: u64, t: &Theme) -> TLine {
+    let st = group_stats(indices, blocks, now);
+    let (glyph, color) = group_glyph(&st, tick, t);
+    let completed = st.done + st.failed;
+    let plural = |n: usize| if n == 1 { "" } else { "s" };
+    let mut segs = vec![
+        Seg { right: false, text: glyph, style: Style::new().fg(color).bold() },
+        Seg { right: false, text: " ".into(), style: Style::new() },
+    ];
+    if st.pending > 0 && completed == 0 {
+        segs.push(Seg { right: false, text: "Running ".into(), style: Style::new().fg(&t.muted) });
+        segs.push(Seg { right: false, text: format!("{} shell command{}", st.pending, plural(st.pending)), style: Style::new().fg(&t.accent2).bold() });
+    } else {
+        segs.push(Seg { right: false, text: "Ran ".into(), style: Style::new().fg(&t.muted) });
+        segs.push(Seg { right: false, text: format!("{completed} shell command{}", plural(completed)), style: Style::new().fg(&t.amber).bold() });
+        if st.failed > 0 { segs.push(Seg { right: false, text: format!(" · {} failed", st.failed), style: Style::new().fg(&t.red) }); }
+        if st.pending > 0 { segs.push(Seg { right: false, text: format!(" · {} pending", st.pending), style: Style::new().fg(&t.amber) }); }
+    }
+    if st.elapsed_ms > 0 { segs.push(Seg { right: false, text: format!(" · {}", format_duration(st.elapsed_ms as f64)), style: Style::new().fg(&t.faint) }); }
+    if !expanded && st.pending == 0 { segs.push(Seg { right: false, text: " · Ctrl+O 展开".into(), style: Style::new().fg(&t.accent2).italic() }); }
+    TLine { segs, bg: None }
+}
+fn explore_group_summary(indices: &[usize], blocks: &[Block], expanded: bool, now: u64, tick: u64, t: &Theme) -> TLine {
+    let st = group_stats(indices, blocks, now);
+    let (glyph, color) = group_glyph(&st, tick, t);
+    let mut reads = 0usize; let mut searches = 0usize; let mut lists = 0usize;
+    for idx in indices {
+        if let Some(Block::Tool { name, .. }) = blocks.get(*idx) {
+            match explore_kind(name) { Some("read") => reads += 1, Some("search") => searches += 1, Some("list") => lists += 1, _ => {} }
+        }
+    }
+    let plural = |n: usize| if n == 1 { "" } else { "s" };
+    let mut segs = vec![
+        Seg { right: false, text: glyph, style: Style::new().fg(color).bold() },
+        Seg { right: false, text: " ".into(), style: Style::new() },
+    ];
+    let mut parts: Vec<(String, String)> = Vec::new();
+    if searches > 0 { parts.push((format!("Searched {} pattern{}", searches, plural(searches)), t.purple.clone())); }
+    if reads > 0 { parts.push((format!("Read {} file{}", reads, plural(reads)), t.cyan.clone())); }
+    if lists > 0 { parts.push((format!("Listed {} dir{}", lists, plural(lists)), t.cyan.clone())); }
+    if st.pending > 0 { parts.push((format!("{} pending", st.pending), t.amber.clone())); }
+    if parts.is_empty() { parts.push(("…".into(), t.muted.clone())); }
+    for (i, (text, color)) in parts.iter().enumerate() {
+        if i > 0 { segs.push(Seg { right: false, text: " · ".into(), style: Style::new().fg(&t.faint) }); }
+        segs.push(Seg { right: false, text: text.clone(), style: Style::new().fg(color).bold() });
+    }
+    if st.elapsed_ms > 0 { segs.push(Seg { right: false, text: format!(" · {}", format_duration(st.elapsed_ms as f64)), style: Style::new().fg(&t.faint) }); }
+    if !expanded && st.pending == 0 { segs.push(Seg { right: false, text: " · Ctrl+O 展开".into(), style: Style::new().fg(&t.accent2).italic() }); }
+    TLine { segs, bg: None }
+}
+
 fn transcript_from_messages(messages: &[Message], stats: &Value) -> Vec<Block> {
     let mut blocks = Vec::new(); let mut i = 0usize; let mut seq = 0usize; let mut assistant_seq = 0usize;
     let stat_list = stats.as_array().cloned().unwrap_or_default();

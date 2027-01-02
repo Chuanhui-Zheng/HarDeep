@@ -45,7 +45,7 @@ async fn launch_screen_logo_inputs_route_and_enter_to_main() {
     let plain = lines.join("\n");
     assert!(plain.contains("█     █  █████  ██████"), "{plain}");
     let logo_rows = lines.iter().filter(|l| l.contains('█') && string_width(l) > 60).count(); assert!(logo_rows >= 9);
-    assert!(plain.contains("DeepSeek-native terminal harness")); assert!(plain.contains("v0.7.4")); assert!(plain.contains("Ask anything"));
+    assert!(plain.contains("DeepSeek-native terminal harness")); assert!(plain.contains("v0.7.5")); assert!(plain.contains("Ask anything"));
     assert!(plain.contains("Build")); assert!(plain.contains("test/test-model")); assert!(plain.contains("high")); assert!(plain.contains("auto-edit"));
     assert!(plain.contains("Enter") && plain.contains("Shift+Tab") && plain.contains("commands") && plain.contains("⌂"));
     assert!(!plain.contains("SESSION"));
@@ -100,7 +100,7 @@ async fn main_welcome_layout_status_bar_narrow_and_short_sizes() {
     assert!(lines[0].contains("◉ HAR⋆DEEP") && lines[0].contains("New session") && lines[0].contains("+ New session"));
     assert!(lines[1].chars().all(|c| c == '─'));
     let plain = lines.join("\n");
-    assert!(plain.contains("█     █  █████  ██████")); assert!(plain.contains("v0.7.4"));
+    assert!(plain.contains("█     █  █████  ██████")); assert!(plain.contains("v0.7.5"));
     assert!(plain.contains("test/test-model") && plain.contains("high") && plain.contains("◆ auto-edit"));
     assert!(plain.contains("Ask anything"));
     let status = &lines[31];
@@ -450,7 +450,7 @@ async fn markdown_tables_render_with_box_drawing() {
 }
 
 #[tokio::test]
-async fn tools_collapse_to_one_line_click_expands_and_intermediate_stats_hidden() {
+async fn tools_group_compact_cards_and_click_expands_intermediate_stats_hidden() {
     let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
     app.transcript = vec![
         Block::User { text: "run command".into(), clock: Some("10:00".into()), images: 0 },
@@ -460,20 +460,68 @@ async fn tools_collapse_to_one_line_click_expands_and_intermediate_stats_hidden(
         Block::Assistant { text: "done".into(), reasoning: String::new(), latency_ms: Some(2000), ttft_ms: Some(800), usage: Some(AssistantUsage { input_tokens: 200, output_tokens: 20, reasoning_tokens: 0, cache_hit_rate: 0.0 }), resumed: false },
     ];
     let snap = app.snapshot(108, 32).join("\n");
-    assert!(!snap.contains("line-one"), "collapsed tool output should be hidden:\n{snap}");
-    assert!(snap.contains('▸') && snap.contains("bash"), "{snap}");
+    assert!(!snap.contains("line-one"), "collapsed group output should be hidden:\n{snap}");
+    assert!(snap.contains("✓ Ran 2 shell commands") && snap.contains("Ctrl+O 展开"), "{snap}");
+    assert!(snap.contains("✶ HAR · 已推理") && snap.contains("Ctrl+T 回看"), "thinking summary line missing:\n{snap}");
     let har_lines: Vec<String> = app.snapshot(108, 32).into_iter().filter(|l| l.contains("● HAR")).collect();
     assert_eq!(har_lines.len(), 1, "intermediate assistant step must not render a HAR header:\n{snap}");
     assert!(har_lines[0].contains("tk/s"), "final assistant step should show stats: {}", har_lines[0]);
-    let bash_rows: Vec<usize> = app.snapshot(108, 32).iter().enumerate().filter(|(_, l)| l.contains("bash")).map(|(i, _)| i).collect();
-    assert!(!bash_rows.windows(2).any(|w| w[1] == w[0] + 2), "tool rows must not be separated by blank lines:\n{snap}");
-    let row = app.snapshot(108, 32).iter().position(|l| l.contains("bash")).unwrap();
+    // Click the thinking summary to open the full review overlay.
+    let think_row = app.snapshot(108, 32).iter().position(|l| l.contains("已推理")).unwrap();
+    app.handle_mouse_click(6, think_row).await;
+    let thought = app.snapshot(108, 32).join("\n");
+    assert!(thought.contains("THINKING") && thought.contains("need output"), "thinking overlay should open:\n{thought}");
+    app.handle_key(TuiKey::escape()).await.unwrap();
+    assert!(app.overlay.is_none());
+    // Clicking the grouped bash summary expands every command in the group.
+    let row = app.snapshot(108, 32).iter().position(|l| l.contains("Ran 2 shell commands")).unwrap();
     app.handle_mouse_click(5, row).await;
     let expanded = app.snapshot(108, 32).join("\n");
-    assert!(expanded.contains("line-one") && expanded.contains("line-five") && expanded.contains('▾'), "click must expand tool output:\n{expanded}");
+    assert!(expanded.contains("line-one") && expanded.contains("line-five") && expanded.contains("/tmp"), "click must expand group output:\n{expanded}");
+    assert!(expanded.contains("✓ Run  echo hi"), "expanded group should use Tianshu-style tool cards:\n{expanded}");
+    let row = app.snapshot(108, 32).iter().position(|l| l.contains("Ran 2 shell commands")).unwrap();
     app.handle_mouse_click(5, row).await;
     let collapsed = app.snapshot(108, 32).join("\n");
-    assert!(!collapsed.contains("line-one"), "second click must collapse tool output:\n{collapsed}");
+    assert!(!collapsed.contains("line-one"), "second click must collapse group output:\n{collapsed}");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn explore_tools_group_and_mutating_bash_stays_a_card() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
+    app.transcript = vec![
+        Block::User { text: "inspect".into(), clock: Some("10:00".into()), images: 0 },
+        Block::Tool { id: "r1".into(), name: "read_file".into(), args_summary: "src/a.rs".into(), output: "fn a() {}".into(), status: "done".into(), duration_ms: Some(2), started_at: 0, expanded: false },
+        Block::Tool { id: "g1".into(), name: "grep".into(), args_summary: "/needle/ · src".into(), output: "src/a.rs:1: fn a() {}".into(), status: "done".into(), duration_ms: Some(4), started_at: 0, expanded: false },
+        Block::Tool { id: "m1".into(), name: "bash".into(), args_summary: "$ rm -rf target".into(), output: "removed".into(), status: "done".into(), duration_ms: Some(30), started_at: 0, expanded: false },
+    ];
+    let snap = app.snapshot(108, 32).join("\n");
+    assert!(snap.contains("Searched 1 pattern") && snap.contains("Read 1 file") && snap.contains("Ctrl+O 展开"), "{snap}");
+    assert!(!snap.contains("fn a() {}"), "grouped read/search output hides details:\n{snap}");
+    assert!(snap.contains("✓ Run  rm -rf target") && snap.contains("removed"), "mutating bash must stay a real card:\n{snap}");
+    let row = snap.lines().collect::<Vec<_>>().iter().position(|l| l.contains("Searched 1 pattern")).unwrap();
+    app.handle_mouse_click(5, row).await;
+    let expanded = app.snapshot(108, 32).join("\n");
+    assert!(expanded.contains("src/a.rs:1: fn a() {}") && expanded.contains("✓ Read  src/a.rs"), "{expanded}");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn streaming_thinking_shows_tail_and_ctrl_t_opens_review() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
+    app.running = true;
+    app.now_ms_override = Some(2500);
+    app.streaming = Some(Streaming { text: String::new(), reasoning: "first thought\nsecond thought\nthird thought\nfourth thought".into(), started_at: 0 });
+    let snap = app.snapshot(108, 32).join("\n");
+    assert!(snap.contains("凝思中… 2.5s") && snap.contains("4 行") && snap.contains("Ctrl+T 查看"), "{snap}");
+    assert!(!snap.contains("first thought"), "streaming thinking should keep only the newest tail rows:\n{snap}");
+    assert!(snap.contains("third thought") && snap.contains("fourth thought"), "{snap}");
+    app.handle_key(TuiKey::ctrl("t")).await.unwrap();
+    let review = app.snapshot(108, 32).join("\n");
+    assert!(review.contains("THINKING") && review.contains("first thought") && review.contains("fourth thought"), "{review}");
+    app.handle_key(TuiKey::escape()).await.unwrap();
+    app.streaming = None;
+    app.running = false;
     host.shutdown().await;
 }
 
@@ -503,7 +551,7 @@ async fn approval_prompt_blocks_tool_and_resolves_with_decision() {
 }
 
 #[tokio::test]
-async fn intermediate_thinking_is_adjacent_to_tool_without_har_header() {
+async fn intermediate_thinking_is_archived_for_ctrl_t_and_hidden_from_scrollback() {
     let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
     app.transcript = vec![
         Block::User { text: "run command".into(), clock: Some("10:00".into()), images: 0 },
@@ -512,11 +560,21 @@ async fn intermediate_thinking_is_adjacent_to_tool_without_har_header() {
         Block::Assistant { text: "done".into(), reasoning: String::new(), latency_ms: Some(2000), ttft_ms: Some(800), usage: Some(AssistantUsage { input_tokens: 200, output_tokens: 20, reasoning_tokens: 0, cache_hit_rate: 0.0 }), resumed: false },
     ];
     let lines = app.snapshot(108, 32);
-    let think = lines.iter().position(|l| l.contains("⋯ thinking")).unwrap_or_else(|| panic!("thinking line missing:\n{}", lines.join("\n")));
-    assert!(lines[think + 1].contains("bash"), "bash tool should immediately follow thinking with no blank line or HAR header:\n{}", lines.join("\n"));
-    assert!(!lines[think + 1].contains("● HAR"));
+    let snap = lines.join("\n");
+    assert!(!snap.contains("need shell output"), "intermediate reasoning stays out of scrollback:\n{snap}");
+    let tool_row = lines.iter().position(|l| l.contains("✓ Run  echo hi")).unwrap_or_else(|| panic!("compact tool card missing:\n{snap}"));
+    assert!(lines[tool_row + 1].contains("hi"), "single command shows its compact output tail:\n{snap}");
     let har_count = lines.iter().filter(|l| l.contains("● HAR")).count();
-    assert_eq!(har_count, 1, "only the final assistant reply should have a HAR header:\n{}", lines.join("\n"));
+    assert_eq!(har_count, 1, "only the final assistant reply should have a HAR header:\n{snap}");
+    // Ctrl+T opens the latest archived thinking, including hidden intermediate blocks.
+    app.handle_key(TuiKey::ctrl("t")).await.unwrap();
+    let review = app.snapshot(108, 32).join("\n");
+    assert!(review.contains("THINKING") && review.contains("need shell output"), "Ctrl+T should show archived thinking:\n{review}");
+    app.handle_key(TuiKey::escape()).await.unwrap();
+    // Ctrl+Y cycles the palette (Ctrl+T is reserved for thinking review).
+    let before = app.theme_name.clone();
+    app.handle_key(TuiKey::ctrl("y")).await.unwrap();
+    assert_ne!(app.theme_name, before);
     host.shutdown().await;
 }
 

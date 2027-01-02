@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Chuanhui-Zheng/HarDeep/releases/latest"><img alt="Latest release" src="https://img.shields.io/badge/release-v0.7.4-5de4d0"></a>
+  <a href="https://github.com/Chuanhui-Zheng/HarDeep/releases/latest"><img alt="Latest release" src="https://img.shields.io/badge/release-v0.7.5-5de4d0"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ffb454"></a>
   <a href="#install"><img alt="written in Rust" src="https://img.shields.io/badge/core-pure%20Rust-b7410e"></a>
   <a href="#install"><img alt="install with npm" src="https://img.shields.io/badge/install-npm%20installer-cb3837"></a>
@@ -45,13 +45,13 @@
 npm install -g github:Chuanhui-Zheng/HarDeep
 
 # or pure Cargo
-cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.4 --locked
+cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.5 --locked
 
 # or the shell installer (prebuilt binary, Cargo fallback)
 curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh
 
 # or from the GitHub release asset
-npm install -g ./hardeep-0.7.4.tgz
+npm install -g ./hardeep-0.7.5.tgz
 ```
 
 The npm installer shows its own HarDeep banner, progress steps and coloured status panel (similar in spirit to Pi's installer, with an original black/teal/blue design). The Git install avoids npm lifecycle-script races: on the first `hardeep` launch it fetches the release binary or builds it with Cargo, then caches it in the installed package. It is only a launcher/installer; after installation `hardeep` is a single native binary. Start inside a project:
@@ -92,6 +92,8 @@ Add connections with `/provider` in the TUI, onboarding, or `hardeep config`; `h
 **Core (10):** `read_file`, `write_file`, `edit_file`, `glob`, `grep`, `bash`, `task_output`, `task_stop`, `evidence_recall`, `update_plan`
 
 **Extended (9):** `list_dir`, `memory_read`, `memory_write`, `web_fetch`, `skill_read`, `workflow_run`, `agent`, `read_image`, `ocr_document`
+
+The TUI transcript uses compact Tianshu-style tool cards: `✓ Run  cargo test · 完成 1.4s` headers with `⎿` output bodies, family-colored verbs, colored diff/error lines, collapsed bash and read/search groups (`Ran 3 shell commands`, `Searched 2 patterns · Read 2 files`), clickable or `Ctrl+O` expansion, and a dedicated thinking review (`✶ HAR · 已推理 · … · Ctrl+T 回看`) opened with `Ctrl+T`, `/thinking`, or a click. `Ctrl+Y` cycles the palette.
 
 `web_fetch` (v0.7.4) follows Pi's web-access approach: browser-style request headers, per-hop SSRF checks on same-site redirects, bounded retries with capped `Retry-After`, readable Markdown with absolute links, a 15-minute bounded cache, Jina Reader fallback for blocked or JavaScript-heavy pages, and explicit human-verification detection without attempting to bypass CAPTCHA/anti-bot checks. See `docs/WEB-FETCH.md`.
 

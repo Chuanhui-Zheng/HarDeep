@@ -84,15 +84,15 @@
     },
     shell: {
       code: 'curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh',
-      note: 'A readable POSIX shell installer that downloads the v0.7.4 release binary for your platform, or falls back to <code>cargo install --git</code>. Inspect <code>site/install.sh</code> before piping it.',
+      note: 'A readable POSIX shell installer that downloads the v0.7.5 release binary for your platform, or falls back to <code>cargo install --git</code>. Inspect <code>site/install.sh</code> before piping it.',
     },
     cargo: {
-      code: 'cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.4 --locked',
+      code: 'cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.5 --locked',
       note: 'Build and install the pure-Rust <code>hardeep</code> binary directly with Cargo. Requires a Rust toolchain; the crate has no JS runtime and no vendored application code.',
     },
     release: {
-      code: 'npm install -g ./hardeep-0.7.4.tgz',
-      note: 'Download <code>hardeep-0.7.4.tgz</code> from the <a href="https://github.com/Chuanhui-Zheng/HarDeep/releases/tag/v0.7.4" target="_blank" rel="noopener">v0.7.4 release</a> (attached together with <code>SHA256SUMS</code>), then install that local tarball. It includes the Rust source and npm installer.',
+      code: 'npm install -g ./hardeep-0.7.5.tgz',
+      note: 'Download <code>hardeep-0.7.5.tgz</code> from the <a href="https://github.com/Chuanhui-Zheng/HarDeep/releases/tag/v0.7.5" target="_blank" rel="noopener">v0.7.5 release</a> (attached together with <code>SHA256SUMS</code>), then install that local tarball. It includes the Rust source and npm installer.',
     },
   };
   const installTabs = $$('.install-tab');

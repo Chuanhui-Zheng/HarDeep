@@ -451,6 +451,64 @@ async fn scenarios(env: &Env) -> BTreeMap<String, Vec<String>> {
         out.insert("v0.7.3".into(), f);
     }
 
+    // v0.7.5 · compact Tianshu-style transcript: grouped tools, thinking tail, review overlay
+    {
+        let mut app = make_app(env, true, true, None, "abyss").await;
+        let mut f = Vec::new();
+        app.title = "Harden fold boundary".into(); app.title_auto = false;
+        let base = 1_785_000_000_000u64;
+        app.transcript.push(Block::User { text: "Inspect the fold boundary, run the parser tests and summarize the fix.".into(), clock: Some("19:42".into()), images: 0 });
+        push(&app, &mut f, 3);
+        let reasoning = "I should inspect choose_fold_cut in src/context.rs before touching the parser tests.\n\nThe failing assertion says the retained tail starts on a tool result, which means the assistant tool call was cut away from its answer.\n\nLet me scan the balanced candidate positions and keep every assistant tool call paired with its result.\n\nThe boundary scan starts one message back, so I want to verify that the first retained message is never a lone tool result.\n\nI also need to check the warm-prefix hold so the fold only triggers after the cached prefix has been exceeded.\n\nNext I will run the focused context suite, read the diff stat and inspect the patch card before reporting back.\n\nThe edit is small and checkpointed, so I can verify it with the focused test command and keep the existing cache behaviour intact.\n\nFinally I will summarize the change, the verification command and the reason the shared prefix stayed cached.\n\nBefore editing, I will check that the fold cut logic never splits a tool result from its matching call.\n\nThe focused test command is fast and offline, so I can rerun it after the patch and compare the diff stat.\n\nThis reasoning stays available in the THINKING overlay even after the transcript collapses to a single summary line.\n\nI will keep the tool calls grouped so the transcript stays compact and the important evidence remains close to the answer.\n\nIf the boundary test fails again, I will read the exact assertion and adjust the candidate scan instead of widening the fold budget.\n\nThe shared prefix hash must stay stable, so I will avoid changing prompts or tool schemas during this fix.\n\nAfter the patch passes I will report the command, the failing boundary and the verified result in plain language.\n\nI should also check that no other parser tests depend on the old cut position before finishing this turn.".to_string();
+        app.running = true;
+        app.now_ms_override = Some(base + 1200);
+        app.streaming = Some(Streaming { text: String::new(), reasoning: reasoning.chars().take(260).collect(), started_at: base });
+        for step in 1usize..=6 {
+            app.tick_count += 4;
+            app.now_ms_override = Some(base + 600 + step as u64 * 420);
+            if let Some(st) = app.streaming.as_mut() { st.reasoning = reasoning.chars().take(260 + step * 95).collect(); }
+            push(&app, &mut f, 1);
+        }
+        app.streaming = None; app.running = false; app.now_ms_override = Some(base);
+        // Grouped explore cards
+        app.transcript.push(Block::Tool { id: "r1".into(), name: "read_file".into(), args_summary: "src/context.rs:430-470".into(), output: (430..=447).map(|i| format!("{i}│ {}", if i == 441 { "pub fn choose_fold_cut(messages: &[Message], start: usize, tail_budget: usize) -> Option<usize> {" } else if i == 442 { "    if messages.get(start).map(|m| m.role.as_str()) == Some(\"tool\") { return None; }" } else { "    // balanced boundary scan" })).collect::<Vec<_>>().join("\n"), status: "done".into(), duration_ms: Some(3), started_at: 0, expanded: false });
+        app.transcript.push(Block::Tool { id: "g1".into(), name: "grep".into(), args_summary: "/choose_fold_cut/ · src".into(), output: "src/context.rs:441:pub fn choose_fold_cut(...)\nsrc/context.rs:512:    choose_fold_cut(&messages, ...)\ntests/context.rs:88:    choose_fold_cut(&messages, ...)".into(), status: "done".into(), duration_ms: Some(5), started_at: 0, expanded: false });
+        app.transcript.push(Block::Tool { id: "r2".into(), name: "read_file".into(), args_summary: "tests/context.rs:80-110".into(), output: "80│ #[test]\n88│     choose_fold_cut(&messages, ...)".into(), status: "done".into(), duration_ms: Some(2), started_at: 0, expanded: false });
+        // Grouped safe bash commands
+        app.transcript.push(Block::Tool { id: "b1".into(), name: "bash".into(), args_summary: "$ cargo test --test context".into(), output: "running 46 tests\ntest fold_cut_respects_tool_pairs ... ok\ntest append_only_chronicles ... ok\n\ntest result: ok. 46 passed; 0 failed\n[exit 0 · 1.4s · sandbox seatbelt · network off]".into(), status: "done".into(), duration_ms: Some(1400), started_at: 0, expanded: false });
+        app.transcript.push(Block::Tool { id: "b2".into(), name: "bash".into(), args_summary: "$ git diff --stat".into(), output: " src/context.rs | 6 ++++--\n tests/context.rs | 14 ++++++++++++++\n 2 files changed, 17 insertions(+), 3 deletions(-)".into(), status: "done".into(), duration_ms: Some(40), started_at: 0, expanded: false });
+        app.transcript.push(Block::Tool { id: "b3".into(), name: "bash".into(), args_summary: "$ git status --short".into(), output: " M src/context.rs\n M tests/context.rs".into(), status: "done".into(), duration_ms: Some(25), started_at: 0, expanded: false });
+        // A patch card
+        app.transcript.push(Block::Tool { id: "e1".into(), name: "edit_file".into(), args_summary: "src/context.rs".into(), output: "Replaced 1 occurrence in src/context.rs (checkpoint cp_07).".into(), status: "done".into(), duration_ms: Some(6), started_at: 0, expanded: false });
+        let final_text = "The boundary guard now rejects any cut that would leave a tool result at the head of the retained tail:\n\n- `choose_fold_cut` skips candidates whose role is `tool`\n- Added a regression test for split tool pairs\n- `cargo test --test context` passes: 46 tests, 0 failures\n\nFolding only ran after the warm-prefix hold, so earlier chronicles stayed byte-identical and the shared prefix remains cached.";
+        app.transcript.push(Block::Assistant { text: final_text.into(), reasoning: reasoning.clone(), latency_ms: Some(3120), ttft_ms: Some(620), usage: Some(AssistantUsage { input_tokens: 12_600, output_tokens: 288, reasoning_tokens: 0, cache_hit_rate: 0.98 }), resumed: false });
+        app.ledger = Some(ledger(431_900, 1_000_000, true));
+        push(&app, &mut f, 6);
+        // Expand the bash group via its summary key; clickable lines map to the same state.
+        app.expanded_tools.insert("group:bash:b1".into());
+        push(&app, &mut f, 2);
+        let top = app.measured_max_scroll.get();
+        app.scroll = top;
+        push(&app, &mut f, 4);
+        app.scroll = 0;
+        app.expanded_tools.remove("group:bash:b1");
+        push(&app, &mut f, 3);
+        // Thinking review overlay scrolls through the full reasoning with colored rails.
+        let meta = format!("2.8s · {} 行 · {} chars", reasoning.lines().count(), reasoning.chars().count());
+        app.overlay = Some(Overlay::Thinking { text: reasoning.clone(), meta, scroll: 0 });
+        for sc in [0usize, 3, 6, 9, 6] {
+            if let Some(Overlay::Thinking { scroll, .. }) = app.overlay.as_mut() { *scroll = sc; }
+            push(&app, &mut f, 2);
+        }
+        app.overlay = None;
+        app.insert_input("Add a regression test for the warm hold boundary too.");
+        app.now_ms_override = Some(base + INPUT_BLINK_MS);
+        push(&app, &mut f, 3);
+        app.now_ms_override = Some(base + 2 * INPUT_BLINK_MS);
+        push(&app, &mut f, 2);
+        out.insert("v0.7.5".into(), f);
+    }
+
     out
 }
 

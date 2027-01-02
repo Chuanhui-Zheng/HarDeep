@@ -71,6 +71,14 @@ as Jina Reader can still return the page, that result is labelled `Via: jina`;
 otherwise the model gets an explicit human-verification error instead of
 pretending the page is intact.
 
+## Relationship to web_search
+
+`web_fetch` does not automatically fall back to `web_search` when a request
+fails. The failure is returned to the model, which can decide to call
+`web_search` to find an alternative source. The Jina Reader fallback above is a
+page-content extraction fallback for `web_fetch` itself, not a search. See
+`docs/WEB-SEARCH.md` for the search tool and its OpenCode-style strategy.
+
 ## Verification
 
 Offline tests cover the retry policy, redirect rules, Markdown link

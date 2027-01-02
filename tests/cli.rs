@@ -49,7 +49,7 @@ async fn cli_fresh_has_no_provider_and_refuses_honestly() {
     let core: Vec<&str> = bp["tools"]["core"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     for tool in ["read_file", "write_file", "edit_file", "glob", "grep", "bash", "task_output", "task_stop", "evidence_recall", "update_plan"] { assert!(core.contains(&tool), "missing core tool {tool}"); }
     let extended: Vec<&str> = bp["tools"]["extended"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-    for tool in ["read_image", "ocr_document", "memory_write", "agent", "list_dir", "memory_read", "web_fetch", "skill_read", "workflow_run"] { assert!(extended.contains(&tool), "missing extended tool {tool}"); assert!(!core.contains(&tool)); }
+    for tool in ["read_image", "ocr_document", "memory_write", "agent", "list_dir", "memory_read", "web_fetch", "web_search", "skill_read", "workflow_run"] { assert!(extended.contains(&tool), "missing extended tool {tool}"); assert!(!core.contains(&tool)); }
     for tool in ["mcp_list_resources", "mcp_read_resource"] { assert!(!core.contains(&tool) && !extended.contains(&tool), "MCP helpers should be absent without MCP servers"); }
     assert!(!core.contains(&"git_diff")); assert!(!bp["tools"]["extended"].as_array().unwrap().iter().any(|v| v == "git_diff"));
     let (_, out, _) = run_cli(&["blueprint"], &home, &cwd, &[], None).await;

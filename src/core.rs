@@ -47,6 +47,7 @@ pub fn now_ms() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()
 }
 pub fn now_secs() -> u64 { now_ms() as u64 / 1000 }
+pub fn current_year() -> i64 { civil_from_unix(now_secs() as i64).0 }
 
 pub fn now_iso() -> String {
     let secs = now_secs() as i64;

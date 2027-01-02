@@ -129,7 +129,7 @@ async fn plan_memory_evidence_and_registry_tools() {
     for name in ["read_file","write_file","edit_file","glob","grep","bash","task_output","task_stop","evidence_recall","update_plan"] {
         assert!(core.contains(&name.to_string()), "{name} should be in core");
     }
-    for name in ["list_dir","memory_read","memory_write","web_fetch","skill_read","workflow_run","agent","read_image","ocr_document"] {
+    for name in ["list_dir","memory_read","memory_write","web_fetch","web_search","skill_read","workflow_run","agent","read_image","ocr_document"] {
         assert!(all.contains(&name.to_string()), "{name} should be in all");
         assert!(!core.contains(&name.to_string()), "{name} should be in the extended pack, not core");
     }

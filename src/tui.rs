@@ -3125,6 +3125,7 @@ fn summarize_tool_args(name: &str, args: &Value) -> String {
         "agent" => format!("{} · {}", if s("role").is_empty() { "general" } else { s("role") }, clip(s("prompt"), 70)),
         "task_output" | "task_stop" => s("task_id").to_string(),
         "web_fetch" => clip(s("url"), 100),
+        "web_search" => clip(s("query"), 100),
         "skill_read" => s("name").to_string(),
         "read_image" => format!("{} · vision", s("path")),
         "ocr_document" => format!("{}{}", s("path"), if s("pages").is_empty() { String::new() } else { format!(" · pages {}", s("pages")) }),
@@ -3166,6 +3167,7 @@ fn tool_verb(name: &str) -> Option<&'static str> {
         "grep" => Some("Search"),
         "glob" | "list_dir" | "mcp_list_resources" => Some("Find"),
         "web_fetch" => Some("Fetch"),
+        "web_search" => Some("Web"),
         "agent" => Some("Agent"),
         "workflow_run" => Some("Workflow"),
         "task_output" => Some("Output"),
@@ -3188,7 +3190,7 @@ fn tool_accent<'a>(name: &str, t: &'a Theme) -> &'a str {
         "read_file" | "read_image" | "ocr_document" | "memory_read" | "skill_read" | "mcp_read_resource" | "evidence_recall" => &t.cyan,
         "grep" | "glob" | "list_dir" | "mcp_list_resources" => &t.purple,
         "write_file" | "edit_file" | "memory_write" => &t.green,
-        "web_fetch" => &t.accent2,
+        "web_fetch" | "web_search" => &t.accent2,
         _ => &t.accent,
     }
 }

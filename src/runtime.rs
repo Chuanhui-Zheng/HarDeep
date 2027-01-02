@@ -763,6 +763,21 @@ pub fn build_system_prompt(cwd: &Path, trusted: bool, mode: &str, tool_pack: &st
         "- Never paste a large log or file back into your reply. Summarize and cite.".into(),
         "- Reasoning from earlier turns may be dropped to save context unless the active model requires it for tool-call history; do not rely on it being visible later.".into(),
     ]);
+    let has_search = tool_pack_allows_extra(tool_pack, "web_search");
+    let has_fetch = tool_pack_allows_extra(tool_pack, "web_fetch");
+    if has_search || has_fetch {
+        lines.push("".into());
+        lines.push("## Web research".into());
+        if has_search {
+            lines.push(format!("- Use web_search for current information beyond the model's knowledge cutoff, recent releases or events, and discovering sources when you do not already have a URL. Include the current year ({}) in queries when looking for recent information.", current_year()));
+        }
+        if has_fetch {
+            lines.push("- Use web_fetch for a specific URL you already trust (documentation, API references, issue links, or search results worth reading in full). Do not guess URLs from memory when web_search can find the real one.".into());
+        }
+        if has_search && has_fetch {
+            lines.push("- web_search returns titles, URLs, dates and snippets; web_fetch reads one URL as readable text. Search first to discover sources, then fetch the best results when details matter. If a fetch fails or is blocked, do not retry the same URL blindly: use web_search to find another source or report the failure honestly.".into());
+        }
+    }
     if !instructions.is_empty() { lines.push("".into()); lines.push("## Project instructions (trusted workspace)".into()); lines.push(instructions.chars().take(18000).collect()); }
     if !memory_text.is_empty() && tool_pack_allows_extra(tool_pack, "memory_write") {
         lines.push("".into()); lines.push("## Durable memory (snapshot at session start)".into()); lines.push(memory_text.chars().take(2000).collect());

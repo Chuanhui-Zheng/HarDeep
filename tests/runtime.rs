@@ -361,6 +361,8 @@ fn deepseek_stable_system_prefix_is_shared_between_parent_and_subagent() {
     assert_eq!(stable_parent, stable_sub);
     assert!(stable_parent.contains("## Project instructions"));
     assert!(stable_parent.contains("## Durable memory"));
+    assert!(stable_parent.contains("## Web research"));
+    assert!(stable_parent.contains("Use web_search for current information") && stable_parent.contains("Use web_fetch for a specific URL"));
     assert!(!stable_parent.contains("## Environment"));
     let parent_role = parent.find("## Role").unwrap();
     assert!(parent[..parent_role].contains("## Environment"));

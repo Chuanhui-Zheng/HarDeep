@@ -1114,6 +1114,398 @@ pub async fn web_fetch_url(url: &str, max_chars: usize, timeout_ms: u64) -> Resu
     }
 }
 
+// ── web_search (OpenCode-style search integrations with provider failover) ──
+const WEB_SEARCH_MAX_RESULTS: usize = 8;
+const WEB_SEARCH_TIMEOUT_MS: u64 = 25_000;
+const WEB_SEARCH_RATE_LIMIT_COOLDOWN_MS: u64 = 60_000;
+const WEB_SEARCH_FAILURE_COOLDOWN_MS: u64 = 15 * 60_000;
+const WEB_SEARCH_PROVIDERS: [&str; 6] = ["exa", "firecrawl", "parallel", "tavily", "tinyfish", "perplexity"];
+
+#[derive(Default)]
+struct WebSearchState { sessions: HashMap<String, String>, cooldowns: HashMap<String, Instant>, counter: u64 }
+fn web_search_state() -> &'static Mutex<WebSearchState> {
+    static STATE: std::sync::OnceLock<Mutex<WebSearchState>> = std::sync::OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(WebSearchState::default()))
+}
+/// Clears remembered search-provider choices and cooldowns (used by tests and maintenance).
+pub fn clear_web_search_state() {
+    let mut st = web_search_state().lock().unwrap();
+    st.sessions.clear(); st.cooldowns.clear(); st.counter = 0;
+}
+fn web_search_env(key: &str) -> Option<String> {
+    std::env::var(key).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+fn web_search_provider_setting() -> String {
+    web_search_env("HARDEEP_WEBSEARCH_PROVIDER")
+        .or_else(|| web_search_env("WEBSEARCH_PROVIDER"))
+        .unwrap_or_else(|| "random".into())
+        .to_ascii_lowercase()
+}
+fn web_search_enabled() -> bool {
+    !matches!(web_search_provider_setting().as_str(), "off" | "false" | "disabled" | "none" | "0")
+}
+fn web_search_key_env(provider: &str) -> Option<&'static str> {
+    match provider {
+        "exa" => Some("EXA_API_KEY"),
+        "firecrawl" => Some("FIRECRAWL_API_KEY"),
+        "parallel" => Some("PARALLEL_API_KEY"),
+        "tavily" => Some("TAVILY_API_KEY"),
+        "tinyfish" => Some("TINYFISH_API_KEY"),
+        "perplexity" => Some("PERPLEXITY_API_KEY"),
+        _ => None,
+    }
+}
+fn web_search_api_key(provider: &str) -> Option<String> { web_search_key_env(provider).and_then(web_search_env) }
+fn search_provider_available(provider: &str) -> bool {
+    if !WEB_SEARCH_PROVIDERS.contains(&provider) { return false; }
+    // Mirrors OpenCode: Exa, Firecrawl, Parallel, Tavily and TinyFish work keyless;
+    // Perplexity is listed only when its API key is configured.
+    provider != "perplexity" || web_search_api_key(provider).is_some()
+}
+fn search_provider_label(provider: &str) -> &'static str {
+    match provider { "exa" => "Exa", "firecrawl" => "Firecrawl", "parallel" => "Parallel", "tavily" => "Tavily", "tinyfish" => "TinyFish", "perplexity" => "Perplexity", _ => "Web search" }
+}
+#[derive(Clone, Debug, PartialEq)]
+struct WebSearchResult { url: String, title: Option<String>, content: Option<String>, published: Option<String> }
+#[derive(Clone, Debug)]
+struct SearchFailure { message: String, status: Option<u16>, retry_after: Option<Duration>, mcp_tool_error: bool }
+impl SearchFailure {
+    fn simple(message: impl Into<String>) -> Self { Self { message: message.into(), status: None, retry_after: None, mcp_tool_error: false } }
+}
+fn parse_retry_after_duration(raw: &str) -> Option<Duration> {
+    let raw = raw.trim();
+    if raw.is_empty() { return None; }
+    if let Ok(secs) = raw.parse::<u64>() { return Some(Duration::from_secs(secs)); }
+    parse_retry_after_secs(raw).map(Duration::from_secs)
+}
+fn search_cooldown_ms(failure: &SearchFailure) -> Option<u64> {
+    if failure.mcp_tool_error { return Some(WEB_SEARCH_FAILURE_COOLDOWN_MS); }
+    match failure.status {
+        Some(429) => Some(failure.retry_after.map(|d| d.as_millis() as u64).unwrap_or(WEB_SEARCH_RATE_LIMIT_COOLDOWN_MS)),
+        Some(402) | Some(432) => Some(WEB_SEARCH_FAILURE_COOLDOWN_MS),
+        _ => None,
+    }
+}
+fn search_http_failure(status: u16, retry_after: Option<Duration>, detail: &str) -> SearchFailure {
+    let base = match status {
+        429 => "Web search rate limited (HTTP 429)".to_string(),
+        401 => "Web search authentication failed (HTTP 401)".to_string(),
+        _ => format!("Web search request failed (HTTP {status})"),
+    };
+    let detail = detail.trim();
+    let message = if detail.is_empty() { base } else { format!("{base}\n{}", truncate_end(detail, 300, "…")) };
+    SearchFailure { message, status: Some(status), retry_after, mcp_tool_error: false }
+}
+fn mcp_result_text(result: &Value) -> Option<&str> {
+    result.get("content").and_then(Value::as_array).and_then(|items| items.iter().find_map(|item| item.get("text").and_then(Value::as_str)))
+}
+fn parse_mcp_message(body: &str) -> std::result::Result<Value, SearchFailure> {
+    let mut candidates: Vec<String> = Vec::new();
+    let trimmed = body.trim();
+    if trimmed.starts_with('{') { candidates.push(trimmed.to_string()); }
+    for line in body.lines() {
+        if let Some(data) = line.trim().strip_prefix("data:") {
+            let data = data.trim();
+            if !data.is_empty() { candidates.push(data.to_string()); }
+        }
+    }
+    for candidate in candidates {
+        let Ok(value) = serde_json::from_str::<Value>(&candidate) else { continue; };
+        if let Some(err) = value.get("error") {
+            let msg = err.get("message").and_then(Value::as_str).unwrap_or("search tool returned an error");
+            return Err(SearchFailure::simple(format!("Web search failed: {msg}")));
+        }
+        let Some(result) = value.get("result") else { continue; };
+        if result.get("isError").and_then(Value::as_bool).unwrap_or(false) {
+            let msg = mcp_result_text(result).unwrap_or("search tool returned an error").trim();
+            return Err(SearchFailure { message: format!("Web search failed: {msg}"), status: None, retry_after: None, mcp_tool_error: true });
+        }
+        return Ok(result.clone());
+    }
+    Err(SearchFailure::simple("Web search returned an invalid response"))
+}
+async fn search_mcp_call(client: &reqwest::Client, url: &str, tool: &str, args: Value, headers: &[(String, String)]) -> std::result::Result<Value, SearchFailure> {
+    let payload = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":tool,"arguments":args}});
+    let mut req = client.post(url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .header("User-Agent", format!("hardeep/{VERSION}"));
+    for (k, v) in headers { req = req.header(k, v); }
+    let resp = req.json(&payload).send().await.map_err(|e| SearchFailure::simple(format!("Web search request failed: {e}")))?;
+    let status = resp.status().as_u16();
+    let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(parse_retry_after_duration);
+    let bytes = read_body_capped(resp, 4 * 1024 * 1024).await.map_err(|e| SearchFailure::simple(format!("Web search request failed: {e}")))?;
+    let body = String::from_utf8_lossy(&bytes);
+    if status >= 400 { return Err(search_http_failure(status, retry_after, &body)); }
+    parse_mcp_message(&body)
+}
+async fn search_post_json(client: &reqwest::Client, url: &str, body: &Value, headers: &[(String, String)]) -> std::result::Result<Value, SearchFailure> {
+    let mut req = client.post(url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json")
+        .header("User-Agent", format!("hardeep/{VERSION}"));
+    for (k, v) in headers { req = req.header(k, v); }
+    let resp = req.json(body).send().await.map_err(|e| SearchFailure::simple(format!("Web search request failed: {e}")))?;
+    let status = resp.status().as_u16();
+    let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(parse_retry_after_duration);
+    let bytes = read_body_capped(resp, 4 * 1024 * 1024).await.map_err(|e| SearchFailure::simple(format!("Web search request failed: {e}")))?;
+    let text = String::from_utf8_lossy(&bytes);
+    if status >= 400 { return Err(search_http_failure(status, retry_after, &text)); }
+    serde_json::from_str::<Value>(&text).map_err(|_| SearchFailure::simple("Web search returned an invalid response"))
+}
+fn clean_optional(value: Option<&str>) -> Option<String> {
+    let v = value?.trim();
+    if v.is_empty() || v == "N/A" { None } else { Some(v.to_string()) }
+}
+fn parse_exa_results(text: &str) -> Vec<WebSearchResult> {
+    let url_re = Regex::new(r"(?m)^URL:\s*(.+)$").unwrap();
+    let title_re = Regex::new(r"(?m)^Title:\s*(.+)$").unwrap();
+    let published_re = Regex::new(r"(?m)^Published:\s*(.+)$").unwrap();
+    let content_re = Regex::new(r"(?ms)^(?:Highlights|Text):\s*\n?(.*)$").unwrap();
+    let mut out = Vec::new();
+    for block in text.split("\n\n---\n\n") {
+        let Some(url) = url_re.captures(block).map(|c| c[1].trim().to_string()).filter(|u| !u.is_empty()) else { continue; };
+        let title = title_re.captures(block).and_then(|c| clean_optional(Some(&c[1])));
+        let published = published_re.captures(block).and_then(|c| clean_optional(Some(&c[1])));
+        let content = content_re.captures(block).and_then(|c| clean_optional(Some(&c[1])));
+        out.push(WebSearchResult { url, title, content, published });
+        if out.len() >= WEB_SEARCH_MAX_RESULTS { break; }
+    }
+    out
+}
+fn json_results_from_items(items: &[Value], content_field: &str, published_field: Option<&str>) -> Vec<WebSearchResult> {
+    let mut out = Vec::new();
+    for item in items.iter().take(WEB_SEARCH_MAX_RESULTS) {
+        let Some(url) = item.get("url").and_then(Value::as_str).map(str::trim).filter(|u| !u.is_empty()).map(String::from) else { continue; };
+        let title = clean_optional(item.get("title").and_then(Value::as_str));
+        let content = match item.get(content_field) {
+            Some(Value::Array(parts)) => {
+                let joined = parts.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+                if joined.is_empty() { None } else { Some(joined) }
+            }
+            Some(Value::String(s)) => clean_optional(Some(s)),
+            _ => None,
+        };
+        let published = published_field.and_then(|f| item.get(f).and_then(Value::as_str)).and_then(|s| clean_optional(Some(s)));
+        out.push(WebSearchResult { url, title, content, published });
+    }
+    out
+}
+fn parse_firecrawl_results(text: &str) -> Vec<WebSearchResult> {
+    let Ok(value) = serde_json::from_str::<Value>(text) else { return Vec::new(); };
+    let Some(items) = value.pointer("/data/web").and_then(Value::as_array) else { return Vec::new(); };
+    let mut out = Vec::new();
+    for item in items.iter().take(WEB_SEARCH_MAX_RESULTS) {
+        let Some(url) = item.get("url").and_then(Value::as_str).map(str::trim).filter(|u| !u.is_empty()).map(String::from) else { continue; };
+        out.push(WebSearchResult {
+            url,
+            title: clean_optional(item.get("title").and_then(Value::as_str)),
+            content: clean_optional(item.get("description").and_then(Value::as_str)),
+            published: None,
+        });
+    }
+    out
+}
+fn parse_parallel_results(result: &Value) -> Vec<WebSearchResult> {
+    if let Some(items) = result.pointer("/structuredContent/results").and_then(Value::as_array) {
+        return json_results_from_items(items, "excerpts", Some("publish_date"));
+    }
+    if let Some(text) = mcp_result_text(result) {
+        if let Ok(value) = serde_json::from_str::<Value>(text) {
+            if let Some(items) = value.get("results").and_then(Value::as_array) {
+                return json_results_from_items(items, "excerpts", Some("publish_date"));
+            }
+        }
+    }
+    Vec::new()
+}
+fn parse_json_results_text(text: &str, root: &str, content_field: &str, published_field: Option<&str>) -> Vec<WebSearchResult> {
+    let Ok(value) = serde_json::from_str::<Value>(text) else { return Vec::new(); };
+    match value.get(root).and_then(Value::as_array) {
+        Some(items) => json_results_from_items(items, content_field, published_field),
+        None => Vec::new(),
+    }
+}
+async fn tinyfish_session(client: &reqwest::Client, key: &str) -> std::result::Result<String, SearchFailure> {
+    let url = "https://agent.tinyfish.ai/mcp";
+    let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"hardeep","version":VERSION}}});
+    let resp = client.post(url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .header("User-Agent", format!("hardeep/{VERSION}"))
+        .header("X-API-Key", key)
+        .json(&init).send().await.map_err(|e| SearchFailure::simple(format!("Web search request failed: {e}")))?;
+    let status = resp.status().as_u16();
+    let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(parse_retry_after_duration);
+    let session = resp.headers().get("mcp-session-id").and_then(|v| v.to_str().ok()).map(String::from);
+    let body = read_body_capped(resp, 256 * 1024).await.unwrap_or_default();
+    if status >= 400 { return Err(search_http_failure(status, retry_after, &String::from_utf8_lossy(&body))); }
+    let Some(session) = session else { return Err(SearchFailure::simple("TinyFish MCP initialize did not return an Mcp-Session-Id header")); };
+    let _ = client.post(url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .header("X-API-Key", key)
+        .header("Mcp-Session-Id", &session)
+        .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+        .send().await;
+    Ok(session)
+}
+async fn run_search_provider(client: &reqwest::Client, provider: &str, query: &str) -> std::result::Result<Vec<WebSearchResult>, SearchFailure> {
+    let key = web_search_api_key(provider);
+    match provider {
+        "exa" => {
+            let url = match &key { Some(k) => format!("https://mcp.exa.ai/mcp?exaApiKey={}", crate::provider::urlencode(k)), None => "https://mcp.exa.ai/mcp".into() };
+            let result = search_mcp_call(client, &url, "web_search_exa", json!({"query": query, "numResults": WEB_SEARCH_MAX_RESULTS}), &[]).await?;
+            Ok(mcp_result_text(&result).map(parse_exa_results).unwrap_or_default())
+        }
+        "firecrawl" => {
+            let mut headers = Vec::new();
+            if let Some(k) = &key { headers.push(("Authorization".to_string(), format!("Bearer {k}"))); }
+            let result = search_mcp_call(client, "https://mcp.firecrawl.dev/v2/mcp", "firecrawl_search", json!({"query": query, "limit": WEB_SEARCH_MAX_RESULTS}), &headers).await?;
+            Ok(mcp_result_text(&result).map(parse_firecrawl_results).unwrap_or_default())
+        }
+        "parallel" => {
+            let mut headers = Vec::new();
+            if let Some(k) = &key { headers.push(("Authorization".to_string(), format!("Bearer {k}"))); }
+            let result = search_mcp_call(client, "https://search.parallel.ai/mcp", "web_search", json!({"objective": query, "search_queries": [query]}), &headers).await?;
+            Ok(parse_parallel_results(&result))
+        }
+        "tavily" => {
+            let body = json!({"query": query, "search_depth": "basic", "chunks_per_source": 3, "max_results": WEB_SEARCH_MAX_RESULTS});
+            let mut headers = vec![("X-Client-Name".to_string(), "hardeep".to_string())];
+            match &key {
+                Some(k) => headers.push(("Authorization".to_string(), format!("Bearer {k}"))),
+                None => headers.push(("X-Tavily-Access-Mode".to_string(), "keyless".to_string())),
+            }
+            let value = search_post_json(client, "https://api.tavily.com/search", &body, &headers).await?;
+            Ok(value.get("results").and_then(Value::as_array).map(|items| json_results_from_items(items, "content", None)).unwrap_or_default())
+        }
+        "perplexity" => {
+            let Some(k) = key else { return Err(SearchFailure::simple("Connect Perplexity with an API key to use web search")); };
+            let headers = vec![
+                ("Authorization".to_string(), format!("Bearer {k}")),
+                ("X-Pplx-Integration".to_string(), format!("hardeep/{VERSION}")),
+            ];
+            let value = search_post_json(client, "https://api.perplexity.ai/search", &json!({"query": query, "max_results": WEB_SEARCH_MAX_RESULTS}), &headers).await?;
+            Ok(value.get("results").and_then(Value::as_array).map(|items| json_results_from_items(items, "snippet", Some("date"))).unwrap_or_default())
+        }
+        "tinyfish" => {
+            let mut headers = Vec::new();
+            match &key {
+                Some(k) => { let session = tinyfish_session(client, k).await?; headers.push(("X-API-Key".to_string(), k.clone())); headers.push(("Mcp-Session-Id".to_string(), session)); }
+                None => headers.push(("X-TinyFish-Access-Mode".to_string(), "keyless".to_string())),
+            }
+            let result = search_mcp_call(client, "https://agent.tinyfish.ai/mcp", "search", json!({"query": query}), &headers).await?;
+            Ok(mcp_result_text(&result).map(|t| parse_json_results_text(t, "results", "snippet", None)).unwrap_or_default())
+        }
+        _ => Err(SearchFailure::simple(format!("Unknown web search provider: {provider}"))),
+    }
+}
+fn render_web_search_results(provider: &str, results: &[WebSearchResult]) -> String {
+    if results.is_empty() { return "No search results found. Please try a different query.".into(); }
+    let mut out = format!("Web search results via {} ({}):", search_provider_label(provider), provider);
+    for result in results.iter().take(WEB_SEARCH_MAX_RESULTS) {
+        let title = result.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| result.url.clone());
+        out.push_str(&format!("\n\n## [{}]({})", title.replace('[', "\\[").replace(']', "\\]"), result.url));
+        if let Some(published) = &result.published { out.push_str(&format!("\nPublished: {published}")); }
+        if let Some(content) = &result.content {
+            let content = content.trim();
+            if !content.is_empty() { out.push('\n'); out.push_str(&truncate_end(content, 1200, "…")); }
+        }
+    }
+    out
+}
+fn choose_random_provider(session_id: &str, tried: &[&str], now: Instant) -> Option<&'static str> {
+    let mut st = web_search_state().lock().unwrap();
+    let available: Vec<&'static str> = WEB_SEARCH_PROVIDERS.iter().copied().filter(|p| {
+        search_provider_available(p) && !tried.contains(p) && st.cooldowns.get(*p).map(|until| *until <= now).unwrap_or(true)
+    }).collect();
+    if available.is_empty() { return None; }
+    if let Some(remembered) = st.sessions.get(session_id).cloned() {
+        if let Some(found) = available.iter().find(|p| **p == remembered.as_str()) { return Some(*found); }
+    }
+    st.counter = st.counter.wrapping_add(1);
+    let seed = st.counter as usize;
+    let selected = available[seed % available.len()];
+    st.sessions.insert(session_id.to_string(), selected.to_string());
+    Some(selected)
+}
+fn remember_search_provider(session_id: &str, provider: &str) {
+    web_search_state().lock().unwrap().sessions.insert(session_id.to_string(), provider.to_string());
+}
+fn mark_provider_cooldown(provider: &str, failure: &SearchFailure, now: Instant) {
+    if let Some(ms) = search_cooldown_ms(failure) {
+        web_search_state().lock().unwrap().cooldowns.insert(provider.to_string(), now + Duration::from_millis(ms));
+    }
+}
+fn search_failure_error(query: &str, failure: SearchFailure) -> HarDeepError {
+    let message = if failure.message.starts_with("Web search") || failure.message.starts_with("No web search") {
+        failure.message
+    } else {
+        format!("Unable to search the web for {query}: {}", failure.message)
+    };
+    HarDeepError::with_code(message, "WEB_SEARCH_FAILED", 1)
+}
+async fn run_search_provider_bounded(client: &reqwest::Client, provider: &str, query: &str) -> std::result::Result<Vec<WebSearchResult>, SearchFailure> {
+    match tokio::time::timeout(Duration::from_millis(WEB_SEARCH_TIMEOUT_MS), run_search_provider(client, provider, query)).await {
+        Ok(result) => result,
+        Err(_) => Err(SearchFailure::simple(format!("Web search timed out after {}s", WEB_SEARCH_TIMEOUT_MS / 1000))),
+    }
+}
+pub async fn web_search_query(query: &str, session_id: &str) -> Result<String> {
+    let query = query.trim();
+    if query.is_empty() { return Err(HarDeepError::with_code("\"query\" must be a non-empty string", "INVALID_ARGS", 1)); }
+    if query.chars().count() > 1000 { return Err(HarDeepError::with_code("\"query\" is too long (max 1000 chars)", "INVALID_ARGS", 1)); }
+    let setting = web_search_provider_setting();
+    if matches!(setting.as_str(), "off" | "false" | "disabled" | "none" | "0") {
+        return Err(HarDeepError::with_code("Web search is disabled. Unset HARDEEP_WEBSEARCH_PROVIDER=off to enable it.", "WEB_SEARCH_DISABLED", 1));
+    }
+    let session_id = if session_id.trim().is_empty() { "__default__" } else { session_id };
+    crate::provider::install_crypto();
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::limited(5))
+        .connect_timeout(Duration::from_secs(10))
+        .build().map_err(|e| HarDeepError::new(e.to_string()))?;
+    if setting != "random" {
+        if !WEB_SEARCH_PROVIDERS.contains(&setting.as_str()) {
+            return Err(HarDeepError::with_code(format!("Unknown web search provider \"{setting}\". Use one of: {}", WEB_SEARCH_PROVIDERS.join(", ")), "WEB_SEARCH_PROVIDER", 1));
+        }
+        if !search_provider_available(&setting) {
+            return Err(HarDeepError::with_code(format!("Connect {} with an API key to use web search", search_provider_label(&setting)), "WEB_SEARCH_PROVIDER", 1));
+        }
+        match run_search_provider_bounded(&client, &setting, query).await {
+            Ok(results) => return Ok(render_web_search_results(&setting, &results)),
+            Err(failure) => return Err(search_failure_error(query, failure)),
+        }
+    }
+    let mut tried: Vec<&'static str> = Vec::new();
+    let mut last_failure: Option<SearchFailure> = None;
+    let mut cooled_out = false;
+    loop {
+        let now = Instant::now();
+        let Some(provider) = choose_random_provider(session_id, &tried, now) else {
+            if last_failure.is_none() { cooled_out = true; }
+            break;
+        };
+        tried.push(provider);
+        match run_search_provider_bounded(&client, provider, query).await {
+            Ok(results) => {
+                remember_search_provider(session_id, provider);
+                return Ok(render_web_search_results(provider, &results));
+            }
+            Err(failure) => {
+                mark_provider_cooldown(provider, &failure, Instant::now());
+                last_failure = Some(failure);
+            }
+        }
+    }
+    if let Some(failure) = last_failure { return Err(search_failure_error(query, failure)); }
+    if cooled_out {
+        return Err(HarDeepError::with_code("All web search providers are cooling down; try again later.", "WEB_SEARCH_COOLDOWN", 1));
+    }
+    Err(HarDeepError::with_code("No web search provider is configured. Set EXA_API_KEY, FIRECRAWL_API_KEY, PARALLEL_API_KEY, TAVILY_API_KEY, TINYFISH_API_KEY or PERPLEXITY_API_KEY to configure one.", "WEB_SEARCH_PROVIDER", 1))
+}
+
 // ── ToolContext / ToolRegistry ──────────────────────────────────────────
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApprovalRequest { pub tool: String, pub args: Value, pub risk: String, pub reason: String, pub target: String, pub session_id: String }
@@ -1348,6 +1740,17 @@ pub fn create_default_registry() -> ToolRegistry {
         let lines: Vec<String> = entries.iter().take(80).map(|e| format!("- [{}] ({}) {}", e.id, e.scope, truncate_end(&e.content.split_whitespace().collect::<Vec<_>>().join(" "), 320, "…"))).collect();
         Ok(format!("{}{}", lines.join("\n"), if entries.len() > 80 { format!("\n[{} more entries not shown]", entries.len() - 80) } else { String::new() }))
     }));
+    if web_search_enabled() {
+        defs.push(ToolDef {
+            name: "web_search".into(), pack: "extra".into(), risk: "network".into(),
+            description: format!("Search the web using the configured search integration. Use this for current information beyond knowledge cutoff, recent events or releases, or finding sources when you do not already have a URL. The current year is {}. Use this year when searching for recent information or current events. Returns titles, URLs, publication dates and snippets; use web_fetch to read a promising result in full.", current_year()),
+            parameters: schema(json!({"query": {"type": "string"}}), vec!["query"]),
+            execute: Arc::new(|args, ctx| Box::pin(async move {
+                let query = args.get("query").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                web_search_query(&query, &ctx.session_id).await.map(ToolOutput::Text)
+            })),
+        });
+    }
     defs.push(ToolDef {
         name: "web_fetch".into(), pack: "extra".into(), risk: "network".into(), description: "Fetch a public http(s) URL and return readable Markdown/text. Follows same-site redirects with per-hop SSRF checks, retries temporary failures briefly, keeps links, caches for 15 minutes and falls back to Jina Reader for blocked or JavaScript-heavy pages. Blocks localhost/private networks. Use for documentation or error references.".into(),
         parameters: schema(json!({"url": {"type": "string"}, "max_chars": {"type": "integer"}}), vec!["url"]),
@@ -1525,5 +1928,85 @@ mod web_fetch_unit_tests {
         assert_eq!(got.attempts, 3);
         let body = read_body_capped(got.resp, 64).await.unwrap();
         assert_eq!(body, b"ok");
+    }
+}
+
+#[cfg(test)]
+mod web_search_unit_tests {
+    use super::*;
+
+    #[test]
+    fn parses_opencode_style_provider_results_and_renders_markdown() {
+        let exa = "Title: Rust Programming Language\nURL: https://rust-lang.org/\nPublished: N/A\nHighlights:\nRust is fast and reliable.\n\n---\n\nTitle: Cargo\nURL: https://doc.rust-lang.org/cargo/\nPublished: 2026-01-02T00:00:00.000Z\nText:\nThe Cargo package manager.";
+        let results = parse_exa_results(exa);
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].url, "https://rust-lang.org/");
+        assert_eq!(results[0].title.as_deref(), Some("Rust Programming Language"));
+        assert!(results[0].published.is_none());
+        assert_eq!(results[1].published.as_deref(), Some("2026-01-02T00:00:00.000Z"));
+        assert_eq!(results[1].content.as_deref(), Some("The Cargo package manager."));
+
+        let firecrawl = r#"{"success":true,"data":{"web":[{"url":"https://example.com/a","title":"A","description":"snippet a"},{"url":"https://example.com/b","title":null}]}}"#;
+        let f = parse_firecrawl_results(firecrawl);
+        assert_eq!(f.len(), 2); assert_eq!(f[0].content.as_deref(), Some("snippet a")); assert!(f[1].title.is_none());
+
+        let parallel = serde_json::json!({"structuredContent":{"results":[{"url":"https://p.example/","title":" Parallel ","publish_date":"2026-02-03","excerpts":["one","two"]}]}});
+        let p = parse_parallel_results(&parallel);
+        assert_eq!(p.len(), 1); assert_eq!(p[0].title.as_deref(), Some("Parallel")); assert_eq!(p[0].content.as_deref(), Some("one\ntwo"));
+        let parallel_text = serde_json::json!({"content":[{"type":"text","text":"{\"results\":[{\"url\":\"https://t.example/\",\"title\":\"T\",\"excerpts\":[\"x\"]}]}"}]});
+        assert_eq!(parse_parallel_results(&parallel_text)[0].url, "https://t.example/");
+
+        let tavily = r#"{"results":[{"title":"Tavily hit","url":"https://tavily.example/","content":"tavily content"}]}"#;
+        assert_eq!(parse_json_results_text(tavily, "results", "content", None)[0].content.as_deref(), Some("tavily content"));
+        let perplexity = r#"{"results":[{"title":"Pplx","url":"https://pplx.example/","snippet":"snippet","date":"2026-03-04"}]}"#;
+        let pp = parse_json_results_text(perplexity, "results", "snippet", Some("date"));
+        assert_eq!(pp[0].published.as_deref(), Some("2026-03-04"));
+
+        let rendered = render_web_search_results("exa", &results);
+        assert!(rendered.contains("Web search results via Exa (exa):"), "{rendered}");
+        assert!(rendered.contains("## [Cargo](https://doc.rust-lang.org/cargo/)") && rendered.contains("Published: 2026-01-02T00:00:00.000Z"), "{rendered}");
+        assert!(rendered.contains("The Cargo package manager."), "{rendered}");
+        assert_eq!(render_web_search_results("exa", &[]), "No search results found. Please try a different query.");
+
+        // MCP streamable HTTP responses arrive as SSE frames; plain JSON (Parallel) also works.
+        let sse = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"hello\"}]}}";
+        let parsed = parse_mcp_message(sse).unwrap();
+        assert_eq!(mcp_result_text(&parsed), Some("hello"));
+        let err = parse_mcp_message("data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"flare\"}]}}").unwrap_err();
+        assert!(err.mcp_tool_error && err.message.contains("flare"), "{err:?}");
+    }
+
+    #[test]
+    fn search_cooldowns_and_selection_follow_opencode_policy() {
+        assert_eq!(parse_retry_after_duration("60"), Some(Duration::from_secs(60)));
+        assert_eq!(parse_retry_after_duration(""), None);
+        assert_eq!(parse_retry_after_duration("not-a-date"), None);
+
+        let rate = SearchFailure { message: "Web search rate limited (HTTP 429)".into(), status: Some(429), retry_after: Some(Duration::from_secs(12)), mcp_tool_error: false };
+        assert_eq!(search_cooldown_ms(&rate), Some(12_000));
+        let rate_default = SearchFailure { retry_after: None, ..rate.clone() };
+        assert_eq!(search_cooldown_ms(&rate_default), Some(WEB_SEARCH_RATE_LIMIT_COOLDOWN_MS));
+        let quota = SearchFailure { message: "Web search request failed (HTTP 402)".into(), status: Some(402), retry_after: None, mcp_tool_error: false };
+        assert_eq!(search_cooldown_ms(&quota), Some(WEB_SEARCH_FAILURE_COOLDOWN_MS));
+        let mcp = SearchFailure { message: "Web search failed: x".into(), status: None, retry_after: None, mcp_tool_error: true };
+        assert_eq!(search_cooldown_ms(&mcp), Some(WEB_SEARCH_FAILURE_COOLDOWN_MS));
+        let plain = SearchFailure::simple("bad response");
+        assert_eq!(search_cooldown_ms(&plain), None);
+
+        // Keyless providers are available out of the box; Perplexity requires a key.
+        for p in ["exa", "firecrawl", "parallel", "tavily", "tinyfish"] { assert!(search_provider_available(p), "{p} should be keyless available"); }
+        if web_search_env("PERPLEXITY_API_KEY").is_none() { assert!(!search_provider_available("perplexity")); }
+        assert!(!search_provider_available("nope"));
+
+        clear_web_search_state();
+        let now = Instant::now();
+        let chosen = choose_random_provider("session-a", &[], now).expect("a provider");
+        assert!(WEB_SEARCH_PROVIDERS.contains(&chosen));
+        // The session keeps using its remembered provider until it fails.
+        assert_eq!(choose_random_provider("session-a", &[], now), Some(chosen));
+        // A tried provider is skipped for failover.
+        let next = choose_random_provider("session-a", &[chosen], now).expect("a fallback provider");
+        assert_ne!(next, chosen);
+        clear_web_search_state();
     }
 }

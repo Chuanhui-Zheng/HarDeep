@@ -809,7 +809,7 @@ pub fn web_retry_delay(status: u16, attempt: usize, retry_after_secs: Option<u64
 fn is_human_verification(headers: &reqwest::header::HeaderMap, body: &str) -> bool {
     if headers.contains_key("cf-mitigated") || headers.get("x-vercel-mitigated").is_some() { return true; }
     let head: String = body.chars().take(8_000).collect::<String>().to_ascii_lowercase();
-    ["just a moment", "cf-chl", "challenge-platform", "verify you are human", "attention required! | cloudflare", "enable javascript and cookies to continue", "captcha-delivery"].iter().any(|m| head.contains(m))
+    ["just a moment", "cf-chl", "challenge-platform", "verify you are human", "verify you are not a bot", "performing security verification", "security service to protect", "challenges.cloudflare.com", "incompatible browser extension", "attention required! | cloudflare", "enable javascript and cookies to continue", "captcha-delivery"].iter().any(|m| head.contains(m))
 }
 fn is_temporary_status(status: u16) -> bool { matches!(status, 429 | 502 | 503 | 504) }
 pub fn describe_web_http_failure(status: u16, attempts: usize, retry_after: Option<&str>, location: Option<&str>, body: &str) -> String {
@@ -1025,6 +1025,7 @@ async fn fetch_via_jina(_client: &reqwest::Client, url: &url::Url, deadline: Ins
         Err(_) => return Err("timed out".into()),
     };
     if !resp.status().is_success() { return Err(format!("HTTP {}", resp.status().as_u16())); }
+    let headers = resp.headers().clone();
     let body_bytes = match tokio::time::timeout(remaining, read_body_capped(resp, WEB_MAX_BODY_BYTES)).await {
         Ok(Ok(b)) => b,
         Ok(Err(e)) => return Err(e),
@@ -1032,6 +1033,7 @@ async fn fetch_via_jina(_client: &reqwest::Client, url: &url::Url, deadline: Ins
     };
     let body = String::from_utf8_lossy(&body_bytes);
     let Some(text) = parse_jina_markdown(&body) else { return Err("no usable Markdown Content returned".into()); };
+    if is_human_verification(&headers, &text) { return Err("returned a human-verification page".into()); }
     Ok(WebPage { final_url: url.clone(), status: 200, content_type: "text/markdown (via r.jina.ai)".into(), text, via: "jina" })
 }
 fn render_web_page(page: &WebPage, max_chars: usize, cache_age: Option<Duration>) -> String {
@@ -1468,6 +1470,7 @@ mod web_fetch_unit_tests {
         let headers = reqwest::header::HeaderMap::new();
         assert!(is_human_verification(&headers, "<html><head><title>Just a moment...</title></head></html>"));
         assert!(is_human_verification(&headers, "<div id=\"challenge-platform\"></div>"));
+        assert!(is_human_verification(&headers, "## Performing security verification\nThis website uses a security service to protect against malicious bots."));
         assert!(!is_human_verification(&headers, "<h1>Documentation</h1><p>Normal page</p>"));
         assert_eq!(parse_retry_after_secs("12"), Some(12));
         assert!(parse_retry_after_secs("Wed, 21 Oct 2015 07:28:00 GMT").is_some());

@@ -57,8 +57,9 @@ disable the fallback; `JINA_API_KEY` is forwarded as a bearer token when set.
 
 A **human verification** page is an anti-bot interstitial such as Cloudflare's
 `Just a moment...` / `challenge-platform` check or a CAPTCHA. HarDeep detects
-these pages and never retries or tries to bypass them: retrying or disguising
-automation would not be honest, and solving CAPTCHAs needs a real person.
+these pages on direct responses and on Jina Reader fallback results, and never
+retries or tries to bypass them: retrying or disguising automation would not be
+honest, and solving CAPTCHAs needs a real person.
 Instead it reports why the page could not be read, avoids caching the
 challenge, and asks the user to open the URL in a regular browser (or use a
 browser MCP server) and paste the content. If an allowed reader fallback such

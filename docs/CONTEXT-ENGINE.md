@@ -18,19 +18,24 @@ messages and a ledger without mutating the stored transcript.
    the evidence vault (`EvidenceStore`) and retrieved with `evidence_recall`
    (page or regex search).
 5. **Warm-prefix hold**: compute ratio against usable input. At `compactAt`
-   (0.68) a cold cache folds; when the previous request's cache hit is at or
+   (0.68) a cold cache compacts; when the previous request's cache hit is at or
    above the break-even threshold, hold up to `compactAt + deferGrowth` (0.76),
-   capped by `criticalAt` (0.86), then fold to `target` (0.32). The threshold
-   is 0.35 for models without known pricing; for DeepSeek models it is computed
-   from the model's cache-hit/miss/output prices, summary output budget and
-   context window (`foldBreakevenHit` in the ledger). If the provider does not
-   report cache usage, hold is off.
-6. **Append-only chronicle fold**: fold a balanced prefix into a chronicle.
-   Earlier chronicles remain unchanged in front of the new one. Summary calls
-   are content-addressed via `make_summary_cache_key` (model + prompt version +
+   capped by `criticalAt` (0.86). The threshold is 0.35 for models without known
+   pricing; for DeepSeek models it is computed from the model's cache-hit/miss/
+   output prices, summary output budget and context window (`foldBreakevenHit`
+   in the ledger). If the provider does not report cache usage, hold is off.
+6. **Rolling checkpoint (OpenCode-style)**: compaction summarizes everything
+   older than a small recent tail verbatim budget — `min(usable input ×
+   preserveRecentRatio, 15,000 tokens)` — and rewrites one rolling checkpoint
+   instead of accumulating chronicles. Manual `/compact` uses the same rule even
+   below the automatic threshold, so repeated compaction cannot inflate history;
+   when the recent tail already fits the keep budget it is a no-op. The summary
+   prompt uses a structured checkpoint template (Objective, Requirements,
+   Decisions, Work State, Next Move, Relevant Files, Important Context) and
+   updates the previous checkpoint when one exists. Summary calls are
+   content-addressed via `make_summary_cache_key` (model + prompt version +
    scope + input), stored on disk by `SummaryCache`; failures use deterministic
-   `extractive_fold`. Rare meta consolidation merges chronicles when fold budget
-   (`foldBudgetRatio` 0.32 or `maxFolds` 24) is exceeded.
+   `extractive_fold`.
 7. **Ledger**: exposes used/raw tokens, breakdown, counts, savings, folds,
    summary cache stats, waterfall thresholds, watermark, cache hit rate,
    `foldBreakevenHit`, prefix hashes and cumulative totals for `/context`,
@@ -47,7 +52,7 @@ messages and a ledger without mutating the stored transcript.
 | capsuleChars / duplicateChars | 2600 / 160 |
 | foldMinMessages / foldMaxChars | 4 / 64000 |
 | summaryMaxTokens / maxFolds / foldBudgetRatio | 1200 / 24 / 0.32 |
-| cacheAware / preserveRecentRatio | true / 0.16 |
+| cacheAware / preserveRecentRatio | true / 0.16 (recent tail = min(usable × ratio, 15k)) |
 
 ## Notes
 

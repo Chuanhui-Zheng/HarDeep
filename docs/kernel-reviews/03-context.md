@@ -43,3 +43,14 @@
 - Earlier synthetic benchmark tables and comparison metrics were removed. Real
   DeepSeek Harness runs are pending the harness being supplied; no simulated
   scores are published.
+
+## v0.7.5 update
+
+Append-only chronicle accumulation was replaced with an OpenCode-style rolling
+checkpoint. Compaction now keeps only a small recent tail verbatim
+(`min(usable × preserveRecentRatio, 15,000)` tokens), summarizes older history
+with a structured checkpoint template, and updates one checkpoint in place.
+Manual `/compact` uses the same aggressive rule even below the automatic
+threshold and becomes a no-op when the recent tail already fits, preventing
+repeated compaction from growing summary history. The 2026-09-30 notes above
+remain as the original review record.

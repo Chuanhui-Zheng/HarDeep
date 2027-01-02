@@ -1055,7 +1055,7 @@ async fn context_overlay_is_a_concise_summary_without_debug_counters() {
     app.open_context_overlay().await;
     let snap = app.snapshot(108, 32).join("\n");
     for needle in ["CONTEXT TIDE", "Context   [", "18.9% · 151k / 800k usable", "Window", "fold at 68.0%", "Saved", "350k → 151k · 199k saved (56.9%)",
-        "Prompt", "system 696 · tools 2.05k · history 1.46k · recent 147k", "History", "2 folds · 150 messages folded · 1.46k summary",
+        "Prompt", "system 696 · tools 2.05k · history 1.46k · recent 147k", "History", "150 messages summarized · 2 checkpoints · 1.46k summary",
         "Cost", "$0.001657 (off-peak) · cache saved $0.028864"] {
         assert!(snap.contains(needle), "concise context overlay missing {needle:?}:\n{snap}");
     }
@@ -1063,5 +1063,31 @@ async fn context_overlay_is_a_concise_summary_without_debug_counters() {
         "summary work:", "token calibration:", "reasoning replay:", "warm-hold break-even", "stable prefix hash:", "request hash:"] {
         assert!(!snap.contains(removed), "context overlay must hide debug detail {removed:?}:\n{snap}");
     }
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn fetch_card_omits_duplicate_url_and_tools_have_blank_separators() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
+    app.now_ms_override = Some(0);
+    let url = "https://example.com/feed.json";
+    let fetch_output = format!("URL: {url}\nStatus: 200\nContent-Type: application/json\nVia: direct\n{{\"ok\":true}}");
+    app.transcript = vec![
+        Block::Tool { id: "b1".into(), name: "bash".into(), args_summary: "$ echo one".into(), output: "one\n\n[exit 0 · 12ms · sandbox seatbelt · network off]".into(), status: "done".into(), duration_ms: Some(12), started_at: 0, expanded: false },
+        Block::Tool { id: "f1".into(), name: "web_fetch".into(), args_summary: url.into(), output: fetch_output, status: "done".into(), duration_ms: Some(80), started_at: 0, expanded: false },
+        Block::Assistant { text: "done".into(), reasoning: String::new(), latency_ms: Some(100), ttft_ms: Some(50), usage: None, resumed: false },
+    ];
+    let lines = app.snapshot(108, 32);
+    let snap = lines.join("\n");
+    assert_eq!(snap.matches(url).count(), 1, "fetch card must not repeat the URL under the header:\n{snap}");
+    assert!(snap.contains("✓ Fetch  https://example.com/feed.json") && snap.contains("Status: 200") && snap.contains("… +2 lines"), "{snap}");
+    let run_row = lines.iter().position(|l| l.contains("✓ Run  echo one")).unwrap();
+    let fetch_row = lines.iter().position(|l| l.contains("✓ Fetch")).unwrap();
+    assert!(fetch_row > run_row + 1, "tools must not be adjacent:\n{snap}");
+    assert!(lines[run_row + 1..fetch_row].iter().any(|l| l.trim().is_empty()), "blank line missing between Run and Fetch:\n{snap}");
+    // A different final URL (redirect / Jina) is still shown.
+    app.transcript = vec![Block::Tool { id: "f2".into(), name: "web_fetch".into(), args_summary: "https://example.com/start".into(), output: "URL: https://example.com/final\nStatus: 200\nContent-Type: text/html\nVia: jina\nbody".into(), status: "done".into(), duration_ms: Some(90), started_at: 0, expanded: false }];
+    let redirect = app.snapshot(108, 32).join("\n");
+    assert!(redirect.contains("https://example.com/start") && redirect.contains("URL: https://example.com/final"), "{redirect}");
     host.shutdown().await;
 }

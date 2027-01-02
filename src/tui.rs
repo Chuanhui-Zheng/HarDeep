@@ -843,7 +843,7 @@ impl TuiApp {
             ("goal", "", "[objective | pause | resume | done | clear]", "persistent goal"),
             ("context", "tide", "", "inspect the context ledger, hold band and chronicles"),
             ("thinking", "", "", "expand or collapse the latest thinking block"),
-            ("compact", "", "", "force an append-only chronicle fold now"),
+            ("compact", "", "", "compact older history into the rolling checkpoint now"),
             ("memory", "", "", "open the memory vault"),
             ("remember", "", "<fact>", "save a durable project/user memory"),
             ("tasks", "", "", "background shell tasks and their output"),
@@ -1836,14 +1836,19 @@ impl TuiApp {
                 if let Some(rt) = self.runtime.clone() {
                     match self.host.compact(&rt).await {
                         Ok(l) => {
+                            let did = l.compacted;
                             self.ledger = Some(l);
-                            self.toast("compacted session history", "success");
                             self.open_context_overlay().await;
-                            if let Some(Overlay::Text { title, lines, scroll }) = &mut self.overlay {
-                                *title = "CONTEXT TIDE · COMPACTED ✓".into();
-                                lines.insert(0, String::new());
-                                lines.insert(0, "✓ History compacted · chronicle folds saved".into());
-                                *scroll = 0;
+                            if did {
+                                self.toast("compacted session history", "success");
+                                if let Some(Overlay::Text { title, lines, scroll }) = &mut self.overlay {
+                                    *title = "CONTEXT TIDE · COMPACTED ✓".into();
+                                    lines.insert(0, String::new());
+                                    lines.insert(0, "✓ History compacted · checkpoint updated".into());
+                                    *scroll = 0;
+                                }
+                            } else {
+                                self.toast("Nothing to compact — recent context is already within the keep window", "muted");
                             }
                         }
                         Err(e) => self.toast(&format!("Compact failed: {}", e.message), "error"),
@@ -2484,10 +2489,8 @@ impl TuiApp {
                         }
                     }
                 }
-                let next_visible = next_visible_block(&self.transcript, j);
-                let next_is_tool = matches!(next_visible, Some((_, Block::Tool { .. })));
-                let next_intermediate = match next_visible { Some((ni, Block::Assistant { .. })) => matches!(next_visible_block(&self.transcript, ni + 1), Some((_, Block::Tool { .. }))), _ => false };
-                if !(next_is_tool || next_intermediate) { push!(vec![], None); }
+                // Leave one blank line after every tool card or group before the next item.
+                if j < self.transcript.len() { push!(vec![], None); }
                 bi = j; continue;
             }
             block_starts.push((bi, lines.len()));
@@ -2568,9 +2571,9 @@ impl TuiApp {
             let cur_assistant = matches!(block, Block::Assistant { .. });
             let cur_tool = matches!(block, Block::Tool { .. });
             let next_is_tool = matches!(next_visible, Some((_, Block::Tool { .. })));
-            let next_intermediate = match next_visible { Some((ni, Block::Assistant { .. })) => matches!(next_visible_block(&self.transcript, ni + 1), Some((_, Block::Tool { .. }))), _ => false };
-            if !((cur_assistant && next_is_tool) || (cur_tool && (next_is_tool || next_intermediate))) {
-                push!(vec![], None);
+            let _next_intermediate = match next_visible { Some((ni, Block::Assistant { .. })) => matches!(next_visible_block(&self.transcript, ni + 1), Some((_, Block::Tool { .. }))), _ => false };
+            if cur_tool || !(cur_assistant && next_is_tool) {
+                if bi + 1 < self.transcript.len() { push!(vec![], None); }
             }
             bi += 1;
         }
@@ -2983,7 +2986,7 @@ fn help_lines() -> Vec<String> {
     vec![
         "Keyboard".into(), "  Enter          send prompt / confirm".into(), "  Shift+Tab      cycle approval mode (plan → suggest → auto-edit → full-auto)".into(), "  Tab            completion in popups (never switches mode)".into(), "  Esc            cancel running turn / close popup / clear input".into(), "  Ctrl+N         new session".into(), "  Ctrl+K         session manager (n new · d delete · f fork · / search)".into(), "  Ctrl+P         model deck".into(), "  Ctrl+G         Context Tide ledger".into(), "  Ctrl+Y         cycle palette".into(), "  Ctrl+C         cancel turn, then quit".into(), "  PgUp/PgDn      scroll transcript".into(), "  Mouse          click + New session · click cards, groups or thinking lines · wheel scrolls".into(), String::new(),
         "Slash commands".into(), "  /model /provider /sessions /tree /new /fork /rename /archive /delete".into(), "  /context /thinking /compact /rewind /theme /image /prompt /mcp /ext".into(), "  /memory /remember /tasks /agents /workflows /goal /status".into(), "  /help /trust /update /copy /export /quit".into(), String::new(),
-        "Context Tide tiers".into(), "  frozen spine → reasoning burn → duplicate collapse → evidence capsule".into(), "  → warm-prefix hold → append-only chronicle → consolidation → extractive fallback".into(),
+        "Context Tide tiers".into(), "  frozen spine → reasoning burn → duplicate collapse → evidence capsule".into(), "  → warm-prefix hold → rolling checkpoint → extractive fallback".into(),
     ]
 }
 fn summarize_tool_args(name: &str, args: &Value) -> String {
@@ -3241,12 +3244,26 @@ fn tool_header_line(name: &str, object: &str, status: &str, elapsed_ms: Option<u
     segs.push(Seg { right: false, text: suffix, style: Style::new().fg(status_color) });
     TLine { segs, bg: None }
 }
+fn strip_duplicate_fetch_url(output: &str, args_summary: &str) -> String {
+    let requested = args_summary.trim();
+    if let Some(first) = output.lines().next() {
+        if let Some(url) = first.strip_prefix("URL: ") {
+            let url = url.trim();
+            let same = url == requested || (requested.ends_with('…') && url.starts_with(requested.trim_end_matches('…')));
+            if same {
+                return output.lines().skip(1).collect::<Vec<_>>().join("\n");
+            }
+        }
+    }
+    output.to_string()
+}
 fn render_tool_card(name: &str, args_summary: &str, output: &str, status: &str, duration_ms: Option<u64>, started_at: u64, now: u64, tick: u64, expanded: bool, width: usize, t: &Theme) -> Vec<TLine> {
     let running = status == "running";
     let is_error = status != "done" && status != "running" && status != "aborted";
     let elapsed = if running { Some(now.saturating_sub(started_at)) } else { duration_ms };
     let mut lines = vec![tool_header_line(name, args_summary, status, elapsed, width, tick, t)];
     let clean = strip_ansi(output).trim_end_matches('\n').to_string();
+    let clean = if name == "web_fetch" { strip_duplicate_fetch_url(&clean, args_summary) } else { clean };
     if clean.is_empty() { return lines; }
     let all: Vec<&str> = clean.lines().collect();
     let text_width = width.saturating_sub(4);

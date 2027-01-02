@@ -116,7 +116,7 @@
         </div>
         <div class="review-grid">
           <a class="review-card" href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/kernel-reviews/03-context.md" target="_blank" rel="noopener">
-            <div class="rev-k">Review 03 · Context</div><h3>Long-context compaction</h3><p>DeepSeek Harness uses deterministic checkpoints and overflow-driven pruning. HarDeep's answer: evaporate before folding, hold while the prefix is warm, and append chronicles instead of moving a baseline.</p><div class="rev-tags"><span>evidence capsules</span><span>warm-prefix hold</span><span>append-only folds</span></div>
+            <div class="rev-k">Review 03 · Context</div><h3>Long-context compaction</h3><p>DeepSeek Harness uses deterministic checkpoints and overflow-driven pruning. HarDeep's answer: evaporate before folding, hold while the prefix is warm, keep a small recent tail verbatim and roll one structured checkpoint summary instead of accumulating history.</p><div class="rev-tags"><span>evidence capsules</span><span>warm-prefix hold</span><span>rolling checkpoint</span></div>
             <span class="rev-link">Read the review ↗</span>
           </a>
           <a class="review-card" href="https://github.com/Chuanhui-Zheng/HarDeep/blob/main/docs/kernel-reviews/02-provider.md" target="_blank" rel="noopener">

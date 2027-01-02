@@ -66,7 +66,7 @@ pub fn command_help(command: &str) -> Option<String> {
         "exec" => "Usage: hardeep exec [options] \"<prompt>\" | -\n       hardeep exec resume [--last|<session-id>] [options] \"<prompt>\"\n\nHeadless run. Streams structured events with --jsonl, optionally gates the run\non a verifier command, and can drive a persistent goal with --goal.\n\nOptions:\n  --jsonl, --output-format jsonl   Emit one JSON event per line\n  --verifier \"<command>\"           Run after the turn; on failure the agent is asked to fix it\n  --goal \"<objective>\"             Set a persistent goal and auto-continue until complete/limit\n  --last                           With resume: continue the most recent session in this workspace\n  --trust                          Trust this workspace for this invocation\n  --yolo                           Full access (full-auto mode)\n  --plan                           Read-only plan mode\n  --image <path>                   Attach an image (PNG/JPEG/WebP/GIF) to the prompt\n  --model <id> --provider <id> --base-url <url> --effort <off|low|high|max>\n  -C, --cwd <dir>                  Workspace directory\n",
         "doctor" => "Usage: hardeep doctor [--online] [--json] [--trust]\nChecks Rust runtime, storage, workspace trust, endpoint, API key (masked), model window, sandbox probe, summary cache, workflows, and optionally /models connectivity.\n",
         "blueprint" => "Usage: hardeep blueprint [--json] [--model id] [--provider id] [--tool-pack core|all|core+<tool>,...]\nDeterministic read-only report of the routed model, input budget, watermarks, hold band, tool packs and schema tokens, approval rules, and sandbox backend.\n",
-        "compact" | "context" => "Usage: hardeep context|compact [--session <id> | --last] [--json]\nShows the context ledger; compact additionally forces an append-only chronicle fold.\n",
+        "compact" | "context" => "Usage: hardeep context|compact [--session <id> | --last] [--json]\nShows the context ledger; compact additionally compresses older history into the rolling checkpoint.\n",
         "rewind" => "Usage: hardeep rewind [--session <id> | --last] [--at <user-turn-index>] [--dry-run] [--json]\nWithout --at, lists user turns. With --at, previews or applies file restoration and transcript truncation. Backups are written before applying.\n",
         "sessions" | "session" => "Usage: hardeep sessions [list|show <id>|rename <id> <title>|archive <id>|unarchive <id>|delete <id>|fork <id>] [--all] [--json]\n",
         "workflow" | "workflows" => "Usage: hardeep workflow [list|show <name>|run <name> \"<task>\"] [--json]\nBuilt-in workflows: review, plan. User workflows live in ~/.hardeep/workflows; project workflows in .hardeep/workflows load only after trust.\n",
@@ -189,7 +189,7 @@ pub fn build_blueprint(host: &Host) -> Value {
             "foldMinMessages": cfg.context.fold_min_messages, "foldMaxChars": cfg.context.fold_max_chars, "summaryMaxTokens": cfg.context.summary_max_tokens,
             "maxFolds": cfg.context.max_folds, "foldBudgetRatio": cfg.context.fold_budget_ratio, "preserveRecentRatio": cfg.context.preserve_recent_ratio,
             "summaryCache": {"enabled": cfg.cache.summaries, "maxEntries": cfg.cache.max_entries, "ttlDays": cfg.cache.ttl_days, "entries": host.summary_cache.len()},
-            "tiers": ["frozen-spine", "reasoning-burn", "duplicate-collapse", "evidence-capsule", "cache-aware-hold", "append-only-fold", "fold-consolidation", "extractive-fallback"],
+            "tiers": ["frozen-spine", "reasoning-burn", "duplicate-collapse", "evidence-capsule", "cache-aware-hold", "rolling-checkpoint", "extractive-fallback"],
         },
         "tools": {"pack": cfg.tool_pack, "core": core_names, "extended": extended, "coreCount": core_names.len(), "allCount": all_names.len(), "coreSchemaTokens": core_spec_tokens, "allSchemaTokens": all_spec_tokens, "schemaTokenSavings": all_spec_tokens.saturating_sub(core_spec_tokens)},
         "approval": {"mode": host.effective_mode(), "rules": cfg.approval.rules.iter().map(|r| json!({"tool": r.tool, "pattern": r.pattern, "decision": r.decision})).collect::<Vec<_>>()},
@@ -528,9 +528,9 @@ fn format_ledger(ledger: &Ledger) -> String {
         let folded = ledger.counts.folded_messages;
         let summary_tokens: usize = if ledger.fold_tokens > 0 { ledger.fold_tokens } else { ledger.folds.iter().map(|f| f.tokens).sum() };
         let summary = if summary_tokens > 0 { format!(" · {} summary", format_tokens(summary_tokens as f64)) } else { String::new() };
-        lines.push(format!("{:<10}{} fold{} · {} message{} folded{}", "History", folds, if folds == 1 { "" } else { "s" }, folded, if folded == 1 { "" } else { "s" }, summary));
+        lines.push(format!("{:<10}{} message{} summarized · {} checkpoint{} · {}", "History", folded, if folded == 1 { "" } else { "s" }, folds, if folds == 1 { "" } else { "s" }, summary.trim_start_matches(" · ")));
     } else {
-        lines.push(format!("{:<10}no folds yet", "History"));
+        lines.push(format!("{:<10}nothing summarized yet", "History"));
     }
     if let Some(cost) = ledger.last_request_cost_usd {
         lines.push(String::new());
@@ -556,7 +556,7 @@ async fn run_context(parsed: &ParsedArgs, env: &BTreeMap<String, String>, force:
         let rt = runtime.lock().await;
         println!("Session {} · {}", rt.id, rt.meta.title);
         print!("{}", format_ledger(&ledger));
-        if force && !ledger.compacted { println!("Nothing could be folded yet (need at least foldMinMessages + 1 raw messages)."); }
+        if force && !ledger.compacted { println!("Nothing to compact yet (recent context is already within the keep window)."); }
     }
     host.shutdown().await;
     Ok(0)

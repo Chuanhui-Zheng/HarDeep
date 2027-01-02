@@ -34,7 +34,7 @@ not enough to turn it off. DeepSeek chat bodies now include an explicit
 `thinking: {"type": "enabled"}` or `{"type": "disabled"}` field when the model
 supports the toggle, and `reasoning_effort` is sent only when thinking is on.
 
-Fold summaries, meta-chronicle consolidation and the summarizer client use the
+Rolling checkpoint summaries and the summarizer client use the
 same model with `thinking: {"type": "disabled"}`. Roles listed in
 `subagents.nonThinkingRoles` (default: `explorer`, `reviewer`) also route to
 thinking-disabled subagent sessions when the model supports it. No legacy model

@@ -4,7 +4,7 @@ use hardeep::core::*;
 use hardeep::provider::*;
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 fn info() -> ModelInfo {
@@ -207,31 +207,57 @@ async fn cold_warm_and_critical_compaction() {
     assert!(hot_res.ledger.compacted);
 }
 
+struct CapturingSummarizer { prompts: Arc<Mutex<Vec<String>>>, text: String }
+#[async_trait]
+impl Summarizer for CapturingSummarizer {
+    async fn summarize(&self, _system: &str, user: &str, _max_tokens: usize, _scope: &str, _model: &str) -> std::result::Result<String, String> {
+        self.prompts.lock().unwrap().push(user.to_string());
+        Ok(self.text.clone())
+    }
+}
+
 #[tokio::test]
-async fn pressure_fold_and_append_only_chronicles() {
+async fn pressure_fold_keeps_recent_tail_and_rolls_one_checkpoint() {
     let dir = TempDir::new().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let summarizer: Arc<dyn Summarizer> = Arc::new(CountingSummarizer { calls: calls.clone(), text: "Objective: fold old failure investigations. Decisions: keep the latest turn.".into(), fail: false });
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let summarizer: Arc<dyn Summarizer> = Arc::new(CapturingSummarizer { prompts: prompts.clone(), text: "## Objective\n- fold old failure investigations".into() });
     let mut engine = ContextEngine::new(info(), test_cfg(|_| {}), None, Some(summarizer.clone()), EvidenceStore::new(Some(dir.path().to_path_buf())), None);
     let messages = conversation(8);
+    let before = engine.build_provider_messages("SYSTEM SPINE", &messages, &[]);
     let result = engine.prepare("SYSTEM SPINE", &messages, &[], Some(&LastUsageInfo { input_tokens: 2000, cache_hit_rate: 0.1 }), false).await.unwrap();
     assert!(result.ledger.compacted);
     assert!(engine.state.fold_end > 0);
     assert_ne!(messages[engine.state.fold_end].role, "tool");
-    assert!(result.ledger.ratio < 0.5, "ratio after fold {}", result.ledger.ratio);
+    assert!(result.ledger.ratio < before.ledger.ratio * 0.6, "compaction must aggressively shrink: {} -> {}", before.ledger.ratio, result.ledger.ratio);
+    assert!(result.ledger.tail_tokens <= 550, "recent tail capped near keep budget, got {}", result.ledger.tail_tokens);
+    assert_eq!(engine.state.folds.len(), 1, "one rolling checkpoint");
+    assert_eq!(result.ledger.counts.folds, 1);
     assert_eq!(result.messages[0].role, "system");
     assert!(result.messages[1].text().starts_with("[chronicle fold_"));
     assert_eq!(result.messages.iter().filter(|m| m.role == "user" && m.text().starts_with("[chronicle")).count(), 1);
     assert_eq!(result.messages[2].role, messages[engine.state.fold_end].role);
-    // append-only prefix across second compaction
-    let folds_after = engine.state.folds.len();
-    let prefix_before: Vec<String> = result.messages[..1 + folds_after].iter().map(|m| serde_json::to_string(m).unwrap()).collect();
+    let first_end = engine.state.fold_end;
+    // Repeating manual compact with the recent tail already under budget is a no-op.
+    let repeat = engine.prepare("SYSTEM SPINE", &messages, &[], None, true).await.unwrap();
+    assert!(!repeat.ledger.compacted, "nothing to compact once the tail fits");
+    assert_eq!(engine.state.folds.len(), 1);
+    assert_eq!(engine.state.fold_end, first_end);
+    // New history triggers another compaction: the single checkpoint is rewritten
+    // from the existing checkpoint rather than appended as another fold.
     let mut more = messages.clone(); more.extend(conversation(8));
     let second = engine.prepare("SYSTEM SPINE", &more, &[], Some(&LastUsageInfo { input_tokens: 4000, cache_hit_rate: 0.15 }), false).await.unwrap();
     assert!(second.ledger.compacted);
-    assert!(engine.state.folds.len() > folds_after);
-    let prefix_after: Vec<String> = second.messages[..1 + folds_after].iter().map(|m| serde_json::to_string(m).unwrap()).collect();
-    assert_eq!(prefix_after, prefix_before);
+    assert_eq!(engine.state.folds.len(), 1);
+    assert!(engine.state.fold_end > first_end);
+    assert_eq!(engine.state.folds[0].from, 0);
+    assert_eq!(engine.state.folds[0].to, engine.state.fold_end);
+    assert_eq!(second.messages.iter().filter(|m| m.role == "user" && m.text().starts_with("[chronicle")).count(), 1);
+    assert_eq!(second.ledger.counts.folds, 1);
+    // The update prompt carried the previous checkpoint into the summary call.
+    let captured = prompts.lock().unwrap();
+    assert_eq!(captured.len(), 2, "one summary call per compaction");
+    assert!(!captured[0].contains("<existing_checkpoint>"));
+    assert!(captured[1].contains("<existing_checkpoint>") && captured[1].contains("fold old failure investigations"), "update prompt missing previous checkpoint: {}", captured[1]);
 }
 
 #[tokio::test]
@@ -430,4 +456,31 @@ fn online_token_calibration_rescales_estimates_from_real_usage() {
     let old: ContextState = serde_json::from_value(json!({"version": 1})).unwrap();
     assert_eq!(old.token_scale, 1.0);
     assert_eq!(old.token_scale_samples, 0);
+}
+
+#[tokio::test]
+async fn manual_compact_on_large_window_keeps_only_small_recent_tail() {
+    let mut large = info();
+    large.context_window = 1_000_000;
+    large.max_output = 200_000; // reserve clamps to 20% => 800k usable
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let summarizer: Arc<dyn Summarizer> = Arc::new(CapturingSummarizer { prompts: prompts.clone(), text: "## Objective\n- compact a long session".into() });
+    let mut engine = ContextEngine::new(large, test_cfg(|c| { c.compact_at = 0.68; c.critical_at = 0.86; c.fold_min_messages = 4; }), None, Some(summarizer), EvidenceStore::new(None), None);
+    let messages = conversation(140);
+    let before = engine.build_provider_messages("SYS", &messages, &[]);
+    assert!(before.ledger.ratio < 0.68, "test input should be well below the auto threshold: {}", before.ledger.ratio);
+    assert!(before.ledger.tail_tokens > 30_000, "test input tail: {}", before.ledger.tail_tokens);
+    let after = engine.prepare("SYS", &messages, &[], None, true).await.unwrap();
+    assert!(after.ledger.compacted, "manual compact must run below the auto threshold");
+    assert!(after.ledger.tail_tokens <= 15_000, "manual compact keeps the recent tail near the 15k cap, got {}", after.ledger.tail_tokens);
+    assert!(after.ledger.used_tokens * 2 < before.ledger.used_tokens, "manual compact must aggressively shrink: {} -> {}", before.ledger.used_tokens, after.ledger.used_tokens);
+    assert_eq!(engine.state.folds.len(), 1, "one rolling checkpoint");
+    let tail = &after.ledger;
+    assert!(tail.saved_tokens > before.ledger.saved_tokens);
+    // Running compact again immediately must not add folds or call the model.
+    let calls = prompts.lock().unwrap().len();
+    let again = engine.prepare("SYS", &messages, &[], None, true).await.unwrap();
+    assert!(!again.ledger.compacted);
+    assert_eq!(prompts.lock().unwrap().len(), calls);
+    assert_eq!(engine.state.folds.len(), 1);
 }

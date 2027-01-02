@@ -9,7 +9,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-pub const FOLD_SYSTEM_PROMPT: &str = "You are HarDeep's chronicle compressor. Condense the supplied transcript segment into a dense, factual handoff that another instance of you will rely on after the original messages are folded away.\n\nRules:\n- Preserve the user's objective, explicit constraints, decisions, file paths, symbols, commands, test names, error messages, numeric results, and unresolved questions.\n- Attribute outcomes accurately: never claim a test passed or a file changed unless the transcript shows it.\n- Prefer short bullets under these headings: Objective, Decisions, Changes, Evidence, Open threads. Omit empty headings.\n- Do not add advice, greetings, or meta-commentary. Do not invent missing details.\n- Write at most 220 words. Use the same language as the user's latest request when practical, but keep code identifiers and paths verbatim.";
+pub const OPENCODE_KEEP_RECENT_TOKENS: usize = 15_000;
+pub const FOLD_SYSTEM_PROMPT: &str = "You are HarDeep's context compaction assistant. Maintain one concise checkpoint summary that lets another agent resume the work without losing critical state.\n\nUse this Markdown template (omit sections that are not applicable):\n\n## Objective\n- [one or two brief sentences describing what the user is trying to accomplish]\n\n## Requirements\n- [constraints, preferences, requirements and scope boundaries stated by the user, or \"(none)\"]\n\n## Decisions\n- [decisions already made and why, or \"(none)\"]\n\n## Work State\n### Completed\n- [goals that have been completed; otherwise \"(none)\"]\n\n### Active\n- [goals currently being worked on; otherwise \"(none)\"]\n\n### Blocked\n- [anything blocking progress, and why; otherwise \"(none)\"]\n\n## Next Move\n1. [ordered list of next actions, or \"(none)\"]\n\n## Relevant Files\n- `[file or directory path]`: [brief reason it matters] (at most 15, most important first)\n\n## Important Context\n- [facts the next agent cannot continue without, or \"(none)\"]\n\nRules:\n- Keep every section concise: terse single-line bullets, not prose paragraphs or nested lists.\n- Preserve exact file paths, symbols, commands, error strings, URLs and identifiers.\n- Carry forward only user questions or requests that remain unanswered or require further action; newer history takes precedence over the existing checkpoint when it contradicts or resolves older facts.\n- Reconcile Work State and Next Move as work progresses.\n- Do not mention the summary process or that context was compacted.\n- Do not continue the task or call tools.\n- Return only the Markdown summary, with no preamble or commentary.\n- Respond in the same language as the conversation when practical, keeping code identifiers and paths verbatim.";
 
 // ── tokens ──────────────────────────────────────────────────────────────
 pub fn estimate_tokens_value(v: &Value) -> usize {
@@ -249,8 +250,19 @@ pub fn serialize_for_fold(messages: &[Message], max_chars: usize) -> (String, bo
     (sections.join("\n\n"), truncated)
 }
 pub fn build_fold_prompt(messages: &[Message], max_chars: usize) -> (String, String, bool) {
+    build_fold_update_prompt(messages, None, max_chars)
+}
+pub fn build_fold_update_prompt(messages: &[Message], previous: Option<&str>, max_chars: usize) -> (String, String, bool) {
     let (text, truncated) = serialize_for_fold(messages, max_chars);
-    let user = format!("Compress the following transcript segment. It will replace messages 0..{} in the active context.{} Some tail content was omitted for budget; summarize what is present.\n\n<transcript>\n{text}\n</transcript>", messages.len().saturating_sub(1), if truncated { "" } else { "" });
+    let budget_note = if truncated { "\nSome older content was trimmed for budget; summarize what is present." } else { "" };
+    let user = match previous {
+        Some(prev) if !prev.trim().is_empty() => format!(
+            "Update the existing checkpoint with the new transcript segment. Newer history always takes precedence over the existing checkpoint: preserve older facts unless the new history clearly contradicts, supersedes, resolves or makes them stale, and reconcile Work State and Next Move. Return only the updated Markdown summary.{budget_note}\n\n<existing_checkpoint>\n{prev}\n</existing_checkpoint>\n\n<new_transcript>\n{text}\n</new_transcript>"
+        ),
+        _ => format!(
+            "Summarize the following transcript segment into one structured checkpoint that another agent can use to resume the work. Return only the Markdown summary.{budget_note}\n\n<transcript>\n{text}\n</transcript>"
+        ),
+    };
     (FOLD_SYSTEM_PROMPT.into(), user, truncated)
 }
 pub fn extractive_fold(messages: &[Message], max_chars: usize) -> String {
@@ -618,6 +630,12 @@ impl ContextEngine {
         let from_budget = ((self.budget.usable as f64) * 0.32 * 3.1).floor() as usize;
         (self.opts.fold_max_chars.min(from_budget)).max(3000)
     }
+    /// Recent tail kept verbatim beside the rolling checkpoint (OpenCode-style):
+    /// min(usable input * preserveRecentRatio, 15k tokens).
+    fn recent_tail_budget(&self) -> usize {
+        let useable = self.budget.usable.max(1) as f64;
+        ((useable * self.opts.preserve_recent_ratio).floor() as usize).min(OPENCODE_KEEP_RECENT_TOKENS)
+    }
     async fn call_summary(&mut self, key: &str, system: &str, user: &str, fallback: &[Message], max_chars: usize, signal_aborted: Option<&std::sync::atomic::AtomicBool>) -> std::result::Result<(String, bool, String, Option<String>), String> {
         if let Some(cache) = &self.summary_cache {
             if let Some(v) = cache.get(key) {
@@ -665,40 +683,43 @@ impl ContextEngine {
         self.state.consolidation_count += 1;
         Ok(true)
     }
-    async fn fold_once(&mut self, system: &str, messages: &[Message], tools: &[Value], force: bool) -> std::result::Result<Option<Fold>, String> {
+    async fn fold_once(&mut self, _system: &str, messages: &[Message], tools: &[Value], force: bool) -> std::result::Result<Option<Fold>, String> {
         let n = messages.len();
         let start = self.state.fold_end;
         let available = n.saturating_sub(start);
         let configured_min = self.opts.fold_min_messages.max(2);
         let min_messages = if force && available >= 3 && available <= configured_min { 2usize.max(available - 1) } else { configured_min };
         if available < min_messages + 1 { return Ok(None); }
-        let assembled = self.build_provider_messages(system, messages, tools);
-        let ledger = assembled.ledger;
-        let usable = ledger.usable as usize;
-        let target_ratio = if force { self.opts.target.min((ledger.ratio * 0.62).max(0.18)) } else { self.opts.target };
-        let estimated_fold_tokens = (self.opts.summary_max_tokens.min(560)) + 40;
-        let fixed = ledger.system_tokens + ledger.tool_tokens + ledger.fold_tokens;
-        let tail_budget = ((usable as f64 * target_ratio) as usize).saturating_sub(fixed + estimated_fold_tokens + 64);
-        // tail token index for raw messages starting at fold_end, after transform (note: use messages directly estimate; original transforms tail too)
+        // OpenCode-style compaction: summarize everything older than the recent
+        // tail budget, keeping that tail verbatim beside a single rolling checkpoint.
+        let tail_budget = self.recent_tail_budget();
         let transform = self.transform_tail(messages, start, !tools.is_empty());
         let tail_tokens: Vec<usize> = transform.entries.iter().map(|e| e.tokens).collect();
         if tail_tokens.len() != available { return Ok(None); }
+        let total_tail: usize = tail_tokens.iter().sum();
+        if total_tail <= tail_budget { return Ok(None); }
         let Some(cut) = choose_fold_cut(messages, start, &tail_tokens, tail_budget, min_messages) else { return Ok(None); };
         let folded_wire_tokens: usize = tail_tokens[..cut - start].iter().sum();
         if folded_wire_tokens < 100 && !force { return Ok(None); }
         let summary_entries: Vec<Message> = transform.entries.iter().filter(|e| e.raw_index >= start && e.raw_index < cut).map(|e| e.message.clone()).collect();
         if summary_entries.len() < min_messages { return Ok(None); }
         let source_chars: usize = summary_entries.iter().map(|m| if let Some(s) = m.content.as_str() { s.chars().count() } else { 0 }).sum();
-        let (sys, user, _trunc) = build_fold_prompt(&summary_entries, self.max_summary_input_chars());
+        let previous: Option<String> = if self.state.folds.is_empty() { None } else {
+            Some(self.state.folds.iter().map(|f| f.summary.clone()).collect::<Vec<_>>().join("\n\n"))
+        };
+        let previous_ids: Option<Vec<String>> = if self.state.folds.is_empty() { None } else { Some(self.state.folds.iter().map(|f| f.id.clone()).collect()) };
+        let (sys, user, _trunc) = build_fold_update_prompt(&summary_entries, previous.as_deref(), self.max_summary_input_chars());
         let key = make_summary_cache_key(&self.summary_model, &user, SUMMARY_PROMPT_VERSION, "fold");
         let max_chars = ((self.opts.summary_max_tokens as f64) * 3.6).floor() as usize;
         let (text, cache_hit, mode, reason) = match self.call_summary(&key, &sys, &user, &summary_entries, max_chars.max(800), None).await { Ok(v) => v, Err(e) => return Err(e) };
         let fold = Fold {
             id: format!("fold_{:02}_{}", self.state.compaction_count + 1, short_hash(format!("{start}:{cut}:{text}"), 6)),
-            kind: "fold".into(), from: start, to: cut, summary: text.clone(), covers: None, cache_hit, mode, created_at: now_iso(),
-            source_messages: cut - start, source_chars, model: Some(self.summary_model.clone()), reason: reason.or_else(|| if force { Some("manual".into()) } else { None }),
+            kind: "fold".into(), from: 0, to: cut, summary: text.clone(), covers: previous_ids, cache_hit, mode, created_at: now_iso(),
+            source_messages: cut, source_chars, model: Some(self.summary_model.clone()), reason: reason.or_else(|| if force { Some("manual".into()) } else { None }),
         };
-        self.state.folds.push(fold.clone());
+        // One rolling checkpoint: each compaction updates the previous summary
+        // instead of appending more chronicles, so summary tokens stay bounded.
+        self.state.folds = vec![fold.clone()];
         self.state.fold_end = cut;
         self.state.compaction_count += 1;
         self.state.last_compaction_at = Some(fold.created_at.clone());

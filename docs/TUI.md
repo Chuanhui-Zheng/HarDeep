@@ -30,7 +30,9 @@ Main screen (full-width, no sidebar):
   two lines, truncated runs show only the blue truncation line with the bash metadata
   four spaces after it (`… +N lines    [exit 0 · …]`) and hide the raw tail until
   expanded, read/search headers stay single-line, errors keep the last 4 lines, and
-  write/edit diffs and test lines are colored red/green/amber. Click a card to
+  write/edit diffs and test lines are colored red/green/amber. Every tool card or
+  group is followed by one blank line before the next item. Fetch cards omit the
+  duplicate body URL line when it equals the header target. Click a card to
   expand/collapse it; expanded output caps at 240 lines. Consecutive short
   non-mutating bash commands collapse into `Ran N shell commands`; mutating commands (`rm`, `cp`,
   `git push`, redirects, `npm install`, `make`, etc.) always stay real cards. Consecutive

@@ -10,7 +10,7 @@ installer/launcher for the native binary.
 | --- | --- | --- |
 | Core | `src/core.rs` | paths, config/auth/trust, model metadata, glob, errors, utilities. No implicit provider. |
 | Provider | `src/provider.rs` | protocol conversion, transport/retry/SSE, usage normalization, content-addressed summary cache, auto-detection, OpenCode session-affinity header. |
-| Context | `src/context.rs` | Context Tide: reasoning burn, duplicate collapse, evidence capsules/vault, warm-prefix hold, append-only chronicle folds, summary cache/fallback, token estimation. |
+| Context | `src/context.rs` | Context Tide: reasoning burn, duplicate collapse, evidence capsules/vault, warm-prefix hold, rolling checkpoint compaction with a recent verbatim tail, summary cache/fallback, token estimation. |
 | Tools | `src/tools.rs` | workspace file tools, shell tasks, evidence/plans/memory/web/skills/agents/workflows, multimodal `read_image`, OCR, MCP resource bridge, permissions, sandbox, registry. |
 | Runtime | `src/runtime.rs`, `src/host.rs` | host, session runtime turn loop, JSONL session store, checkpoint vault/rewind, approvals, goals, memory, skills, workflows, summary cache. |
 | MCP | `src/mcp.rs` | stdio newline JSON-RPC and streamable HTTP MCP manager, tool/resource/prompt discovery and calls. |

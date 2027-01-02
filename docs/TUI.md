@@ -26,11 +26,12 @@ Main screen (full-width, no sidebar):
   there is no separate stats box below the reply.
 - **Tool cards (Tianshu-style):** compact cards show a status glyph and family-colored verb
   (`✓ Run  cargo test · done 1.4s`, `✓ Read  src/context.rs · done 3ms`, `✗ Patch … · failed`),
-  with `⎿` output rails. Output is compact by default (run tails 2 lines, read/search headers,
-  errors keep the last 4 lines, write/edit diffs and test lines are colored red/green/amber).
-  Bash `[exit … · sandbox …]` metadata sits four spaces after the blue truncation
-  marker (`… +N lines    [exit 0 · …]`) or after the last line for short runs, so the
-  output tail stays visible. Click a card to expand/collapse it; expanded output caps at 240 lines. Consecutive short
+  with `⎿` output rails. Output is compact by default: short run commands show up to
+  two lines, truncated runs show only the blue truncation line with the bash metadata
+  four spaces after it (`… +N lines    [exit 0 · …]`) and hide the raw tail until
+  expanded, read/search headers stay single-line, errors keep the last 4 lines, and
+  write/edit diffs and test lines are colored red/green/amber. Click a card to
+  expand/collapse it; expanded output caps at 240 lines. Consecutive short
   non-mutating bash commands collapse into `Ran N shell commands`; mutating commands (`rm`, `cp`,
   `git push`, redirects, `npm install`, `make`, etc.) always stay real cards. Consecutive
   read/search/list calls collapse into `Searched N patterns · Read N files · Listed N dirs`.
@@ -61,7 +62,11 @@ Main screen (full-width, no sidebar):
 
 Popups (slash commands) open above the composer; overlays such as `/provider`,
 `/model`, sessions, context, memory, goals, rewind, tasks, agents, workflows, MCP
-and extensions remain modal panels with shadows over the transcript.
+and extensions remain modal panels with shadows over the transcript. The
+`/context` and `/compact` Context Tide panel is a concise summary with a colored
+usage bar, window/reserve, raw-to-outbound savings, prompt breakdown, fold count
+and cost/cache savings; internal tier, waterfall, calibration, hash and per-fold
+diagnostics remain in `hardeep context --json`.
 
 ## Palette
 

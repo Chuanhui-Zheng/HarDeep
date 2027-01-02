@@ -438,6 +438,28 @@ fn wrap_popup_lines(lines: &[String], width: usize) -> Vec<String> {
     if out.is_empty() { out.push(String::new()); }
     out
 }
+fn wrap_context_lines(lines: &[String], width: usize) -> Vec<String> {
+    let width = width.max(4);
+    let mut out = Vec::new();
+    for raw in lines {
+        for sub in raw.split('\n') {
+            if sub.trim().is_empty() { out.push(String::new()); continue; }
+            let mut cur = String::new(); let mut cw = 0usize;
+            for ch in sub.chars() {
+                let w = char_width(ch);
+                if w == 0 { cur.push(ch); continue; }
+                if cw + w > width && !cur.is_empty() { out.push(cur.trim_end().to_string()); cur.clear(); cw = 0; }
+                cur.push(ch); cw += w;
+            }
+            if !cur.is_empty() { out.push(cur.trim_end().to_string()); }
+        }
+    }
+    if out.is_empty() { out.push(String::new()); }
+    out
+}
+fn overlay_wrapped_lines(title: &str, lines: &[String], width: usize) -> Vec<String> {
+    if title.starts_with("CONTEXT TIDE") { wrap_context_lines(lines, width) } else { wrap_popup_lines(lines, width) }
+}
 fn popup_text_width(cols: usize, max_box_w: usize) -> usize {
     let w = (cols.saturating_sub(6)).min(max_box_w).max(48);
     w.saturating_sub(4)
@@ -458,6 +480,33 @@ fn write_popup_footer(screen: &mut Screen, x: usize, bottom_y: usize, text: &str
     for (i, line) in wrapped.iter().enumerate() {
         if start + i >= screen.height { break; }
         screen.write(x, start + i, line, style.clone(), width);
+    }
+}
+fn write_context_overlay_line(screen: &mut Screen, x: usize, y: usize, line: &str, t: &Theme, cw: usize) {
+    if line.is_empty() { return; }
+    if line.starts_with('✓') {
+        screen.write(x, y, line, Style::new().fg(&t.green).bg(&t.overlay_bg).bold(), cw);
+        return;
+    }
+    let label: String = line.chars().take(10).collect();
+    if !["Context", "Window", "Saved", "Prompt", "History", "Cost"].iter().any(|l| label.starts_with(l)) {
+        screen.write(x, y, line, Style::new().fg(&t.text).bg(&t.overlay_bg), cw);
+        return;
+    }
+    let mut cx = screen.write(x, y, &label, Style::new().fg(&t.accent).bg(&t.overlay_bg).bold(), cw);
+    let rest: String = line.chars().skip(10).collect();
+    let pct = line.split('%').next().and_then(|s| s.split_whitespace().last()).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+    let bar_color = if pct >= 86.0 { &t.red } else if pct >= 68.0 { &t.amber } else { &t.accent };
+    for ch in rest.chars() {
+        if cx >= x + cw { break; }
+        let style = match ch {
+            '█' => Style::new().fg(bar_color).bg(&t.overlay_bg).bold(),
+            '░' => Style::new().fg(&t.ctx_bar_empty).bg(&t.overlay_bg),
+            '[' | ']' => Style::new().fg(bar_color).bg(&t.overlay_bg).bold(),
+            '·' | '→' => Style::new().fg(&t.faint).bg(&t.overlay_bg),
+            _ => Style::new().fg(&t.text).bg(&t.overlay_bg),
+        };
+        cx = screen.write(cx, y, &ch.to_string(), style, (x + cw).saturating_sub(cx));
     }
 }
 fn popup_text_rows(rows: usize) -> usize {
@@ -1262,8 +1311,8 @@ impl TuiApp {
             self.force_redraw = true; return;
         }
         let cols = self.cols; let rows = self.rows;
-        if let Some(Overlay::Text { lines, scroll, .. }) = &mut self.overlay {
-            let wrapped = wrap_popup_lines(lines, popup_text_width(cols, 100));
+        if let Some(Overlay::Text { title, lines, scroll }) = &mut self.overlay {
+            let wrapped = overlay_wrapped_lines(title, lines, popup_text_width(cols, 100));
             let max = wrapped.len().saturating_sub(popup_text_rows(rows));
             if delta > 0 { *scroll = scroll.saturating_sub(delta as usize); } else { *scroll = (*scroll + (-delta) as usize).min(max); }
             self.force_redraw = true; return;
@@ -1700,7 +1749,7 @@ impl TuiApp {
             }
             Overlay::Text { title, lines, mut scroll } => {
                 if matches!(key.name.as_str(), "escape" | "enter") { self.overlay = None; return Ok(()); }
-                let wrapped = wrap_popup_lines(&lines, popup_text_width(self.cols, 100));
+                let wrapped = overlay_wrapped_lines(&title, &lines, popup_text_width(self.cols, 100));
                 let max = wrapped.len().saturating_sub(popup_text_rows(self.rows));
                 match key.name.as_str() {
                     "up" => scroll = scroll.saturating_sub(1),
@@ -1793,7 +1842,7 @@ impl TuiApp {
                             if let Some(Overlay::Text { title, lines, scroll }) = &mut self.overlay {
                                 *title = "CONTEXT TIDE · COMPACTED ✓".into();
                                 lines.insert(0, String::new());
-                                lines.insert(0, "✓ Compact — session history compacted successfully; chronicle folds are saved.".into());
+                                lines.insert(0, "✓ History compacted · chronicle folds saved".into());
                                 *scroll = 0;
                             }
                         }
@@ -2740,10 +2789,14 @@ impl TuiApp {
                 screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
                 screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(&format!(" {title} ")), Style::new().fg(&t.accent).bg(&t.overlay_bg).bold());
                 let cx = x + 2; let cw = w.saturating_sub(4); let rows = h.saturating_sub(4);
-                let wrapped = wrap_popup_lines(lines, cw);
+                let wrapped = overlay_wrapped_lines(title, lines, cw);
                 let max_scroll = wrapped.len().saturating_sub(rows);
                 let sc = (*scroll).min(max_scroll);
-                for (i, line) in wrapped.iter().skip(sc).take(rows).enumerate() { screen.write(cx, y + 2 + i, line, Style::new().fg(&t.text).bg(&t.overlay_bg), cw); }
+                let context_view = title.starts_with("CONTEXT TIDE");
+                for (i, line) in wrapped.iter().skip(sc).take(rows).enumerate() {
+                    if context_view { write_context_overlay_line(screen, cx, y + 2 + i, line, &t, cw); }
+                    else { screen.write(cx, y + 2 + i, line, Style::new().fg(&t.text).bg(&t.overlay_bg), cw); }
+                }
                 let footer = if max_scroll > 0 { format!("↑↓ scroll · {}/{} · Esc close", sc + 1, max_scroll + 1) } else { "↑↓ scroll · Esc close".into() };
                 write_popup_footer(screen, cx, y + h - 2, &footer, Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
             }
@@ -3239,20 +3292,20 @@ fn render_tool_card(name: &str, args_summary: &str, output: &str, status: &str, 
         ToolFamily::Run => {
             let max = 2usize;
             let omitted = body.len().saturating_sub(max);
-            let mut first = true;
             if omitted > 0 {
-                lines.push(tool_truncation_line(omitted, meta.as_deref(), first, t));
-                first = false;
-            }
-            if body.is_empty() {
-                if let Some(meta) = &meta { lines.push(tool_body_line(first, meta.clone(), Style::new().fg(&t.muted), t)); }
+                // Collapsed Run cards keep only the truncation line and metadata;
+                // the raw tail stays hidden until the card is expanded.
+                lines.push(tool_truncation_line(omitted, meta.as_deref(), true, t));
                 return lines;
             }
-            for (idx, line) in body[omitted..].iter().enumerate() {
-                let mut tl = tool_body_line(first, truncate_width(line, text_width), tool_output_style(line, false, t), t);
-                if omitted == 0 && idx + 1 == body.len() { append_tool_meta(&mut tl, meta.as_deref(), t); }
+            if body.is_empty() {
+                if let Some(meta) = &meta { lines.push(tool_body_line(true, meta.clone(), Style::new().fg(&t.muted), t)); }
+                return lines;
+            }
+            for (idx, line) in body.iter().enumerate() {
+                let mut tl = tool_body_line(idx == 0, truncate_width(line, text_width), tool_output_style(line, false, t), t);
+                if idx + 1 == body.len() { append_tool_meta(&mut tl, meta.as_deref(), t); }
                 lines.push(tl);
-                first = false;
             }
             lines
         }

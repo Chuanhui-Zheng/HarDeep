@@ -1,5 +1,5 @@
 use hardeep::commands::TuiLaunchOptions;
-use hardeep::context::{Ledger, LedgerThresholds};
+use hardeep::context::{FoldInfo, Ledger, LedgerCounts, LedgerThresholds};
 use hardeep::core::*;
 use hardeep::host::*;
 use hardeep::tools::{ApprovalDecision, ApprovalRequest};
@@ -1015,11 +1015,53 @@ async fn bash_exit_meta_follows_the_truncation_line_with_four_spaces() {
     let lines = app.snapshot(108, 32);
     let trunc = lines.iter().find(|l| l.contains("… +8 lines")).unwrap_or_else(|| panic!("truncation line missing:\n{}", lines.join("\n")));
     assert!(trunc.contains("… +8 lines    [exit 0 · 43ms · sandbox seatbelt · network off]"), "exit meta must follow the truncation line after four spaces: {trunc:?}");
-    assert!(lines.iter().any(|l| l.contains("line-9")) && lines.iter().any(|l| l.contains("line-10")), "real output tail must stay visible:\n{}", lines.join("\n"));
-    assert!(!lines.iter().any(|l| l.trim() == "[exit 0 · 43ms · sandbox seatbelt · network off]"), "exit meta must not remain as a separate line:\n{}", lines.join("\n"));
+    let collapsed = lines.join("\n");
+    assert!(!collapsed.contains("line-9") && !collapsed.contains("line-10"), "collapsed Run cards must hide the raw output tail:\n{collapsed}");
+    assert!(!lines.iter().any(|l| l.trim() == "[exit 0 · 43ms · sandbox seatbelt · network off]"), "exit meta must not remain as a separate line:\n{collapsed}");
+    if let Some(Block::Tool { expanded, .. }) = app.transcript.first_mut() { *expanded = true; }
+    let expanded = app.snapshot(108, 32).join("\n");
+    assert!(expanded.contains("line-9") && expanded.contains("line-10"), "expanded Run card must reveal the full output:\n{expanded}");
     // Short runs keep the footer on the last output line with the same four-space gap.
     app.transcript = vec![Block::Tool { id: "b2".into(), name: "bash".into(), args_summary: "$ echo hi".into(), output: "hi\n\n[exit 0 · 43ms · sandbox seatbelt · network off]".into(), status: "done".into(), duration_ms: Some(43), started_at: 0, expanded: false }];
     let short = app.snapshot(108, 32).join("\n");
     assert!(short.contains("⎿  hi    [exit 0 · 43ms · sandbox seatbelt · network off]"), "short run footer should follow its output after four spaces:\n{short}");
+    host.shutdown().await;
+}
+
+
+#[tokio::test]
+async fn context_overlay_is_a_concise_summary_without_debug_counters() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
+    app.now_ms_override = Some(0);
+    app.ledger = Some(Ledger {
+        window: 1_000_000, usable: 800_000, reserve: 200_000,
+        system_tokens: 696, tool_tokens: 2_050, fold_tokens: 1_460, tail_tokens: 147_000,
+        raw_used_tokens: 350_000, used_tokens: 151_000, saved_tokens: 199_000,
+        ratio: 151_000.0 / 800_000.0,
+        thresholds: LedgerThresholds { compact_at: 0.68, critical_at: 0.86, target: 0.32, defer_growth: 0.08, cache_aware: true },
+        counts: LedgerCounts { folds: 2, folded_messages: 150, ..Default::default() },
+        folds: vec![
+            FoldInfo { id: "fold_01_1480d2".into(), kind: "fold".into(), from: 0, to: 144, cache_hit: false, mode: "summary".into(), tokens: 830 },
+            FoldInfo { id: "fold_02_b033fa".into(), kind: "fold".into(), from: 145, to: 149, cache_hit: false, mode: "summary".into(), tokens: 545 },
+        ],
+        last_request_cost_usd: Some(0.001657), last_cache_saved_usd: Some(0.028864), pricing_period: Some("off-peak".into()),
+        compacted: true, deferred: false,
+        fold_breakeven_hit: Some(0.05), token_scale: Some(1.064), token_scale_samples: Some(203),
+        outbound_reasoning_tokens: 62_900, reasoning_ratio: 0.415,
+        prefix_hash: Some("7141e5790b3f9b009317eaab".into()), stable_prefix_hash: Some("e56ee76e39b69b009317eaab".into()),
+        summary: Some(Default::default()),
+        ..Default::default()
+    });
+    app.open_context_overlay().await;
+    let snap = app.snapshot(108, 32).join("\n");
+    for needle in ["CONTEXT TIDE", "Context   [", "18.9% · 151k / 800k usable", "Window", "fold at 68.0%", "Saved", "350k → 151k · 199k saved (56.9%)",
+        "Prompt", "system 696 · tools 2.05k · history 1.46k · recent 147k", "History", "2 folds · 150 messages folded · 1.46k summary",
+        "Cost", "$0.001657 (off-peak) · cache saved $0.028864"] {
+        assert!(snap.contains(needle), "concise context overlay missing {needle:?}:\n{snap}");
+    }
+    for removed in ["tiers this request", "waterfall:", "compaction ran before this request", "chronicle fold_01_1480d2", "raw 1-145",
+        "summary work:", "token calibration:", "reasoning replay:", "warm-hold break-even", "stable prefix hash:", "request hash:"] {
+        assert!(!snap.contains(removed), "context overlay must hide debug detail {removed:?}:\n{snap}");
+    }
     host.shutdown().await;
 }

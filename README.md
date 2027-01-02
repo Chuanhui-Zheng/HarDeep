@@ -93,7 +93,7 @@ Add connections with `/provider` in the TUI, onboarding, or `hardeep config`; `h
 
 **Extended (9):** `list_dir`, `memory_read`, `memory_write`, `web_fetch`, `skill_read`, `workflow_run`, `agent`, `read_image`, `ocr_document`
 
-The TUI transcript uses compact Tianshu-style tool cards: `✓ Run  cargo test · 完成 1.4s` headers with `⎿` output bodies, family-colored verbs, colored diff/error lines, collapsed bash and read/search groups (`Ran 3 shell commands`, `Searched 2 patterns · Read 2 files`), clickable or `Ctrl+O` expansion, and a dedicated thinking review (`✶ HAR · 已推理 · … · Ctrl+T 回看`) opened with `Ctrl+T`, `/thinking`, or a click. `Ctrl+Y` cycles the palette.
+The TUI transcript uses compact Tianshu-style tool cards: `✓ Run  cargo test · done 1.4s` headers with `⎿` output bodies, family-colored verbs, colored diff/error lines, collapsed bash and read/search groups (`Ran 3 shell commands`, `Searched 2 patterns · Read 2 files`), and clickable or `Ctrl+O` expansion (the `Ctrl+O Expand` hint sits beside the mode in the status bar). Thinking summaries (`✶ HAR · Thought · … · Ctrl+T expand`) expand and collapse inline when clicked or toggled with `Ctrl+T` / `/thinking`. `Ctrl+Y` cycles the palette.
 
 `web_fetch` (v0.7.4) follows Pi's web-access approach: browser-style request headers, per-hop SSRF checks on same-site redirects, bounded retries with capped `Retry-After`, readable Markdown with absolute links, a 15-minute bounded cache, Jina Reader fallback for blocked or JavaScript-heavy pages, and explicit human-verification detection without attempting to bypass CAPTCHA/anti-bot checks. See `docs/WEB-FETCH.md`.
 

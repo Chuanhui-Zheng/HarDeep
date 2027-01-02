@@ -21,24 +21,25 @@ Main screen (full-width, no sidebar):
   route (provider/model · effort · mode), workspace, tips and key hints. The
   block sits slightly lower than the old top-centre placement.
 - **Transcript:** user messages are left-aligned with a blue `▌` bar on the left aligned with the
-  `YOU` header; AI replies also stay left-aligned (`● HAR`, `✶ HAR · 已推理`, markdown text).
+  `YOU` header; AI replies also stay left-aligned (`● HAR`, `✶ HAR · Thought`, markdown text).
   The assistant header shows total time, `ttft`, `N in / N out` tokens and `N tk/s`;
   there is no separate stats box below the reply.
 - **Tool cards (Tianshu-style):** compact cards show a status glyph and family-colored verb
-  (`✓ Run  cargo test · 完成 1.4s`, `✓ Read  src/context.rs · 完成 3ms`, `✗ Patch … · 失败`),
+  (`✓ Run  cargo test · done 1.4s`, `✓ Read  src/context.rs · done 3ms`, `✗ Patch … · failed`),
   with `⎿` output rails. Output is compact by default (run tails 2 lines, read/search headers,
   errors keep the last 4 lines, write/edit diffs and test lines are colored red/green/amber).
   Click a card or press `Ctrl+O` to expand/collapse all cards; expanded output caps at 240 lines.
-  Consecutive short non-mutating bash commands collapse into `Ran N shell commands`; mutating
-  commands (`rm`, `cp`, `git push`, redirects, `npm install`, `make`, etc.) always stay real cards.
-  Consecutive read/search/list calls collapse into `Searched N patterns · Read N files · Listed N dirs`.
-  Click a group summary or `Ctrl+O` to reveal every card in the group; failed commands keep their
-  tail diagnostics visible even when collapsed.
-- **Thinking:** streaming reasoning shows `✶ HAR · 凝思中… 1.2s · N 行` plus the newest three
-  lines. Completed replies show `✶ HAR · 已推理 · … · Ctrl+T 回看`; intermediate thinking between
-  tool calls is archived without cluttering the transcript. Press `Ctrl+T`, run `/thinking`, or
-  click a thinking summary line to open the scrollable `THINKING` review overlay with the full
-  reasoning text (emphasis markers stripped for readability). The mouse wheel and PgUp/PgDn scroll the conversation.
+  The status bar shows `Ctrl+O Expand` next to the current mode instead of repeating it on
+  every card. Consecutive short non-mutating bash commands collapse into `Ran N shell commands`;
+  mutating commands (`rm`, `cp`, `git push`, redirects, `npm install`, `make`, etc.) always stay
+  real cards. Consecutive read/search/list calls collapse into `Searched N patterns · Read N files ·
+  Listed N dirs`. Click a group summary or `Ctrl+O` to reveal every card in the group; failed
+  commands keep their tail diagnostics visible even when collapsed.
+- **Thinking:** streaming reasoning shows `✶ HAR · Thinking… 1.2s · N lines` plus the newest three
+  lines. Completed reasoning shows `✶ HAR · Thought · … · Ctrl+T expand`; click the summary line or
+  press `Ctrl+T` (or `/thinking`) to expand or collapse the full reasoning inline under the summary
+  (up to 160 lines, emphasis markers stripped for readability). Intermediate thinking between tool
+  calls stays visible as its own expandable summary line. The mouse wheel and PgUp/PgDn scroll the conversation.
 - **Composer:** panel input box with up to 4 visible wrapped lines (longer input
   scrolls with the cursor, also on the launch screen), history and slash-command
   popup.
@@ -86,5 +87,4 @@ statically indexed package commands.
 ## Demo
 
 `docs/demo.gif` is rendered from real TUI snapshots (v0.7.5: compact tool cards,
-grouped bash and read/search calls, streaming thinking tail and the scrollable
-thinking review overlay). Dev-only rendering helpers live outside the runtime crate.
+grouped bash and read/search calls, streaming thinking tail and inline thinking expand). Dev-only rendering helpers live outside the runtime crate.

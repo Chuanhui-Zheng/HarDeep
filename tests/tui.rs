@@ -461,18 +461,25 @@ async fn tools_group_compact_cards_and_click_expands_intermediate_stats_hidden()
     ];
     let snap = app.snapshot(108, 32).join("\n");
     assert!(!snap.contains("line-one"), "collapsed group output should be hidden:\n{snap}");
-    assert!(snap.contains("✓ Ran 2 shell commands") && snap.contains("Ctrl+O 展开"), "{snap}");
-    assert!(snap.contains("✶ HAR · 已推理") && snap.contains("Ctrl+T 回看"), "thinking summary line missing:\n{snap}");
+    assert!(snap.contains("✓ Ran 2 shell commands"), "{snap}");
+    let body = snap.split("Shift+Tab auto-edit").next().unwrap_or(&snap);
+    assert!(!body.contains("Ctrl+O"), "repeated Ctrl+O hints must move to the status bar:\n{snap}");
+    assert!(snap.contains("✶ HAR · Thought") && snap.contains("Ctrl+T expand"), "thinking summary line missing:\n{snap}");
+    let status = app.snapshot(108, 32)[31].clone();
+    assert!(status.contains("Shift+Tab auto-edit") && status.contains("Ctrl+O Expand"), "status bar hint missing: {status}");
     let har_lines: Vec<String> = app.snapshot(108, 32).into_iter().filter(|l| l.contains("● HAR")).collect();
     assert_eq!(har_lines.len(), 1, "intermediate assistant step must not render a HAR header:\n{snap}");
     assert!(har_lines[0].contains("tk/s"), "final assistant step should show stats: {}", har_lines[0]);
-    // Click the thinking summary to open the full review overlay.
-    let think_row = app.snapshot(108, 32).iter().position(|l| l.contains("已推理")).unwrap();
+    // Click the thinking summary to expand it inline; click again to collapse.
+    assert!(!snap.contains("need output"), "thought starts collapsed:\n{snap}");
+    let think_row = app.snapshot(108, 32).iter().position(|l| l.contains("Thought")).unwrap();
     app.handle_mouse_click(6, think_row).await;
-    let thought = app.snapshot(108, 32).join("\n");
-    assert!(thought.contains("THINKING") && thought.contains("need output"), "thinking overlay should open:\n{thought}");
-    app.handle_key(TuiKey::escape()).await.unwrap();
-    assert!(app.overlay.is_none());
+    let expanded_thought = app.snapshot(108, 32).join("\n");
+    assert!(expanded_thought.contains("Ctrl+T collapse") && expanded_thought.contains("need output"), "click should expand thinking inline:\n{expanded_thought}");
+    let think_row = app.snapshot(108, 32).iter().position(|l| l.contains("Thought")).unwrap();
+    app.handle_mouse_click(6, think_row).await;
+    let collapsed_thought = app.snapshot(108, 32).join("\n");
+    assert!(!collapsed_thought.contains("need output") && collapsed_thought.contains("Ctrl+T expand"), "second click should collapse thinking:\n{collapsed_thought}");
     // Clicking the grouped bash summary expands every command in the group.
     let row = app.snapshot(108, 32).iter().position(|l| l.contains("Ran 2 shell commands")).unwrap();
     app.handle_mouse_click(5, row).await;
@@ -496,7 +503,7 @@ async fn explore_tools_group_and_mutating_bash_stays_a_card() {
         Block::Tool { id: "m1".into(), name: "bash".into(), args_summary: "$ rm -rf target".into(), output: "removed".into(), status: "done".into(), duration_ms: Some(30), started_at: 0, expanded: false },
     ];
     let snap = app.snapshot(108, 32).join("\n");
-    assert!(snap.contains("Searched 1 pattern") && snap.contains("Read 1 file") && snap.contains("Ctrl+O 展开"), "{snap}");
+    assert!(snap.contains("Searched 1 pattern") && snap.contains("Read 1 file"), "{snap}");
     assert!(!snap.contains("fn a() {}"), "grouped read/search output hides details:\n{snap}");
     assert!(snap.contains("✓ Run  rm -rf target") && snap.contains("removed"), "mutating bash must stay a real card:\n{snap}");
     let row = snap.lines().collect::<Vec<_>>().iter().position(|l| l.contains("Searched 1 pattern")).unwrap();
@@ -513,13 +520,15 @@ async fn streaming_thinking_shows_tail_and_ctrl_t_opens_review() {
     app.now_ms_override = Some(2500);
     app.streaming = Some(Streaming { text: String::new(), reasoning: "first thought\nsecond thought\nthird thought\nfourth thought".into(), started_at: 0 });
     let snap = app.snapshot(108, 32).join("\n");
-    assert!(snap.contains("凝思中… 2.5s") && snap.contains("4 行") && snap.contains("Ctrl+T 查看"), "{snap}");
+    assert!(snap.contains("Thinking… 2.5s") && snap.contains("4 lines") && snap.contains("Ctrl+T expand"), "{snap}");
     assert!(!snap.contains("first thought"), "streaming thinking should keep only the newest tail rows:\n{snap}");
     assert!(snap.contains("third thought") && snap.contains("fourth thought"), "{snap}");
     app.handle_key(TuiKey::ctrl("t")).await.unwrap();
-    let review = app.snapshot(108, 32).join("\n");
-    assert!(review.contains("THINKING") && review.contains("first thought") && review.contains("fourth thought"), "{review}");
-    app.handle_key(TuiKey::escape()).await.unwrap();
+    let expanded = app.snapshot(108, 32).join("\n");
+    assert!(expanded.contains("Ctrl+T collapse") && expanded.contains("first thought") && expanded.contains("fourth thought"), "{expanded}");
+    app.handle_key(TuiKey::ctrl("t")).await.unwrap();
+    let collapsed = app.snapshot(108, 32).join("\n");
+    assert!(!collapsed.contains("first thought") && collapsed.contains("third thought"), "{collapsed}");
     app.streaming = None;
     app.running = false;
     host.shutdown().await;
@@ -561,16 +570,19 @@ async fn intermediate_thinking_is_archived_for_ctrl_t_and_hidden_from_scrollback
     ];
     let lines = app.snapshot(108, 32);
     let snap = lines.join("\n");
-    assert!(!snap.contains("need shell output"), "intermediate reasoning stays out of scrollback:\n{snap}");
-    let tool_row = lines.iter().position(|l| l.contains("✓ Run  echo hi")).unwrap_or_else(|| panic!("compact tool card missing:\n{snap}"));
+    assert!(snap.contains("✶ HAR · Thought") && snap.contains("Ctrl+T expand"), "intermediate thinking summary must stay visible:\n{snap}");
+    assert!(!snap.contains("need shell output"), "reasoning starts collapsed:\n{snap}");
+    let tool_row = lines.iter().position(|l| l.contains("✓ Run  echo hi") && l.contains("done")).unwrap_or_else(|| panic!("compact tool card missing:\n{snap}"));
     assert!(lines[tool_row + 1].contains("hi"), "single command shows its compact output tail:\n{snap}");
     let har_count = lines.iter().filter(|l| l.contains("● HAR")).count();
     assert_eq!(har_count, 1, "only the final assistant reply should have a HAR header:\n{snap}");
-    // Ctrl+T opens the latest archived thinking, including hidden intermediate blocks.
+    // Ctrl+T expands the latest thinking inline (even an intermediate reasoning-only block).
     app.handle_key(TuiKey::ctrl("t")).await.unwrap();
-    let review = app.snapshot(108, 32).join("\n");
-    assert!(review.contains("THINKING") && review.contains("need shell output"), "Ctrl+T should show archived thinking:\n{review}");
-    app.handle_key(TuiKey::escape()).await.unwrap();
+    let expanded = app.snapshot(108, 32).join("\n");
+    assert!(expanded.contains("Ctrl+T collapse") && expanded.contains("need shell output"), "Ctrl+T should expand thinking inline:\n{expanded}");
+    app.handle_key(TuiKey::ctrl("t")).await.unwrap();
+    let collapsed = app.snapshot(108, 32).join("\n");
+    assert!(!collapsed.contains("need shell output") && collapsed.contains("Ctrl+T expand"), "{collapsed}");
     // Ctrl+Y cycles the palette (Ctrl+T is reserved for thinking review).
     let before = app.theme_name.clone();
     app.handle_key(TuiKey::ctrl("y")).await.unwrap();

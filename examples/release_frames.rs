@@ -451,7 +451,7 @@ async fn scenarios(env: &Env) -> BTreeMap<String, Vec<String>> {
         out.insert("v0.7.3".into(), f);
     }
 
-    // v0.7.5 · compact Tianshu-style transcript: grouped tools, thinking tail, review overlay
+    // v0.7.5 · compact Tianshu-style transcript: grouped tools, thinking tail, inline thinking toggle
     {
         let mut app = make_app(env, true, true, None, "abyss").await;
         let mut f = Vec::new();
@@ -459,7 +459,7 @@ async fn scenarios(env: &Env) -> BTreeMap<String, Vec<String>> {
         let base = 1_785_000_000_000u64;
         app.transcript.push(Block::User { text: "Inspect the fold boundary, run the parser tests and summarize the fix.".into(), clock: Some("19:42".into()), images: 0 });
         push(&app, &mut f, 3);
-        let reasoning = "I should inspect choose_fold_cut in src/context.rs before touching the parser tests.\n\nThe failing assertion says the retained tail starts on a tool result, which means the assistant tool call was cut away from its answer.\n\nLet me scan the balanced candidate positions and keep every assistant tool call paired with its result.\n\nThe boundary scan starts one message back, so I want to verify that the first retained message is never a lone tool result.\n\nI also need to check the warm-prefix hold so the fold only triggers after the cached prefix has been exceeded.\n\nNext I will run the focused context suite, read the diff stat and inspect the patch card before reporting back.\n\nThe edit is small and checkpointed, so I can verify it with the focused test command and keep the existing cache behaviour intact.\n\nFinally I will summarize the change, the verification command and the reason the shared prefix stayed cached.\n\nBefore editing, I will check that the fold cut logic never splits a tool result from its matching call.\n\nThe focused test command is fast and offline, so I can rerun it after the patch and compare the diff stat.\n\nThis reasoning stays available in the THINKING overlay even after the transcript collapses to a single summary line.\n\nI will keep the tool calls grouped so the transcript stays compact and the important evidence remains close to the answer.\n\nIf the boundary test fails again, I will read the exact assertion and adjust the candidate scan instead of widening the fold budget.\n\nThe shared prefix hash must stay stable, so I will avoid changing prompts or tool schemas during this fix.\n\nAfter the patch passes I will report the command, the failing boundary and the verified result in plain language.\n\nI should also check that no other parser tests depend on the old cut position before finishing this turn.".to_string();
+        let reasoning = "I should inspect choose_fold_cut in src/context.rs before touching the parser tests.\n\nThe failing assertion says the retained tail starts on a tool result, which means the assistant tool call was cut away from its answer.\n\nLet me scan the balanced candidate positions and keep every assistant tool call paired with its result.\n\nThe boundary scan starts one message back, so I want to verify that the first retained message is never a lone tool result.\n\nI also need to check the warm-prefix hold so the fold only triggers after the cached prefix has been exceeded.\n\nNext I will run the focused context suite, read the diff stat and inspect the patch card before reporting back.\n\nThe edit is small and checkpointed, so I can verify it with the focused test command and keep the existing cache behaviour intact.\n\nFinally I will summarize the change, the verification command and the reason the shared prefix stayed cached.\n\nBefore editing, I will check that the fold cut logic never splits a tool result from its matching call.\n\nThe focused test command is fast and offline, so I can rerun it after the patch and compare the diff stat.\n\nThis reasoning stays available inline even after the transcript collapses to a single summary line.\n\nI will keep the tool calls grouped so the transcript stays compact and the important evidence remains close to the answer.\n\nIf the boundary test fails again, I will read the exact assertion and adjust the candidate scan instead of widening the fold budget.\n\nThe shared prefix hash must stay stable, so I will avoid changing prompts or tool schemas during this fix.\n\nAfter the patch passes I will report the command, the failing boundary and the verified result in plain language.\n\nI should also check that no other parser tests depend on the old cut position before finishing this turn.".to_string();
         app.running = true;
         app.now_ms_override = Some(base + 1200);
         app.streaming = Some(Streaming { text: String::new(), reasoning: reasoning.chars().take(260).collect(), started_at: base });
@@ -493,14 +493,14 @@ async fn scenarios(env: &Env) -> BTreeMap<String, Vec<String>> {
         app.scroll = 0;
         app.expanded_tools.remove("group:bash:b1");
         push(&app, &mut f, 3);
-        // Thinking review overlay scrolls through the full reasoning with colored rails.
-        let meta = format!("2.8s · {} 行 · {} chars", reasoning.lines().count(), reasoning.chars().count());
-        app.overlay = Some(Overlay::Thinking { text: reasoning.clone(), meta, scroll: 0 });
-        for sc in [0usize, 3, 6, 9, 6] {
-            if let Some(Overlay::Thinking { scroll, .. }) = app.overlay.as_mut() { *scroll = sc; }
-            push(&app, &mut f, 2);
-        }
-        app.overlay = None;
+        // Expand thinking inline with Ctrl+T (same state as clicking the summary line).
+        app.handle_key(TuiKey::ctrl("t")).await.unwrap();
+        app.jump_to_block(app.transcript.len() - 1);
+        push(&app, &mut f, 4);
+        app.scroll = 0;
+        push(&app, &mut f, 3);
+        app.handle_key(TuiKey::ctrl("t")).await.unwrap();
+        push(&app, &mut f, 3);
         app.insert_input("Add a regression test for the warm hold boundary too.");
         app.now_ms_override = Some(base + INPUT_BLINK_MS);
         push(&app, &mut f, 3);

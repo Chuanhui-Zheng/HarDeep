@@ -451,6 +451,8 @@ pub fn normalize_search_glob(pattern: &str) -> String {
 #[serde(rename_all = "camelCase")]
 pub struct ContextConfig {
     #[serde(default = "d_compact_at")] pub compact_at: f64,
+    /// Auto-compaction token threshold. 0 falls back to the compactAt ratio.
+    #[serde(default = "d_compact_tokens")] pub compact_at_tokens: u64,
     #[serde(default = "d_critical_at")] pub critical_at: f64,
     #[serde(default = "d_target")] pub target: f64,
     #[serde(default = "d_capsule_chars")] pub capsule_chars: usize,
@@ -464,13 +466,13 @@ pub struct ContextConfig {
     #[serde(default = "d_defer")] pub defer_growth: f64,
     #[serde(default = "d_recent")] pub preserve_recent_ratio: f64,
 }
-fn d_compact_at() -> f64 { 0.68 } fn d_critical_at() -> f64 { 0.86 } fn d_target() -> f64 { 0.32 }
+fn d_compact_at() -> f64 { 0.68 } fn d_compact_tokens() -> u64 { 800_000 } fn d_critical_at() -> f64 { 0.86 } fn d_target() -> f64 { 0.32 }
 fn d_capsule_chars() -> usize { 2600 } fn d_duplicate_chars() -> usize { 160 } fn d_fold_min() -> usize { 4 }
 fn d_fold_max() -> usize { 64000 } fn d_summary_max() -> usize { 1200 } fn d_max_folds() -> usize { 24 }
 fn d_fold_budget() -> f64 { 0.32 } fn d_true() -> bool { true } fn d_defer() -> f64 { 0.08 } fn d_recent() -> f64 { 0.16 }
 impl Default for ContextConfig {
     fn default() -> Self {
-        Self { compact_at: 0.68, critical_at: 0.86, target: 0.32, capsule_chars: 2600, duplicate_chars: 160,
+        Self { compact_at: 0.68, compact_at_tokens: 800_000, critical_at: 0.86, target: 0.32, capsule_chars: 2600, duplicate_chars: 160,
             fold_min_messages: 4, fold_max_chars: 64000, summary_max_tokens: 1200, max_folds: 24,
             fold_budget_ratio: 0.32, cache_aware: true, defer_growth: 0.08, preserve_recent_ratio: 0.16 }
     }
@@ -749,6 +751,7 @@ pub fn normalize_config(raw: &Value) -> Config {
         if !v.is_finite() || *v <= 0.0 { *v = 0.1; }
         *v = clamp_f64(*v, 0.001, 0.999);
     }
+    c.compact_at_tokens = c.compact_at_tokens.min(20_000_000);
     c.capsule_chars = c.capsule_chars.max(800);
     c.duplicate_chars = c.duplicate_chars.max(40);
     c.fold_min_messages = c.fold_min_messages.max(2);
@@ -777,6 +780,7 @@ pub fn validate_config(cfg: &Config) -> Result<()> {
     for (name, v) in [("compactAt", cfg.context.compact_at), ("criticalAt", cfg.context.critical_at), ("target", cfg.context.target), ("deferGrowth", cfg.context.defer_growth), ("preserveRecentRatio", cfg.context.preserve_recent_ratio), ("foldBudgetRatio", cfg.context.fold_budget_ratio)] {
         if !v.is_finite() || v <= 0.0 || v >= 1.0 { errors.push(format!("context.{name} must be between 0 and 1")); }
     }
+    if cfg.context.compact_at_tokens > 20_000_000 { errors.push("context.compactAtTokens must be <= 20000000 (or 0 to use compactAt ratio)".into()); }
     if cfg.context.critical_at <= cfg.context.compact_at { errors.push("context.criticalAt must be greater than context.compactAt".into()); }
     if cfg.context.target >= cfg.context.compact_at { errors.push("context.target must be lower than context.compactAt".into()); }
     if !cfg.provider.is_empty() && !cfg.providers.contains_key(&cfg.provider) { errors.push(format!("provider \"{}\" is not a configured connection", cfg.provider)); }

@@ -602,7 +602,7 @@ impl ContextEngine {
         let raw_used_tokens = system_tokens + tool_tokens + raw_messages_tokens;
         let usable = self.budget.usable as usize;
         let ratio = used_tokens as f64 / usable as f64;
-        let (compact_at, critical_at) = (self.opts.compact_at, self.opts.critical_at);
+        let (compact_at, critical_at) = (self.effective_compact_ratio(), self.opts.critical_at);
         let watermark = if ratio >= critical_at { "critical" } else if ratio >= compact_at { "compact" } else if ratio >= compact_at * 0.82 { "warm" } else { "ok" };
         let ledger = Ledger {
             window: self.budget.window, usable: self.budget.usable, reserve: self.budget.reserve,
@@ -635,6 +635,17 @@ impl ContextEngine {
     fn recent_tail_budget(&self) -> usize {
         let useable = self.budget.usable.max(1) as f64;
         ((useable * self.opts.preserve_recent_ratio).floor() as usize).min(OPENCODE_KEEP_RECENT_TOKENS)
+    }
+    /// Auto-compaction ratio. With compactAtTokens (default 800k) the prompt
+    /// triggers when input reaches that token count, capped to 80% of the model
+    /// window so smaller windows still compact before overflow. Setting
+    /// compactAtTokens to 0 keeps the legacy compactAt ratio behavior.
+    fn effective_compact_ratio(&self) -> f64 {
+        if self.opts.compact_at_tokens == 0 { return self.opts.compact_at.clamp(0.001, 1.0); }
+        let usable = self.budget.usable.max(1) as f64;
+        let cap = (self.budget.window.max(1) as f64 * 0.8).floor() as u64;
+        let tokens = self.opts.compact_at_tokens.min(cap).min(self.budget.usable) as f64;
+        (tokens / usable).clamp(0.001, 1.0)
     }
     async fn call_summary(&mut self, key: &str, system: &str, user: &str, fallback: &[Message], max_chars: usize, signal_aborted: Option<&std::sync::atomic::AtomicBool>) -> std::result::Result<(String, bool, String, Option<String>), String> {
         if let Some(cache) = &self.summary_cache {
@@ -731,7 +742,7 @@ impl ContextEngine {
         let mut assembled = self.build_provider_messages(system, messages, tools);
         for _round in 0..6 {
             let ledger = assembled.ledger.clone();
-            let compact_at = self.opts.compact_at;
+            let compact_at = self.effective_compact_ratio();
             let should_attempt = if force { !manual_done || ledger.ratio >= compact_at } else { ledger.ratio >= compact_at };
             if !should_attempt { break; }
             let fold_budget = (self.opts.fold_budget_ratio as usize) * ledger.usable as usize;

@@ -11,7 +11,7 @@ fn info() -> ModelInfo {
     ModelInfo { id: "deepseek-test".into(), label: "test".into(), provider: "test".into(), context_window: 4000, max_output: 800, reasoning: true, supports_effort: true, default_effort: "high".into(), efforts: vec!["low".into(), "high".into()], note: String::new(), vision: false, supports_thinking_toggle: false, thinking_default: true, reasoning_echo: "current-turn".into(), supports_tool_choice: true, supports_strict_tools: false, supports_server_tools: false, supports_prefix_continuation: false, deprecated: false, pricing: None }
 }
 fn test_cfg(custom: impl FnOnce(&mut ContextConfig)) -> ContextConfig {
-    let mut c = ContextConfig { compact_at: 0.5, critical_at: 0.8, target: 0.35, capsule_chars: 800, duplicate_chars: 100, fold_min_messages: 3, fold_max_chars: 6000, summary_max_tokens: 220, ..Default::default() };
+    let mut c = ContextConfig { compact_at: 0.5, compact_at_tokens: 0, critical_at: 0.8, target: 0.35, capsule_chars: 800, duplicate_chars: 100, fold_min_messages: 3, fold_max_chars: 6000, summary_max_tokens: 220, ..Default::default() };
     custom(&mut c); c
 }
 fn bash_output(tag: &str, lines: usize) -> String {
@@ -483,4 +483,29 @@ async fn manual_compact_on_large_window_keeps_only_small_recent_tail() {
     assert!(!again.ledger.compacted);
     assert_eq!(prompts.lock().unwrap().len(), calls);
     assert_eq!(engine.state.folds.len(), 1);
+}
+
+
+#[test]
+fn default_auto_compact_threshold_is_800k_tokens_and_caps_to_window() {
+    let cfg = ContextConfig::default();
+    assert_eq!(cfg.compact_at_tokens, 800_000);
+    let norm = normalize_config(&json!({}));
+    assert_eq!(norm.context.compact_at_tokens, 800_000);
+    // 1M window with 200k reserve has 800k usable input: trigger at 800k tokens.
+    let mut large = info();
+    large.context_window = 1_000_000;
+    large.max_output = 200_000;
+    let mut engine = ContextEngine::new(large, cfg.clone(), None, None, EvidenceStore::new(None), None);
+    let ledger = engine.build_provider_messages("SYS", &conversation(1), &[]).ledger;
+    assert!((ledger.thresholds.compact_at - 1.0).abs() < 1e-9, "ratio {}", ledger.thresholds.compact_at);
+    assert_eq!((ledger.thresholds.compact_at * ledger.usable as f64).round() as u64, 800_000);
+    // Small windows cap the token threshold to 80% of the model window.
+    let mut small = info();
+    small.context_window = 10_000;
+    small.max_output = 400; // reserve clamps to 4% = 400 -> usable 9600
+    let mut engine = ContextEngine::new(small, cfg, None, None, EvidenceStore::new(None), None);
+    let ledger = engine.build_provider_messages("SYS", &conversation(1), &[]).ledger;
+    let threshold_tokens = (ledger.thresholds.compact_at * ledger.usable as f64).round() as u64;
+    assert_eq!(threshold_tokens, 8_000, "80% of a 10k window");
 }

@@ -183,7 +183,7 @@ pub fn build_blueprint(host: &Host) -> Value {
         "provider": provider,
         "context": {
             "usableInputTokens": budget.map(|b| b.usable), "outputReserveTokens": budget.map(|b| b.reserve),
-            "compactAt": cfg.context.compact_at, "criticalAt": cfg.context.critical_at, "target": cfg.context.target,
+            "compactAt": cfg.context.compact_at, "compactAtTokens": cfg.context.compact_at_tokens, "criticalAt": cfg.context.critical_at, "target": cfg.context.target,
             "deferGrowth": cfg.context.defer_growth, "warmHoldUntil": (warm_hold * 10000.0).round() / 10000.0,
             "cacheAwareHold": cfg.context.cache_aware, "capsuleChars": cfg.context.capsule_chars, "duplicateChars": cfg.context.duplicate_chars,
             "foldMinMessages": cfg.context.fold_min_messages, "foldMaxChars": cfg.context.fold_max_chars, "summaryMaxTokens": cfg.context.summary_max_tokens,
@@ -216,7 +216,8 @@ pub fn format_blueprint(bp: &Value) -> String {
     lines.push("context tide".into());
     let ctx = &bp["context"];
     let pct = |v: &Value| (v.as_f64().unwrap_or(0.0) * 100.0).round() as i64;
-    lines.push(format!("  fold at {}% · hold warm cache to {}%{} · critical {}% · target {}%", pct(&ctx["compactAt"]), pct(&ctx["warmHoldUntil"]), if ctx["cacheAwareHold"].as_bool().unwrap_or(true) { "" } else { " (hold disabled)" }, pct(&ctx["criticalAt"]), pct(&ctx["target"])));
+    let fold_label = if ctx["compactAtTokens"].as_u64().unwrap_or(0) > 0 { format!("{} tokens", thousands(ctx["compactAtTokens"].as_u64().unwrap_or(0))) } else { format!("{}%", pct(&ctx["compactAt"])) };
+    lines.push(format!("  fold at {} · hold warm cache to {}%{} · critical {}% · target {}%", fold_label, pct(&ctx["warmHoldUntil"]), if ctx["cacheAwareHold"].as_bool().unwrap_or(true) { "" } else { " (hold disabled)" }, pct(&ctx["criticalAt"]), pct(&ctx["target"])));
     lines.push(format!("  capsule > {} chars · dedupe ≥ {} chars · max {} folds · summary ≤ {} tok", ctx["capsuleChars"], ctx["duplicateChars"], ctx["maxFolds"], ctx["summaryMaxTokens"]));
     lines.push(format!("  summary cache: {}", if ctx["summaryCache"]["enabled"].as_bool().unwrap_or(true) { format!("{} local entries, max {}, ttl {}d", ctx["summaryCache"]["entries"], ctx["summaryCache"]["maxEntries"], ctx["summaryCache"]["ttlDays"]) } else { "disabled".into() }));
     lines.push(format!("  tiers: {}", ctx["tiers"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" → ")).unwrap_or_default()));
@@ -518,7 +519,8 @@ fn format_ledger(ledger: &Ledger) -> String {
     let bar = format!("{}{}", "█".repeat(filled), "░".repeat(bar_len - filled));
     let mut lines = Vec::new();
     lines.push(format!("{:<10}[{}] {} · {} / {} usable", "Context", bar, pct(ledger.ratio), format_tokens(ledger.used_tokens as f64), format_tokens(ledger.usable as f64)));
-    lines.push(format!("{:<10}{} total · {} reserved · fold at {}", "Window", format_tokens(ledger.window as f64), format_tokens(ledger.reserve as f64), pct(ledger.thresholds.compact_at)));
+    let fold_tokens = (ledger.thresholds.compact_at * ledger.usable as f64).round() as u64;
+    lines.push(format!("{:<10}{} total · {} reserved · fold at {}", "Window", format_tokens(ledger.window as f64), format_tokens(ledger.reserve as f64), format_tokens(fold_tokens as f64)));
     let saved_pct = if ledger.raw_used_tokens > 0 { format!(" ({})", pct(ledger.saved_tokens as f64 / ledger.raw_used_tokens as f64)) } else { String::new() };
     lines.push(format!("{:<10}{} → {} · {} saved{}", "Saved", format_tokens(ledger.raw_used_tokens as f64), format_tokens(ledger.used_tokens as f64), format_tokens(ledger.saved_tokens as f64), saved_pct));
     lines.push(String::new());

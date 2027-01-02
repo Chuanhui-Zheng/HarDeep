@@ -513,6 +513,20 @@ fn popup_text_rows(rows: usize) -> usize {
     let h = (rows.saturating_sub(4)).min(28).max(12);
     h.saturating_sub(4)
 }
+fn overlay_text_height(title: &str, lines: &[String], cols: usize, rows: usize) -> usize {
+    let max_h = (rows.saturating_sub(4)).min(28).max(12);
+    if title.starts_with("CONTEXT TIDE") {
+        let w = (cols.saturating_sub(6)).min(100).max(48);
+        let cw = w.saturating_sub(4);
+        let n = overlay_wrapped_lines(title, lines, cw).len();
+        (n + 5).clamp(8, max_h)
+    } else {
+        max_h
+    }
+}
+fn overlay_text_rows(title: &str, lines: &[String], cols: usize, rows: usize) -> usize {
+    overlay_text_height(title, lines, cols, rows).saturating_sub(4)
+}
 
 // ── key types ───────────────────────────────────────────────────────────
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1313,7 +1327,7 @@ impl TuiApp {
         let cols = self.cols; let rows = self.rows;
         if let Some(Overlay::Text { title, lines, scroll }) = &mut self.overlay {
             let wrapped = overlay_wrapped_lines(title, lines, popup_text_width(cols, 100));
-            let max = wrapped.len().saturating_sub(popup_text_rows(rows));
+            let max = wrapped.len().saturating_sub(overlay_text_rows(title, lines, cols, rows));
             if delta > 0 { *scroll = scroll.saturating_sub(delta as usize); } else { *scroll = (*scroll + (-delta) as usize).min(max); }
             self.force_redraw = true; return;
         }
@@ -1750,7 +1764,7 @@ impl TuiApp {
             Overlay::Text { title, lines, mut scroll } => {
                 if matches!(key.name.as_str(), "escape" | "enter") { self.overlay = None; return Ok(()); }
                 let wrapped = overlay_wrapped_lines(&title, &lines, popup_text_width(self.cols, 100));
-                let max = wrapped.len().saturating_sub(popup_text_rows(self.rows));
+                let max = wrapped.len().saturating_sub(overlay_text_rows(&title, &lines, self.cols, self.rows));
                 match key.name.as_str() {
                     "up" => scroll = scroll.saturating_sub(1),
                     "down" => scroll = (scroll + 1).min(max),
@@ -2787,7 +2801,7 @@ impl TuiApp {
                 write_popup_footer(screen, cx, y + h - 2, "↑↓/jk move · Enter or click jumps · Esc close", Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
             }
             Overlay::Text { title, lines, scroll } => {
-                let w = (sw.saturating_sub(6)).min(100).max(48); let h = (sh.saturating_sub(4)).min(28).max(12);
+                let w = (sw.saturating_sub(6)).min(100).max(48); let h = overlay_text_height(title, lines, sw, sh);
                 let x = (sw.saturating_sub(w)) / 2; let y = (sh.saturating_sub(h)) / 2;
                 screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
                 screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(&format!(" {title} ")), Style::new().fg(&t.accent).bg(&t.overlay_bg).bold());

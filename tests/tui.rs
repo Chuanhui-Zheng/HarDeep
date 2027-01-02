@@ -1053,8 +1053,9 @@ async fn context_overlay_is_a_concise_summary_without_debug_counters() {
         ..Default::default()
     });
     app.open_context_overlay().await;
-    let snap = app.snapshot(108, 32).join("\n");
-    for needle in ["CONTEXT TIDE", "Context   [", "18.9% · 151k / 800k usable", "Window", "fold at 68.0%", "Saved", "350k → 151k · 199k saved (56.9%)",
+    let lines = app.snapshot(108, 32);
+    let snap = lines.join("\n");
+    for needle in ["CONTEXT TIDE", "Context   [", "18.9% · 151k / 800k usable", "Window", "fold at 544k", "Saved", "350k → 151k · 199k saved (56.9%)",
         "Prompt", "system 696 · tools 2.05k · history 1.46k · recent 147k", "History", "150 messages summarized · 2 checkpoints · 1.46k summary",
         "Cost", "$0.001657 (off-peak) · cache saved $0.028864"] {
         assert!(snap.contains(needle), "concise context overlay missing {needle:?}:\n{snap}");
@@ -1063,6 +1064,10 @@ async fn context_overlay_is_a_concise_summary_without_debug_counters() {
         "summary work:", "token calibration:", "reasoning replay:", "warm-hold break-even", "stable prefix hash:", "request hash:"] {
         assert!(!snap.contains(removed), "context overlay must hide debug detail {removed:?}:\n{snap}");
     }
+    // The panel should hug its content (one blank row before the footer), not stay at the 28-row generic height.
+    let cost_row = lines.iter().position(|l| l.contains("Cost")).unwrap();
+    let footer_row = lines.iter().position(|l| l.contains("Esc close")).unwrap();
+    assert!(footer_row > cost_row && footer_row - cost_row <= 3, "context panel has too much empty space: cost {cost_row}, footer {footer_row}\n{snap}");
     host.shutdown().await;
 }
 

@@ -17,13 +17,17 @@ messages and a ledger without mutating the stored transcript.
    capsule (status, counts, key lines, evidence id). Full bytes are stored in
    the evidence vault (`EvidenceStore`) and retrieved with `evidence_recall`
    (page or regex search).
-5. **Warm-prefix hold**: compute ratio against usable input. At `compactAt`
-   (0.68) a cold cache compacts; when the previous request's cache hit is at or
-   above the break-even threshold, hold up to `compactAt + deferGrowth` (0.76),
-   capped by `criticalAt` (0.86). The threshold is 0.35 for models without known
-   pricing; for DeepSeek models it is computed from the model's cache-hit/miss/
-   output prices, summary output budget and context window (`foldBreakevenHit`
-   in the ledger). If the provider does not report cache usage, hold is off.
+5. **Warm-prefix hold**: compute ratio against usable input. Automatic
+   compaction triggers when input reaches `compactAtTokens` (default 800,000
+   tokens; capped to 80% of the model window so smaller windows still compact
+   before overflow). Setting `compactAtTokens` to 0 falls back to the legacy
+   `compactAt` ratio (0.68). When the previous request's cache hit is at or
+   above the break-even threshold, cold-cache folding can be held up to
+   `compactAt + deferGrowth` (0.76), capped by `criticalAt` (0.86). The threshold
+   is 0.35 for models without known pricing; for DeepSeek models it is computed
+   from the model's cache-hit/miss/output prices, summary output budget and
+   context window (`foldBreakevenHit` in the ledger). If the provider does not
+   report cache usage, hold is off.
 6. **Rolling checkpoint (OpenCode-style)**: compaction summarizes everything
    older than a small recent tail verbatim budget — `min(usable input ×
    preserveRecentRatio, 15,000 tokens)` — and rewrites one rolling checkpoint
@@ -48,7 +52,8 @@ messages and a ledger without mutating the stored transcript.
 
 | Setting | Default |
 | --- | --- |
-| compactAt / deferGrowth / criticalAt / target | 0.68 / 0.08 / 0.86 / 0.32 |
+| compactAtTokens (auto compact) / compactAt fallback | 800000 (capped to 80% window) / 0.68 |
+| deferGrowth / criticalAt / target | 0.08 / 0.86 / 0.32 |
 | capsuleChars / duplicateChars | 2600 / 160 |
 | foldMinMessages / foldMaxChars | 4 / 64000 |
 | summaryMaxTokens / maxFolds / foldBudgetRatio | 1200 / 24 / 0.32 |

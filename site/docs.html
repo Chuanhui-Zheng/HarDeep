@@ -25,7 +25,7 @@
   <main id="main">
     <section class="page-hero">
       <div class="container">
-        <div class="eyebrow">HarDeep v0.7.5 · documentation</div>
+        <div class="eyebrow">HarDeep v0.7.6 · documentation</div>
         <h1>Everything the agent knows,<br>and everything it refuses to guess.</h1>
         <p>HarDeep is an original, pure-Rust, DeepSeek-native terminal coding harness: a full-screen TUI, a scriptable <code>exec</code> runner, a tide-staged context engine, curated tools with sandbox and approvals, multimodal vision, document OCR, MCP tools/resources and Pi-compatible packages. The core has zero npm runtime dependencies and needs no Node.js runtime.</p>
       </div>
@@ -69,7 +69,7 @@
 npm install -g github:Chuanhui-Zheng/HarDeep
 
 # or install directly with Cargo
-cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.5 --locked
+cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.6 --locked
 
 # or use the shell installer
 curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh
@@ -92,9 +92,9 @@ printf '%s' "$PROMPT" | hardeep exec --trust -</code></pre></div>
             <thead><tr><th>Method</th><th>Command</th><th>Notes</th></tr></thead>
             <tbody>
               <tr><td>npm (GitHub)</td><td><code>npm install -g github:Chuanhui-Zheng/HarDeep</code></td><td>Shows a styled terminal installer UI, downloads a release binary for your platform or builds it with Cargo, and installs <code>hardeep</code>/<code>hd</code>. The native binary is prepared on first launch (or during install when lifecycle scripts run). No npm runtime dependencies.</td></tr>
-              <tr><td>Release asset</td><td><code>npm install -g hardeep-0.7.5.tgz</code></td><td>Attached to the GitHub Release together with <code>SHA256SUMS</code>; includes the Rust source and npm installer.</td></tr>
-              <tr><td>Cargo</td><td><code>cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.5 --locked</code></td><td>Builds the pure-Rust binary directly. Rust 1.85 or newer.</td></tr>
-              <tr><td>Shell installer</td><td><code>curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh</code></td><td>Downloads the platform binary from the v0.7.5 release, or falls back to Cargo.</td></tr>
+              <tr><td>Release asset</td><td><code>npm install -g hardeep-0.7.6.tgz</code></td><td>Attached to the GitHub Release together with <code>SHA256SUMS</code>; includes the Rust source and npm installer.</td></tr>
+              <tr><td>Cargo</td><td><code>cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.6 --locked</code></td><td>Builds the pure-Rust binary directly. Rust 1.85 or newer.</td></tr>
+              <tr><td>Shell installer</td><td><code>curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh</code></td><td>Downloads the platform binary from the v0.7.6 release, or falls back to Cargo.</td></tr>
             </tbody>
           </table>
           <p><strong>Platforms:</strong> macOS, Linux and Windows shells. OS-enforced shell sandboxing uses Seatbelt on macOS and bubblewrap (<code>bwrap</code>) on Linux when present. Without either backend, commands run unsandboxed and still require approval outside full-auto; <code>hardeep doctor</code> reports the real backend. Document OCR uses the PDF text layer, <code>tesseract</code>, or native macOS Vision via the Swift toolchain when available.</p>
@@ -239,7 +239,7 @@ hardeep prompt review src/lib.rs</code></pre></div>
   <footer class="site-footer">
     <div class="container">
       <div class="footer-bottom" style="margin-top:0;border-top:0;padding-top:0">
-        <span>© 2026–2027 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.7.5 · pure Rust</span>
+        <span>© 2026–2027 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.7.6 · pure Rust</span>
         <span><a href="index.html">Home</a> · <a href="changelog.html">Changelog</a> · <a href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">GitHub ↗</a></span>
       </div>
     </div>

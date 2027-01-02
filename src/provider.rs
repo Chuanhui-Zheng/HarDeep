@@ -29,12 +29,16 @@ pub struct ToolCall {
     #[serde(rename = "type", default = "d_function")]
     pub kind: String,
     pub function: FunctionCall,
+    /// Gemini thought signature bound to this functionCall part. Persisted so a
+    /// later turn can echo it back inside the same part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thought_signature: Option<String>,
 }
 fn d_function() -> String { "function".into() }
 impl ToolCall {
     pub fn new(name: &str, args: &str, index: usize) -> Self {
         let id = make_tool_call_id(name, args, index);
-        Self { id, kind: "function".into(), function: FunctionCall { name: name.into(), arguments: args.into() } }
+        Self { id, kind: "function".into(), function: FunctionCall { name: name.into(), arguments: args.into() }, thought_signature: None }
     }
 }
 
@@ -51,13 +55,16 @@ pub struct Message {
     pub tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Gemini thought signature attached to assistant text parts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thought_signature: Option<String>,
 }
 impl Message {
-    pub fn new(role: &str, content: Value) -> Self { Self { role: role.into(), content, reasoning_content: None, tool_calls: None, tool_call_id: None, name: None } }
+    pub fn new(role: &str, content: Value) -> Self { Self { role: role.into(), content, reasoning_content: None, tool_calls: None, tool_call_id: None, name: None, thought_signature: None } }
     pub fn user(text: &str) -> Self { Self::new("user", json!(text)) }
     pub fn system(text: &str) -> Self { Self::new("system", json!(text)) }
     pub fn tool(call_id: &str, name: &str, content: &str) -> Self {
-        Self { role: "tool".into(), content: json!(content), reasoning_content: None, tool_calls: None, tool_call_id: Some(call_id.into()), name: Some(name.into()) }
+        Self { role: "tool".into(), content: json!(content), reasoning_content: None, tool_calls: None, tool_call_id: Some(call_id.into()), name: Some(name.into()), thought_signature: None }
     }
     pub fn text(&self) -> String { content_to_text(&self.content) }
     pub fn wire(&self) -> Value {
@@ -66,6 +73,7 @@ impl Message {
         m.insert("content".into(), self.content.clone());
         if self.role == "assistant" {
             if let Some(r) = &self.reasoning_content { if !r.is_empty() { m.insert("reasoning_content".into(), json!(r)); } }
+            if let Some(sig) = &self.thought_signature { if !sig.is_empty() { m.insert("thought_signature".into(), json!(sig)); } }
             if let Some(tc) = &self.tool_calls { if !tc.is_empty() { m.insert("tool_calls".into(), serde_json::to_value(tc).unwrap()); } }
         }
         if self.role == "tool" {
@@ -74,6 +82,52 @@ impl Message {
         }
         Value::Object(m)
     }
+}
+
+/// Return a provider-valid copy of the conversation. OpenAI and Anthropic both
+/// require every assistant `tool_call` to be followed by a matching tool result;
+/// interrupted/cancelled runs or crashed resumes can leave a gap. Missing results
+/// are synthesized as explicit error tool messages and orphan tool messages are
+/// dropped so one broken turn cannot poison every subsequent request.
+pub fn repair_tool_history(messages: &[Message]) -> Vec<Message> {
+    let mut out = Vec::with_capacity(messages.len());
+    let mut i = 0usize;
+    while i < messages.len() {
+        let m = &messages[i];
+        if m.role == "assistant" {
+            out.push(m.clone());
+            let calls = m.tool_calls.as_ref().cloned().unwrap_or_default();
+            if !calls.is_empty() {
+                let call_ids: Vec<String> = calls.iter().map(|c| c.id.clone()).collect();
+                let mut j = i + 1;
+                let mut provided = std::collections::HashSet::new();
+                while j < messages.len() && messages[j].role == "tool" {
+                    if let Some(id) = messages[j].tool_call_id.as_deref() {
+                        if call_ids.iter().any(|x| x == id) {
+                            provided.insert(id.to_string());
+                            out.push(messages[j].clone());
+                        }
+                    }
+                    j += 1;
+                }
+                for c in calls {
+                    if !provided.contains(&c.id) {
+                        out.push(Message::tool(&c.id, &c.function.name, &format!("Error: tool call `{}` was interrupted before a result was recorded. Re-run the tool if still needed.", c.function.name)));
+                    }
+                }
+                i = j;
+                continue;
+            }
+        } else if m.role == "tool" {
+            // Orphan tool result without a preceding assistant tool call.
+            i += 1;
+            continue;
+        } else {
+            out.push(m.clone());
+        }
+        i += 1;
+    }
+    out
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -397,6 +451,30 @@ fn parse_args_object(raw: &Value) -> Value {
     json!({})
 }
 
+fn anthropic_tool_result_content(content: &Value) -> Value {
+    let mut blocks: Vec<Value> = Vec::new();
+    for p in content_parts(content) {
+        match p.kind.as_str() {
+            "text" => { if let Some(t) = p.text { if !t.is_empty() { blocks.push(json!({"type": "text", "text": t})); } } }
+            "image" => {
+                if let (Some(mime), Some(data)) = (p.mime_type.clone(), p.data.clone()) {
+                    if !data.is_empty() { blocks.push(json!({"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}})); continue; }
+                }
+                if let Some(u) = p.url { blocks.push(json!({"type": "text", "text": format!("[image: {u}]")})); }
+            }
+            "file" => {
+                if let (Some(mime), Some(data)) = (p.mime_type.clone(), p.data.clone()) {
+                    if !data.is_empty() { blocks.push(json!({"type": "document", "source": {"type": "base64", "media_type": mime, "data": data}})); continue; }
+                }
+                blocks.push(json!({"type": "text", "text": format!("[document: {}]", p.name.unwrap_or_else(|| "document".into()))}));
+            }
+            _ => {}
+        }
+    }
+    if blocks.is_empty() { blocks.push(json!({"type": "text", "text": "(no output)"})); }
+    Value::Array(blocks)
+}
+
 pub fn to_anthropic_request(body: &Value) -> Value {
     let messages = body.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
     let include_reasoning = body.get("model").and_then(Value::as_str).map(|m| m.to_lowercase().contains("deepseek")).unwrap_or(false);
@@ -408,8 +486,7 @@ pub fn to_anthropic_request(body: &Value) -> Value {
             "system" => { let t = content_to_text(msg.get("content").unwrap_or(&Value::Null)); if !t.is_empty() { system_chunks.push(t); } }
             "tool" => {
                 let id = msg.get("tool_call_id").and_then(Value::as_str).unwrap_or("tool");
-                let content = content_to_text(msg.get("content").unwrap_or(&Value::Null));
-                let content = if content.is_empty() { "(no output)".to_string() } else { content };
+                let content = anthropic_tool_result_content(msg.get("content").unwrap_or(&Value::Null));
                 converted.push(("user".into(), vec![json!({"type": "tool_result", "tool_use_id": id, "content": content})]));
             }
             "assistant" => {
@@ -520,7 +597,7 @@ pub fn anthropic_text_from_message(json_val: &Value) -> (Message, Option<String>
                 "tool_use" => {
                     let name = b.get("name").and_then(Value::as_str).unwrap_or("tool");
                     let input = b.get("input").cloned().unwrap_or(json!({}));
-                    calls.push(ToolCall { id: b.get("id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| make_tool_call_id(name, &input.to_string(), i)), kind: "function".into(), function: FunctionCall { name: name.into(), arguments: input.to_string() } });
+                    calls.push(ToolCall { id: b.get("id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| make_tool_call_id(name, &input.to_string(), i)), kind: "function".into(), function: FunctionCall { name: name.into(), arguments: input.to_string() }, thought_signature: None });
                 }
                 _ => {}
             }
@@ -578,10 +655,24 @@ pub fn to_gemini_request(body: &Value) -> Value {
             "tool" => {
                 let id = msg.get("tool_call_id").and_then(Value::as_str).unwrap_or("");
                 let name = msg.get("name").and_then(Value::as_str).map(String::from).or_else(|| tool_names.get(id).cloned()).unwrap_or_else(|| "tool".into());
-                let text = content_to_text(msg.get("content").unwrap_or(&Value::Null));
+                let raw_content = msg.get("content").unwrap_or(&Value::Null);
+                let text = content_to_text(raw_content);
                 let parsed: Value = serde_json::from_str(&text).ok().filter(Value::is_object).unwrap_or_else(|| json!({"result": text}));
                 let payload = if parsed.as_object().map(|m| m.is_empty()).unwrap_or(true) { json!({"result": text}) } else { parsed };
-                contents.push(("user".into(), vec![json!({"functionResponse": {"name": name, "response": payload}})]));
+                let mut parts = vec![json!({"functionResponse": {"name": name, "response": payload}})];
+                // Gemini functionResponse cannot carry images, so append the tool's
+                // image/file parts as sibling inlineData parts in the same user turn.
+                for p in content_parts(raw_content) {
+                    match p.kind.as_str() {
+                        "image" => {
+                            if let Some(data) = p.data { parts.push(json!({"inlineData": {"mimeType": p.mime_type.unwrap_or_else(|| "image/png".into()), "data": data}})); }
+                            else if let Some(u) = p.url { if u.starts_with("http") { parts.push(json!({"fileData": {"mimeType": p.mime_type.unwrap_or_else(|| "image/jpeg".into()), "fileUri": u}})); } }
+                        }
+                        "file" => { if let Some(data) = p.data { parts.push(json!({"inlineData": {"mimeType": p.mime_type.unwrap_or_else(|| "application/pdf".into()), "data": data}})); } }
+                        _ => {}
+                    }
+                }
+                contents.push(("user".into(), parts));
             }
             "assistant" => {
                 let mut parts = Vec::new();
@@ -592,12 +683,25 @@ pub fn to_gemini_request(body: &Value) -> Value {
                 }
                 let text = content_to_text(msg.get("content").unwrap_or(&Value::Null));
                 if !text.is_empty() { parts.push(json!({"text": text})); }
+                if let Some(sig) = msg.get("thought_signature").and_then(Value::as_str) {
+                    if !sig.is_empty() {
+                        if let Some(first) = parts.iter_mut().find(|p| p.get("text").is_some()) {
+                            if let Some(o) = first.as_object_mut() { o.insert("thoughtSignature".into(), json!(sig)); }
+                        } else {
+                            parts.push(json!({"text": " ", "thoughtSignature": sig}));
+                        }
+                    }
+                }
                 if let Some(calls) = msg.get("tool_calls").and_then(Value::as_array) {
                     for call in calls {
                         let name = call.get("function").and_then(|f| f.get("name")).and_then(Value::as_str).or_else(|| call.get("name").and_then(Value::as_str)).unwrap_or("tool");
                         let args = parse_args_object(call.get("function").and_then(|f| f.get("arguments")).or_else(|| call.get("arguments")).unwrap_or(&Value::Null));
                         if let Some(id) = call.get("id").and_then(Value::as_str) { tool_names.insert(id.to_string(), name.to_string()); }
-                        parts.push(json!({"functionCall": {"name": name, "args": args}}));
+                        let mut part = json!({"functionCall": {"name": name, "args": args}});
+                        if let Some(sig) = call.get("thought_signature").and_then(Value::as_str).or_else(|| call.get("thoughtSignature").and_then(Value::as_str)) {
+                            if !sig.is_empty() { part["thoughtSignature"] = json!(sig); }
+                        }
+                        parts.push(part);
                     }
                 }
                 if parts.is_empty() { parts.push(json!({"text": " "})); }
@@ -659,21 +763,25 @@ pub fn canonical_gemini_usage(meta: &Value) -> Value {
 }
 pub fn gemini_text_from_response(json_val: &Value) -> (Message, Option<String>, Value) {
     let candidate = json_val.get("candidates").and_then(|c| c.get(0)).cloned().unwrap_or_else(|| json!({}));
-    let mut text = String::new(); let mut reasoning = String::new(); let mut calls = Vec::new();
+    let mut text = String::new(); let mut reasoning = String::new(); let mut calls = Vec::new(); let mut msg_sig: Option<String> = None;
     if let Some(parts) = candidate.get("content").and_then(|c| c.get("parts")).and_then(Value::as_array) {
         for part in parts {
+            let sig = part.get("thoughtSignature").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from);
             if let Some(t) = part.get("text").and_then(Value::as_str) {
                 if part.get("thought").and_then(Value::as_bool).unwrap_or(false) { reasoning.push_str(t); } else { text.push_str(t); }
             }
             if let Some(fc) = part.get("functionCall") {
                 let name = fc.get("name").and_then(Value::as_str).unwrap_or("tool");
                 let args = fc.get("args").cloned().unwrap_or(json!({}));
-                calls.push(ToolCall { id: fc.get("id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| make_tool_call_id(name, &args.to_string(), calls.len())), kind: "function".into(), function: FunctionCall { name: name.into(), arguments: args.to_string() } });
+                calls.push(ToolCall { id: fc.get("id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| make_tool_call_id(name, &args.to_string(), calls.len())), kind: "function".into(), function: FunctionCall { name: name.into(), arguments: args.to_string() }, thought_signature: sig.clone() });
+            } else if sig.is_some() && msg_sig.is_none() {
+                msg_sig = sig;
             }
         }
     }
     let mut msg = Message::new("assistant", json!(text));
     if !reasoning.is_empty() { msg.reasoning_content = Some(reasoning); }
+    if msg_sig.is_some() { msg.thought_signature = msg_sig; }
     if !calls.is_empty() { msg.tool_calls = Some(calls); }
     let finish = gemini_finish_reason(candidate.get("finishReason").and_then(Value::as_str).unwrap_or(""), msg.tool_calls.is_some());
     (msg, finish, canonical_gemini_usage(json_val.get("usageMetadata").unwrap_or(&json!({}))))
@@ -749,6 +857,21 @@ pub fn compute_backoff(attempt: u32, base_delay_ms: u64, max_delay_ms: u64, jitt
     (exp - spread + random * spread * 2.0).clamp(0.0, max_delay_ms as f64).round() as u64
 }
 pub fn is_retryable_status(status: u16) -> bool { matches!(status, 408 | 409 | 425 | 429 | 500 | 502 | 503 | 504) }
+
+/// Detect provider errors that mean the request exceeded the model context
+/// window (as opposed to rate limits/auth/bad tool schema). Covers OpenAI,
+/// Anthropic, Gemini, DeepSeek and common compatible gateways.
+pub fn is_context_overflow_error(e: &ProviderError) -> bool {
+    if e.status == Some(413) { return true; }
+    if !matches!(e.status, Some(400) | Some(413) | Some(422) | None) { return false; }
+    let m = e.message.to_lowercase();
+    [
+        "context_length_exceeded", "context length", "context window", "maximum context",
+        "prompt is too long", "input is too long", "request too large", "too many tokens",
+        "token limit", "exceeds the maximum", "maximum number of tokens", "reduce the length of the messages",
+        "input token count", "context too long", "exceeds context", "tokens exceed", "maximum token",
+    ].iter().any(|k| m.contains(k))
+}
 
 #[derive(Debug, Clone)]
 pub struct ChatClient {
@@ -918,8 +1041,9 @@ impl ChatClient {
                 Ok(CompletionResult { message, finish_reason: finish, usage: normalize_usage(&raw_usage), ttft_ms: Some((now_ms() - started) as u64), request_started_at: started as u64 })
             }
             _ => {
-                let url = self.chat_endpoint(body);
-                let resp = self.request_with_retry(reqwest::Method::POST, &url, Some(body), false).await?;
+                let clean = strip_thought_signatures(body.clone());
+                let url = self.chat_endpoint(&clean);
+                let resp = self.request_with_retry(reqwest::Method::POST, &url, Some(&clean), false).await?;
                 let json_val: Value = resp.json().await.map_err(|e| ProviderError::new(format!("Malformed response: {e}")).code("INVALID_JSON"))?;
                 Ok(parse_openai_response(&json_val, started))
             }
@@ -932,7 +1056,7 @@ impl ChatClient {
         let payload = match self.kind.as_str() {
             "anthropic-compatible" => to_anthropic_request(body),
             "gemini" => to_gemini_request(body),
-            _ => body.clone(),
+            _ => strip_thought_signatures(body.clone()),
         };
         let url = match self.kind.as_str() {
             "gemini" => protocol_endpoint(&self.kind, &self.base_url, "stream", model_of(body)),
@@ -1046,7 +1170,7 @@ impl ChatClient {
         let mut msg = Message::new("assistant", json!(text));
         if !reasoning.is_empty() { msg.reasoning_content = Some(reasoning); }
         if !tool_map.is_empty() {
-            let calls: Vec<ToolCall> = tool_map.into_iter().map(|(idx, (id, name, args))| ToolCall { id: if id.is_empty() { make_tool_call_id(&name, &args, idx) } else { id }, kind: "function".into(), function: FunctionCall { name, arguments: if args.is_empty() { "{}".into() } else { args } } }).collect();
+            let calls: Vec<ToolCall> = tool_map.into_iter().map(|(idx, (id, name, args))| ToolCall { id: if id.is_empty() { make_tool_call_id(&name, &args, idx) } else { id }, kind: "function".into(), function: FunctionCall { name, arguments: if args.is_empty() { "{}".into() } else { args } }, thought_signature: None }).collect();
             if finish.is_none() { finish = Some("tool_calls".into()); }
             msg.tool_calls = Some(calls);
         }
@@ -1113,7 +1237,7 @@ impl ChatClient {
         let mut msg = Message::new("assistant", json!(text));
         if !reasoning.is_empty() { msg.reasoning_content = Some(reasoning); }
         if !tools.is_empty() {
-            let calls: Vec<ToolCall> = tools.into_iter().map(|(idx, (id, name, args))| ToolCall { id: if id.is_empty() { make_tool_call_id(&name, &args, idx) } else { id }, kind: "function".into(), function: FunctionCall { name, arguments: if args.is_empty() { "{}".into() } else { args } } }).collect();
+            let calls: Vec<ToolCall> = tools.into_iter().map(|(idx, (id, name, args))| ToolCall { id: if id.is_empty() { make_tool_call_id(&name, &args, idx) } else { id }, kind: "function".into(), function: FunctionCall { name, arguments: if args.is_empty() { "{}".into() } else { args } }, thought_signature: None }).collect();
             if finish.is_none() { finish = Some("tool_calls".into()); }
             msg.tool_calls = Some(calls);
         }
@@ -1124,7 +1248,7 @@ impl ChatClient {
         let mut stream = Box::pin(resp.bytes_stream());
         let mut parser = SseParser::new();
         let mut text = String::new(); let mut reasoning = String::new(); let mut finish: Option<String> = None;
-        let mut usage_meta: Option<Value> = None; let mut first_token_at: Option<u128> = None; let mut any = false;
+        let mut usage_meta: Option<Value> = None; let mut first_token_at: Option<u128> = None; let mut any = false; let mut msg_sig: Option<String> = None;
         let mut calls: Vec<ToolCall> = Vec::new();
         loop {
             let chunk = match Self::next_chunk_text(&mut stream, self.stream_idle_ms).await { Ok(c) => c, Err(e) => return Err(e) };
@@ -1143,6 +1267,7 @@ impl ChatClient {
                 if let Some(fr) = cand.get("finishReason").and_then(Value::as_str) { finish = Some(gemini_finish_reason(fr, false).unwrap_or_else(|| fr.to_lowercase())); }
                 if let Some(parts) = cand.get("content").and_then(|c| c.get("parts")).and_then(Value::as_array) {
                     for part in parts {
+                        let sig = part.get("thoughtSignature").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from);
                         if let Some(t) = part.get("text").and_then(Value::as_str) {
                             if !t.is_empty() {
                                 any = true;
@@ -1150,15 +1275,15 @@ impl ChatClient {
                                 if part.get("thought").and_then(Value::as_bool).unwrap_or(false) { reasoning.push_str(t); emit(StreamEvent::Reasoning(t.to_string())); }
                                 else { text.push_str(t); emit(StreamEvent::Text(t.to_string())); }
                             }
-                        }
-                        if let Some(fc) = part.get("functionCall") {
+                            if sig.is_some() && msg_sig.is_none() { msg_sig = sig; }
+                        } else if let Some(fc) = part.get("functionCall") {
                             any = true; if first_token_at.is_none() { first_token_at = Some(now_ms()); }
                             let name = fc.get("name").and_then(Value::as_str).unwrap_or("tool");
                             let args = fc.get("args").cloned().unwrap_or(json!({}));
                             let idx = calls.len();
                             let id = fc.get("id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| make_tool_call_id(name, &args.to_string(), idx));
                             emit(StreamEvent::ToolCallStart { index: idx, id: id.clone(), name: name.to_string() });
-                            calls.push(ToolCall { id, kind: "function".into(), function: FunctionCall { name: name.into(), arguments: args.to_string() } });
+                            calls.push(ToolCall { id, kind: "function".into(), function: FunctionCall { name: name.into(), arguments: args.to_string() }, thought_signature: sig });
                         }
                     }
                 }
@@ -1167,6 +1292,7 @@ impl ChatClient {
         if !any && finish.is_none() { return Err(ProviderError::new("Gemini stream closed without content").code("EMPTY_RESPONSE").retryable(true)); }
         let mut msg = Message::new("assistant", json!(text));
         if !reasoning.is_empty() { msg.reasoning_content = Some(reasoning); }
+        if msg_sig.is_some() { msg.thought_signature = msg_sig; }
         if !calls.is_empty() { finish = Some("tool_calls".into()); msg.tool_calls = Some(calls); }
         let usage = usage_meta.as_ref().and_then(|u| normalize_usage(&canonical_gemini_usage(u)));
         Ok(CompletionResult { message: msg, finish_reason: finish, usage, ttft_ms: first_token_at.map(|t| t.saturating_sub(started) as u64), request_started_at: started as u64 })
@@ -1197,7 +1323,7 @@ fn parse_openai_response(json_val: &Value, started: u128) -> CompletionResult {
             msg.tool_calls = Some(calls.iter().enumerate().map(|(i, c)| {
                 let name = c.get("function").and_then(|f| f.get("name")).and_then(Value::as_str).unwrap_or("tool");
                 let args = c.get("function").and_then(|f| f.get("arguments")).and_then(Value::as_str).unwrap_or("{}");
-                ToolCall { id: c.get("id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| make_tool_call_id(name, args, i)), kind: "function".into(), function: FunctionCall { name: name.into(), arguments: args.into() } }
+                ToolCall { id: c.get("id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| make_tool_call_id(name, args, i)), kind: "function".into(), function: FunctionCall { name: name.into(), arguments: args.into() }, thought_signature: None }
             }).collect());
         }
     }
@@ -1301,6 +1427,24 @@ fn needs_beta_endpoint(body: &Value) -> bool {
     if body.get("messages").and_then(Value::as_array).map(|a| a.iter().any(|m| m.get("role").and_then(Value::as_str) == Some("assistant") && m.get("prefix").and_then(Value::as_bool) == Some(true))).unwrap_or(false) { return true; }
     false
 }
+/// Remove Gemini-only thought signature fields before sending a request to an
+/// OpenAI-compatible endpoint, which may reject unknown message/tool fields.
+pub fn strip_thought_signatures(mut body: Value) -> Value {
+    if let Some(msgs) = body.get_mut("messages").and_then(Value::as_array_mut) {
+        for msg in msgs {
+            let Some(obj) = msg.as_object_mut() else { continue; };
+            obj.remove("thought_signature");
+            obj.remove("thoughtSignature");
+            if let Some(calls) = obj.get_mut("tool_calls").and_then(Value::as_array_mut) {
+                for call in calls {
+                    if let Some(co) = call.as_object_mut() { co.remove("thought_signature"); co.remove("thoughtSignature"); }
+                }
+            }
+        }
+    }
+    body
+}
+
 pub fn build_prefix_continuation_body(base: &Value, partial_text: &str, partial_reasoning: Option<&str>, prefix: bool) -> Value {
     let mut body = base.clone();
     let Some(obj) = body.as_object_mut() else { return body; };

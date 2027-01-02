@@ -333,7 +333,7 @@ async fn wire_openai_anthropic_gemini_and_detect() {
     assert_eq!(discovered.kind, "anthropic-compatible"); assert_eq!(discovered.models, vec!["claude-wire"]);
     let client = ChatClient::new("anthropic-compatible", &format!("{base}/anthropic/v1/messages"), "k-anthropic", "a");
     assert_eq!(client.base_url, format!("{base}/anthropic"));
-    let body = build_chat_body("claude-wire", &[Message::system("rules"), Message { role: "user".into(), content: json!([{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]), reasoning_content: None, tool_calls: None, tool_call_id: None, name: None }], Some(&[json!({"type":"function","function":{"name":"read_file","description":"read","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}})]), Some(100), None, "", false, false, true);
+    let body = build_chat_body("claude-wire", &[Message::system("rules"), Message { role: "user".into(), content: json!([{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]), reasoning_content: None, tool_calls: None, tool_call_id: None, name: None , thought_signature: None }], Some(&[json!({"type":"function","function":{"name":"read_file","description":"read","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}})]), Some(100), None, "", false, false, true);
     let mut tev = Vec::new();
     let streamed = client.stream_completion(&body, |e| tev.push(e), |_| {}).await.unwrap();
     assert_eq!(streamed.message.text(), "hello anthropic"); assert_eq!(streamed.message.reasoning_content.as_deref(), Some("plan-a"));
@@ -348,7 +348,7 @@ async fn wire_openai_anthropic_gemini_and_detect() {
     assert_eq!(discovered.kind, "gemini"); assert_eq!(discovered.models, vec!["gemini-wire"]);
     let client = ChatClient::new("gemini", &format!("{base}/gemini/v1beta"), "k-gemini", "g");
     assert_eq!(client.base_url, format!("{base}/gemini"));
-    let body = build_chat_body("gemini-wire", &[Message::system("rules"), Message { role: "user".into(), content: json!([{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]), reasoning_content: None, tool_calls: None, tool_call_id: None, name: None }], Some(&[json!({"type":"function","function":{"name":"glob","description":"find","parameters":{"type":"object","additionalProperties":false,"properties":{"pattern":{"type":"string"}}}}})]), Some(88), None, "", false, false, true);
+    let body = build_chat_body("gemini-wire", &[Message::system("rules"), Message { role: "user".into(), content: json!([{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]), reasoning_content: None, tool_calls: None, tool_call_id: None, name: None , thought_signature: None }], Some(&[json!({"type":"function","function":{"name":"glob","description":"find","parameters":{"type":"object","additionalProperties":false,"properties":{"pattern":{"type":"string"}}}}})]), Some(88), None, "", false, false, true);
     let mut gev = Vec::new();
     let streamed = client.stream_completion(&body, |e| gev.push(e), |_| {}).await.unwrap();
     assert_eq!(streamed.message.text(), "hello gemini"); assert_eq!(streamed.message.reasoning_content.as_deref(), Some("plan-g"));
@@ -492,4 +492,84 @@ fn anthropic_adapter_forwards_deepseek_thinking_without_openai_effort() {
     assert_eq!(req["tools"][1], json!({"type": "deepseek_read_url", "name": "deepseek_read_url"}));
     let disabled = to_anthropic_request(&json!({"model":"deepseek-flash","messages":[{"role":"user","content":"x"}],"thinking":{"type":"disabled"}}));
     assert_eq!(disabled["thinking"], json!({"type": "disabled"}));
+}
+
+#[test]
+fn repair_tool_history_synthesizes_missing_results_and_drops_orphans() {
+    let mut assistant = Message::new("assistant", json!("calling two tools"));
+    assistant.thought_signature = Some("sig-text".into());
+    assistant.tool_calls = Some(vec![
+        ToolCall { id: "call_a".into(), kind: "function".into(), function: FunctionCall { name: "read_file".into(), arguments: json!({"path":"a.txt"}).to_string() }, thought_signature: Some("sig-a".into()) },
+        ToolCall { id: "call_b".into(), kind: "function".into(), function: FunctionCall { name: "bash".into(), arguments: json!({"command":"pwd"}).to_string() }, thought_signature: Some("sig-b".into()) },
+    ]);
+    let mut result_a = Message::new("tool", json!([{"type":"text","text":"file body"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]));
+    result_a.tool_call_id = Some("call_a".into()); result_a.name = Some("read_file".into());
+    let mut orphan = Message::tool("call_orphan", "bash", "stale");
+    orphan.tool_call_id = Some("call_orphan".into());
+    let messages = vec![Message::system("sys"), Message::user("go"), assistant, orphan, result_a, Message::user("next")];
+    let repaired = repair_tool_history(&messages);
+    assert_eq!(repaired.len(), 6, "assistant + 2 matching results + surrounding messages; orphan dropped");
+    assert!(repaired.iter().all(|m| m.tool_call_id.as_deref() != Some("call_orphan")));
+    let synth = repaired.iter().find(|m| m.tool_call_id.as_deref() == Some("call_b")).expect("synthetic result for missing call_b");
+    assert_eq!(synth.name.as_deref(), Some("bash"));
+    assert!(synth.text().contains("interrupted") && synth.text().contains("bash"), "{}", synth.text());
+    assert_eq!(synth.thought_signature, None);
+
+    let body = json!({
+        "model": "claude-test",
+        "messages": repaired.iter().map(|m| m.wire()).collect::<Vec<_>>(),
+    });
+    let anth = to_anthropic_request(&body);
+    let tool_results: Vec<Value> = anth["messages"].as_array().unwrap().iter().flat_map(|m| m["content"].as_array().cloned().unwrap_or_default()).filter(|b| b["type"] == "tool_result").collect();
+    assert_eq!(tool_results.len(), 2, "call_a and synthetic call_b; orphan dropped by repair");
+    let a_result = tool_results.iter().find(|b| b["tool_use_id"] == "call_a").unwrap();
+    assert!(a_result["content"].as_array().unwrap().iter().any(|b| b["type"] == "image" && b["source"]["data"] == "AAAA"), "Anthropic tool_result must preserve images: {a_result}");
+    let b_result = tool_results.iter().find(|b| b["tool_use_id"] == "call_b").unwrap();
+    assert!(b_result["content"].as_array().unwrap().iter().any(|b| b["type"]=="text" && b["text"].as_str().unwrap_or("").contains("bash") && b["text"].as_str().unwrap_or("").contains("interrupted")), "{b_result}");
+}
+
+#[test]
+fn gemini_thought_signature_round_trips_and_multimodal_tool_result_is_preserved() {
+    let response = json!({
+        "candidates": [{"content": {"role": "model", "parts": [
+            {"text": "thinking out loud", "thoughtSignature": "text-sig"},
+            {"functionCall": {"name": "read_image", "args": {"path": "a.png"}}, "thoughtSignature": "call-sig"}
+        ]}}],
+        "usageMetadata": {"promptTokenCount": 11, "candidatesTokenCount": 7, "totalTokenCount": 18}
+    });
+    let (msg, _, _) = gemini_text_from_response(&response);
+    assert_eq!(msg.thought_signature.as_deref(), Some("text-sig"));
+    let call = msg.tool_calls.as_ref().unwrap()[0].clone();
+    assert_eq!(call.thought_signature.as_deref(), Some("call-sig"));
+    assert_eq!(call.function.name, "read_image");
+
+    let assistant_wire = Message::wire(&msg);
+    let mut tool = Message::new("tool", json!([{"type":"text","text":"image loaded"},{"type":"image_url","image_url":{"url":"data:image/png;base64,BBBB"}}]));
+    tool.tool_call_id = Some(call.id.clone()); tool.name = Some("read_image".into());
+    let tool_wire = tool.wire();
+    let gem = to_gemini_request(&json!({"model": "gemini-test", "messages": [Message::user("look").wire(), assistant_wire, tool_wire]}));
+    let contents = gem["contents"].as_array().unwrap();
+    let model_parts = contents.iter().find(|c| c["role"] == "model").unwrap()["parts"].as_array().unwrap();
+    assert!(model_parts.iter().any(|p| p.get("thoughtSignature").and_then(Value::as_str) == Some("call-sig")), "functionCall signature must be echoed: {model_parts:?}");
+    assert!(model_parts.iter().any(|p| p.get("thoughtSignature").and_then(Value::as_str) == Some("text-sig")), "assistant text signature must be echoed: {model_parts:?}");
+    let tool_turn = contents.iter().find(|c| c["role"] == "user" && c["parts"].as_array().map(|ps| ps.iter().any(|p| p.get("functionResponse").is_some())).unwrap_or(false)).unwrap();
+    let tool_parts = tool_turn["parts"].as_array().unwrap();
+    assert!(tool_parts.iter().any(|p| p.get("functionResponse").is_some()));
+    assert!(tool_parts.iter().any(|p| p["inlineData"]["data"] == "BBBB"), "Gemini tool result must include image sibling part: {tool_parts:?}");
+
+    let dirty = json!({"model":"m","messages":[{"role":"assistant","content":"hi","thought_signature":"s","tool_calls":[{"id":"1","type":"function","function":{"name":"x","arguments":"{}"},"thought_signature":"cs","thoughtSignature":"cs2"}]}]});
+    let cleaned = strip_thought_signatures(dirty);
+    let wire = cleaned.to_string();
+    assert!(!wire.contains("thought_signature") && !wire.contains("thoughtSignature"), "{wire}");
+}
+
+#[test]
+fn overflow_error_classifier_detects_provider_phrasings() {
+    assert!(is_context_overflow_error(&ProviderError::new("too big").status(413)));
+    assert!(is_context_overflow_error(&ProviderError::new("This model's maximum context length is 128000 tokens").status(400)));
+    assert!(is_context_overflow_error(&ProviderError::new("input is too long for requested model").status(400)));
+    assert!(is_context_overflow_error(&ProviderError::new("prompt is too long: 210000 tokens > 200000 maximum").status(400)));
+    assert!(is_context_overflow_error(&ProviderError::new("context_length_exceeded")));
+    assert!(!is_context_overflow_error(&ProviderError::new("invalid api key").status(401)));
+    assert!(!is_context_overflow_error(&ProviderError::new("rate limit exceeded").status(429)));
 }

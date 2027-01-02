@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -130,19 +130,40 @@ impl SessionStore {
     }
     pub fn set_archived(&self, session: &mut SessionFile, archived: bool) -> Result<()> { session.meta.archived = archived; self.save_meta(session) }
     pub fn delete(&self, id: &str) -> Result<()> { let dir = self.dir_for(id)?; if dir.exists() { fs::remove_dir_all(dir)?; } Ok(()) }
-    pub fn fork(&self, id: &str) -> Result<SessionFile> {
+    pub fn fork(&self, id: &str) -> Result<SessionFile> { self.fork_at_turn(id, None) }
+    /// Fork a session. With `turn: Some(n)`, the copy keeps the transcript up to
+    /// (but not including) user turn `n` — i.e. the state right before that user
+    /// message — and drops later context/compaction state. `None` clones the full
+    /// session. The original session is never modified.
+    pub fn fork_at_turn(&self, id: &str, turn: Option<usize>) -> Result<SessionFile> {
         let orig = self.load(id)?;
+        let keep = match turn {
+            Some(t) => {
+                let user_indices: Vec<usize> = orig.events.iter().enumerate().filter(|(_, e)| e.get("message").and_then(|m| m.get("role")).and_then(Value::as_str) == Some("user")).map(|(i, _)| i).collect();
+                let Some(&idx) = user_indices.get(t) else { return Err(HarDeepError::with_code(format!("No user turn at index {t}"), "REWIND_INVALID", 1)); };
+                idx
+            }
+            None => orig.events.len(),
+        };
         let new_id = format!("ses_{}", random_id("", 8));
         let dir = self.dir_for(&new_id)?; fs::create_dir_all(&dir)?;
         let now = now_iso();
         let mut meta = orig.meta.clone();
-        meta.id = new_id.clone(); meta.title = format!("{} (fork)", orig.meta.title); meta.title_auto = false; meta.created_at = now.clone(); meta.updated_at = now; meta.forked_from = Some(id.into()); meta.parent_id = orig.meta.parent_id.clone(); meta.archived = false;
+        meta.id = new_id.clone(); meta.title = format!("{} (fork{})", orig.meta.title, turn.map(|t| format!(" @ turn {t}")).unwrap_or_default()); meta.title_auto = false; meta.created_at = now.clone(); meta.updated_at = now; meta.forked_from = Some(id.into()); meta.parent_id = orig.meta.parent_id.clone(); meta.archived = false;
+        let kept = orig.events[..keep].to_vec();
+        if turn.is_some() {
+            let affected: HashSet<String> = orig.events[keep..].iter().filter_map(|e| e.get("turnId").and_then(Value::as_str).map(String::from)).collect();
+            let remaining_turns = kept.iter().filter(|e| e.get("message").and_then(|m| m.get("role")).and_then(Value::as_str) == Some("user")).count();
+            prune_removed_turn_stats(&mut meta, &affected, remaining_turns);
+            meta.extra.insert("lastRequestUsage".into(), Value::Null);
+            meta.extra.insert("lastUsage".into(), Value::Null);
+        }
         self.write_meta(&meta)?;
-        let content: String = orig.events.iter().filter_map(|e| serde_json::to_string(e).ok()).map(|s| format!("{s}\n")).collect();
+        let content: String = kept.iter().filter_map(|e| serde_json::to_string(e).ok()).map(|s| format!("{s}\n")).collect();
         atomic_write(&self.events_file(&new_id), content.as_bytes(), 0o600)?;
-        if orig.dir.join("context.json").exists() { let _ = fs::copy(orig.dir.join("context.json"), dir.join("context.json")); }
+        if turn.is_none() && orig.dir.join("context.json").exists() { let _ = fs::copy(orig.dir.join("context.json"), dir.join("context.json")); }
         if orig.dir.join("evidence").exists() { let _ = copy_dir(&orig.dir.join("evidence"), &dir.join("evidence")); }
-        Ok(SessionFile { id: new_id, meta, events: orig.events, dir })
+        Ok(SessionFile { id: new_id, meta, events: kept, dir })
     }
     pub fn save_context(&self, id: &str, state: &ContextState) -> Result<()> { atomic_write(&self.context_file(id), format!("{}\n", json_pretty(&serde_json::to_value(state)?)).as_bytes(), 0o600) }
     pub fn load_context(&self, id: &str) -> Option<ContextState> { read_json_file(&self.context_file(id)).ok().flatten().and_then(|v| serde_json::from_value(v).ok()) }
@@ -161,6 +182,46 @@ impl SessionStore {
         Ok((removed, Some(backup.to_string_lossy().to_string())))
     }
 }
+/// Subtract the recorded usage of removed turns from session totals and drop
+/// their assistantStats entries; remaining turns before per-turn stats existed
+/// are preserved untouched.
+fn prune_removed_turn_stats(meta: &mut SessionMeta, affected: &HashSet<String>, remaining_turns: usize) {
+    if let Some(stats) = meta.extra.get_mut("assistantStats").and_then(Value::as_array_mut) {
+        stats.retain(|e| e.get("turnId").and_then(Value::as_str).map(|t| !affected.contains(t)).unwrap_or(true));
+    }
+    let mut removed_usage = json!({"inputTokens":0u64,"outputTokens":0u64,"cachedTokens":0u64,"cacheMissTokens":0u64,"requests":0u64,"costUsd":0.0f64,"cacheSavedUsd":0.0f64});
+    if let Some(map) = meta.extra.get_mut("turnStats").and_then(Value::as_object_mut) {
+        let removed_keys: Vec<String> = map.keys().filter(|k| affected.contains(*k)).cloned().collect();
+        for k in removed_keys {
+            if let Some(v) = map.remove(&k) {
+                for key in ["inputTokens", "outputTokens", "cachedTokens", "cacheMissTokens", "requests"] {
+                    let cur = removed_usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+                    removed_usage[key] = json!(cur + v.get(key).and_then(Value::as_u64).unwrap_or(0));
+                }
+                for key in ["costUsd", "cacheSavedUsd"] {
+                    let cur = removed_usage.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+                    removed_usage[key] = json!(cur + v.get(key).and_then(Value::as_f64).unwrap_or(0.0));
+                }
+            }
+        }
+    }
+    if let Some(totals) = meta.extra.get_mut("totals").and_then(Value::as_object_mut) {
+        for key in ["inputTokens", "outputTokens", "cachedTokens", "cacheMissTokens", "requests"] {
+            let old = totals.get(key).and_then(Value::as_u64).unwrap_or(0);
+            let removed = removed_usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+            totals.insert(key.into(), json!(old.saturating_sub(removed)));
+        }
+        for key in ["costUsd", "cacheSavedUsd"] {
+            let old = totals.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+            let removed = removed_usage.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+            totals.insert(key.into(), json!((old - removed).max(0.0)));
+        }
+        totals.insert("turns".into(), json!(remaining_turns));
+    } else if remaining_turns > 0 {
+        meta.extra.insert("totals".into(), json!({"inputTokens":0,"outputTokens":0,"cachedTokens":0,"cacheMissTokens":0,"requests":0,"turns":remaining_turns,"costUsd":0.0,"cacheSavedUsd":0.0}));
+    }
+}
+
 fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dst)?;
     for e in fs::read_dir(src)?.flatten() {
@@ -219,6 +280,10 @@ pub struct Host {
     event_sink: Mutex<Option<EventSink>>,
     event_log: Mutex<Vec<Value>>,
     pub workflow_runs: Mutex<Vec<Value>>,
+    /// Pi-style steering queue: messages submitted while a turn is running are
+    /// injected as user messages at the next safe boundary (before the next model
+    /// request), even though the SessionRuntime mutex is held by the active turn.
+    steering: Mutex<HashMap<String, VecDeque<String>>>,
 }
 
 impl Host {
@@ -259,7 +324,7 @@ impl Host {
             approvals: Mutex::new(ApprovalBroker::new()), tasks, registry: RwLock::new(registry), extensions: Mutex::new(extensions),
             mcp: Mutex::new(mcp), auth: Mutex::new(auth), summary_cache,
             selection: Mutex::new(None), client: Mutex::new(None), runtimes: Mutex::new(BTreeMap::new()),
-            event_sink: Mutex::new(None), event_log: Mutex::new(Vec::new()), workflow_runs: Mutex::new(Vec::new()),
+            event_sink: Mutex::new(None), event_log: Mutex::new(Vec::new()), workflow_runs: Mutex::new(Vec::new()), steering: Mutex::new(HashMap::new()),
         });
         let _ = pack;
         host.refresh_route()?;
@@ -380,15 +445,20 @@ impl Host {
         Ok(arc)
     }
     pub async fn fork_runtime(self: &Arc<Self>, runtime_id: &str) -> Result<Arc<tokio::sync::Mutex<SessionRuntime>>> {
-        let session = self.store.fork(runtime_id)?;
+        self.fork_runtime_at(runtime_id, None).await
+    }
+    /// Fork an active/saved session at the start of user turn `turn` (or clone
+    /// the whole session when `None`). The original session is untouched.
+    pub async fn fork_runtime_at(self: &Arc<Self>, runtime_id: &str, turn: Option<usize>) -> Result<Arc<tokio::sync::Mutex<SessionRuntime>>> {
+        let session = self.store.fork_at_turn(runtime_id, turn)?;
         let mut session = session;
         if session.meta.spine_system().is_empty() { self.ensure_spine(&mut session).await; }
-        let context_state = self.store.load_context(&session.id);
+        let context_state = if turn.is_none() { self.store.load_context(&session.id) } else { None };
         let runtime = SessionRuntime::new(self.clone(), session, context_state, None, None, 0)?;
         let arc = Arc::new(tokio::sync::Mutex::new(runtime));
         let sid = arc.lock().await.id.clone();
         self.runtimes.lock().unwrap().insert(sid.clone(), arc.clone());
-        self.emit(json!({"type": "session_created", "sessionId": sid, "forkedFrom": runtime_id, "title": arc.lock().await.meta.title}));
+        self.emit(json!({"type": "session_created", "sessionId": sid, "forkedFrom": runtime_id, "forkedAtTurn": turn, "title": arc.lock().await.meta.title}));
         Ok(arc)
     }
     pub async fn compact(&self, runtime: &Arc<tokio::sync::Mutex<SessionRuntime>>) -> Result<Ledger> {
@@ -571,6 +641,26 @@ impl Host {
         self.refresh_route()?;
         self.selection().ok_or_else(|| HarDeepError::with_code("No provider/model configured.", "NO_PROVIDER", 1))
     }
+    /// Queue a steering message for a running session. It is delivered at the
+    /// next tool/assistant boundary; aborted or failed turns return it to the UI
+    /// instead of auto-running it.
+    pub fn steer(&self, session_id: &str, text: &str) -> Result<()> {
+        let text = text.trim();
+        if text.is_empty() { return Err(HarDeepError::with_code("Steering message cannot be empty", "EMPTY_MESSAGE", 1)); }
+        self.steering.lock().unwrap().entry(session_id.to_string()).or_default().push_back(text.to_string());
+        self.emit(json!({"type": "steering_queued", "sessionId": session_id, "text": text}));
+        Ok(())
+    }
+    pub fn take_steering(&self, session_id: &str) -> Vec<String> {
+        self.steering.lock().unwrap().get_mut(session_id).map(|q| q.drain(..).collect()).unwrap_or_default()
+    }
+    pub fn has_steering(&self, session_id: &str) -> bool {
+        self.steering.lock().unwrap().get(session_id).map(|q| !q.is_empty()).unwrap_or(false)
+    }
+    pub fn clear_steering(&self, session_id: &str) {
+        self.steering.lock().unwrap().remove(session_id);
+    }
+
     pub fn rewind_list(runtime: &SessionRuntime) -> Vec<Value> {
         let mut turns = Vec::new();
         for (idx, ev) in runtime.session.events.iter().enumerate() {
@@ -605,13 +695,18 @@ impl Host {
         runtime.last_usage = None; runtime.last_usage_info = None; runtime.plan.clear();
         if let Some(files) = preview.get("files").and_then(Value::as_array) { for f in files { if let Some(p) = f.get("path").and_then(Value::as_str) { runtime.changes.remove(p); } } }
         runtime.session.meta.set_plan(vec![]); runtime.session.meta.set_changes(&runtime.changes);
+        // Keep usage/cost totals consistent with the truncated transcript: subtract
+        // the removed turns' recorded usage and drop their per-turn stat entries.
+        let remaining_turns = Self::rewind_list(runtime).len();
+        prune_removed_turn_stats(&mut runtime.session.meta, &affected, remaining_turns);
         runtime.session.meta.extra.insert("lastRequestUsage".into(), Value::Null);
+        runtime.session.meta.extra.insert("lastUsage".into(), Value::Null);
         self.store.save_meta(&mut runtime.session)?;
         let payload = json!({"turnIndex": turn_index, "removedMessages": removed, "backupTranscript": backup, "restoredFiles": restored_files, "files": preview["files"], "backupDir": backup_dir, "turnsRemaining": Self::rewind_list(runtime).len()});
         self.emit(json!({"type": "rewind", "sessionId": runtime.id, "turnIndex": turn_index, "removedMessages": removed}));
         Ok(payload)
     }
-    pub async fn run_subagent(self: &Arc<Self>, parent_id: Option<&str>, prompt: &str, role: &str, mode: Option<&str>, parent_mode: &str, parent_tool_pack: &str, parent_depth: u32) -> Result<String> {
+    pub async fn run_subagent(self: &Arc<Self>, parent_id: Option<&str>, prompt: &str, role: &str, mode: Option<&str>, parent_mode: &str, parent_tool_pack: &str, parent_depth: u32, parent_selection: Option<&Selection>, cancel: Option<Arc<AtomicBool>>) -> Result<String> {
         if prompt.trim().is_empty() { return Err(HarDeepError::with_code("Subagent prompt is required", "INVALID_ARGS", 1)); }
         let cfg = self.config();
         let max_depth = cfg.subagents.max_depth as u32;
@@ -624,7 +719,9 @@ impl Host {
             let rank = |m: &str| match m { "plan" => 0, "suggest" => 1, "auto-edit" => 2, "full-auto" => 3, _ => 0 };
             if rank(&eff_mode) > rank(parent_mode) { eff_mode = parent_mode.to_string(); }
         }
-        let mut sel = resolve_selection(&cfg, None, None, None, None).ok_or_else(|| HarDeepError::with_code("No provider/model configured for subagent.", "NO_PROVIDER", 1))?;
+        // Inherit the parent session's active provider/model/effort when available;
+        // fall back to the global default only for standalone invocations.
+        let mut sel = parent_selection.cloned().or_else(|| resolve_selection(&cfg, None, None, None, None)).ok_or_else(|| HarDeepError::with_code("No provider/model configured for subagent.", "NO_PROVIDER", 1))?;
         if sel.info.supports_thinking_toggle
             && cfg.subagents.non_thinking_roles.iter().any(|r| r == role)
             && sel.info.efforts.iter().any(|e| e == "off")
@@ -639,7 +736,9 @@ impl Host {
         let arc = Arc::new(tokio::sync::Mutex::new(runtime));
         self.runtimes.lock().unwrap().insert(id.clone(), arc.clone());
         self.emit(json!({"type": "subagent_start", "sessionId": id, "parentSessionId": parent_id, "role": role, "title": arc.lock().await.meta.title, "depth": depth}));
-        let result = { let mut rt = arc.lock().await; rt.allowed_tools.retain(|n| n != "agent" && n != "workflow_run"); rt.send_message(prompt, vec![], None).await };
+        let result = { let mut rt = arc.lock().await; rt.allowed_tools.retain(|n| n != "agent" && n != "workflow_run"); rt.send_message(prompt, vec![], cancel).await };
+        // If the parent cancelled while the child was being created, make sure the
+        // child session is cancelled too before removing it from the active map.
         self.runtimes.lock().unwrap().remove(&id);
         match result {
             Ok(res) if res.status == "completed" => { self.emit(json!({"type": "subagent_end", "sessionId": id, "status": "completed"})); Ok(res.text) }
@@ -647,7 +746,7 @@ impl Host {
             Err(e) => { self.emit(json!({"type": "subagent_end", "sessionId": id, "status": "error", "error": e.message})); Err(e) }
         }
     }
-    pub async fn run_workflow(self: &Arc<Self>, name: &str, task: &str, parent_id: Option<&str>, parent_mode: &str, parent_tool_pack: &str, parent_depth: u32) -> Result<Value> {
+    pub async fn run_workflow(self: &Arc<Self>, name: &str, task: &str, parent_id: Option<&str>, parent_mode: &str, parent_tool_pack: &str, parent_depth: u32, parent_selection: Option<&Selection>, cancel: Option<Arc<AtomicBool>>) -> Result<Value> {
         let def = self.workflows.lock().unwrap().get(name);
         let Some(def) = def else {
             let names = self.workflows.lock().unwrap().list().iter().map(|w| w.name.clone()).collect::<Vec<_>>().join(", ");
@@ -668,7 +767,7 @@ impl Host {
             let step_run = json!({"id": step.id, "role": step.role, "mode": mode, "status": "running", "startedAt": now_iso(), "endedAt": Value::Null, "sessionId": Value::Null, "output": "", "error": Value::Null});
             run["steps"].as_array_mut().unwrap().push(step_run);
             self.emit(json!({"type": "workflow_step_start", "workflowId": run_id, "name": def.name, "step": run["steps"].as_array().unwrap().last().unwrap()}));
-            match self.run_subagent(parent_id, &prompt, &step.role, Some(&mode), parent_mode, parent_tool_pack, parent_depth).await {
+            match self.run_subagent(parent_id, &prompt, &step.role, Some(&mode), parent_mode, parent_tool_pack, parent_depth, parent_selection, cancel.clone()).await {
                 Ok(out) => {
                     if let Some(s) = run["steps"].as_array_mut().unwrap().last_mut() { s["sessionId"] = json!(Value::Null); s["output"] = json!(out); s["status"] = json!("done"); s["endedAt"] = json!(now_iso()); }
                     vars.insert(step.id.clone(), out.clone()); prev = out.clone(); last_output = out;
@@ -707,7 +806,7 @@ fn register_mcp_tools(registry: &mut ToolRegistry, mcp: &Arc<McpManager>, extens
             let mcp_clone = mcp.clone(); let server_clone = server.clone(); let remote = tool.name.clone();
             let def = ToolDef {
                 name: name.clone(), pack: "mcp".into(), risk: risk.into(), description: format!("[MCP {server}] {}", tool.description).chars().take(4000).collect(), parameters: tool.input_schema.clone(),
-                execute: Arc::new(move |args, _ctx| { let mcp = mcp_clone.clone(); let server = server_clone.clone(); let remote = remote.clone(); Box::pin(async move { mcp.call_tool(&server, &remote, args).await.map(ToolOutput::Text) }) }),
+                execute: Arc::new(move |args, ctx| { let mcp = mcp_clone.clone(); let server = server_clone.clone(); let remote = remote.clone(); let cancel = ctx.cancel.clone(); Box::pin(async move { mcp.call_tool_cancellable(&server, &remote, args, cancel).await }) }),
             };
             if let Err(e) = registry.register(def, false) { warnings.push(format!("MCP tool registration failed for {server}/{}: {}", tool.name, e.message)); }
             else { names.push(name); }
@@ -876,6 +975,17 @@ fn summarizer_for(client: ChatClient, selection: &Selection, cfg: &Config) -> Ar
 
 pub struct TurnResult { pub status: String, pub text: String, pub error: Option<String>, pub usage: Option<Usage>, pub steps: usize }
 
+/// Mirrors an external cancellation flag into the runtime's own cancel flag
+/// while a turn is running, so tools/process groups observe cancellation
+/// immediately even when the caller passed a separate flag (subagents, API).
+struct TurnCancelMirror { alive: Arc<AtomicBool>, task: tokio::task::JoinHandle<()> }
+impl Drop for TurnCancelMirror {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::SeqCst);
+        self.task.abort();
+    }
+}
+
 pub struct SessionRuntime {
     pub host: Arc<Host>,
     pub session: SessionFile,
@@ -1012,18 +1122,40 @@ impl SessionRuntime {
         let broker = host.approvals_broker();
         let approve: ApproveFn = Arc::new(move |req| { let broker = broker.clone(); Box::pin(async move { let (decision, _) = broker.approve(req).await; decision }) });
         let sub_host = host.clone(); let sub_sid = session_id.clone(); let sub_mode = self.mode.clone(); let sub_pack = self.tool_pack.clone(); let sub_depth = self.depth;
-        let spawn_subagent: Arc<dyn Fn(String, String) -> BoxFuture<Result<String>> + Send + Sync> = Arc::new(move |prompt, role| { let host = sub_host.clone(); let sid = sub_sid.clone(); let mode = sub_mode.clone(); let pack = sub_pack.clone(); Box::pin(async move { host.run_subagent(Some(&sid), &prompt, &role, None, &mode, &pack, sub_depth).await }) });
+        let sub_selection = self.selection.clone(); let sub_cancel = Some(self.cancel_flag.clone());
+        let spawn_subagent: Arc<dyn Fn(String, String) -> BoxFuture<Result<String>> + Send + Sync> = Arc::new(move |prompt, role| { let host = sub_host.clone(); let sid = sub_sid.clone(); let mode = sub_mode.clone(); let pack = sub_pack.clone(); let sel = sub_selection.clone(); let cancel = sub_cancel.clone(); Box::pin(async move { host.run_subagent(Some(&sid), &prompt, &role, None, &mode, &pack, sub_depth, sel.as_ref(), cancel).await }) });
         let wf_host = host.clone(); let wf_sid = session_id.clone(); let wf_mode = self.mode.clone(); let wf_pack = self.tool_pack.clone(); let wf_depth = self.depth;
-        let run_workflow: Arc<dyn Fn(String, String) -> BoxFuture<Result<String>> + Send + Sync> = Arc::new(move |name, task| { let host = wf_host.clone(); let sid = wf_sid.clone(); let mode = wf_mode.clone(); let pack = wf_pack.clone(); Box::pin(async move { let out = host.run_workflow(&name, &task, Some(&sid), &mode, &pack, wf_depth).await?; Ok(out["output"].as_str().unwrap_or("").to_string()) }) });
+        let wf_selection = self.selection.clone(); let wf_cancel = Some(self.cancel_flag.clone());
+        let run_workflow: Arc<dyn Fn(String, String) -> BoxFuture<Result<String>> + Send + Sync> = Arc::new(move |name, task| { let host = wf_host.clone(); let sid = wf_sid.clone(); let mode = wf_mode.clone(); let pack = wf_pack.clone(); let sel = wf_selection.clone(); let cancel = wf_cancel.clone(); Box::pin(async move { let out = host.run_workflow(&name, &task, Some(&sid), &mode, &pack, wf_depth, sel.as_ref(), cancel).await?; Ok(out["output"].as_str().unwrap_or("").to_string()) }) });
         let cfg = host.config();
         let skills = host.skills.lock().unwrap().clone();
         let mcp = host.mcp();
         ToolContext {
+            cancel: Some(self.cancel_flag.clone()),
             cwd: host.cwd.clone(), home: host.home.clone(), session_id, turn_id: Some(turn_id.into()), mode: self.mode.clone(), trusted: host.trusted(), rules: cfg.approval.rules.clone(), sandbox: cfg.sandbox.clone(), env: host.env.clone(), platform: std::env::consts::OS.to_string(),
             tasks: Some(host.tasks.clone()), evidence: self.evidence.clone(), memory: Some(host.memory.clone()), skills: Some(skills), mcp: Some(mcp),
             multimodal: cfg.multimodal.clone(), plan: plan_sink, checkpoint: Some(checkpoint), note_change: Some(note_change), set_plan: Some(set_plan), approve: Some(approve), spawn_subagent: Some(spawn_subagent), run_workflow: Some(run_workflow),
             max_subagent_depth: cfg.subagents.max_depth, depth: self.depth as usize, allowed_tools: Some(Arc::new(self.allowed_tools.clone())),
         }
+    }
+
+    /// Guarantee the assistant message that was just appended has a matching
+    /// tool result for every tool_call, even when cancellation interrupted the
+    /// execution loop. Without this, providers reject every later request.
+    fn fill_missing_tool_results(&mut self, turn_id: &str) {
+        let msgs = self.host.store.messages(&self.session);
+        let Some(last_idx) = msgs.iter().rposition(|m| m.role == "assistant" && m.tool_calls.as_ref().map(|c| !c.is_empty()).unwrap_or(false)) else { return; };
+        if msgs[last_idx + 1..].iter().any(|m| m.role != "tool") { return; }
+        let calls = msgs[last_idx].tool_calls.clone().unwrap_or_default();
+        let existing: HashSet<String> = msgs[last_idx + 1..].iter().filter_map(|m| m.tool_call_id.clone()).collect();
+        let mut added = false;
+        for call in calls {
+            if existing.contains(&call.id) { continue; }
+            let msg = Message::tool(&call.id, &call.function.name, &format!("Error: tool call `{}` was interrupted before a result was recorded. Re-run the tool if still needed.", call.function.name));
+            let _ = self.host.store.append_message(&mut self.session, msg, Some(turn_id));
+            added = true;
+        }
+        if added { self.meta = self.session.meta.clone(); }
     }
 
     pub async fn send_message(&mut self, text: &str, images: Vec<String>, external_cancel: Option<Arc<AtomicBool>>) -> Result<TurnResult> {
@@ -1039,8 +1171,20 @@ impl SessionRuntime {
         if parts.is_empty() { return Err(HarDeepError::with_code("Message cannot be empty", "EMPTY_MESSAGE", 1)); }
         let has_non_text = parts.iter().any(|p| p.get("type").and_then(Value::as_str) != Some("text"));
         let content = if has_non_text { Value::Array(parts) } else { json!(trimmed) };
-        let user_message = Message { role: "user".into(), content, reasoning_content: None, tool_calls: None, tool_call_id: None, name: None };
+        let user_message = Message { role: "user".into(), content, reasoning_content: None, tool_calls: None, tool_call_id: None, name: None, thought_signature: None };
         self.running = true; self.cancel_flag.store(false, Ordering::SeqCst);
+        let _cancel_mirror = external_cancel.clone().map(|ext| {
+            let own = self.cancel_flag.clone();
+            let alive = Arc::new(AtomicBool::new(true));
+            let alive_task = alive.clone();
+            let task = tokio::spawn(async move {
+                while alive_task.load(Ordering::SeqCst) {
+                    if ext.load(Ordering::SeqCst) { own.store(true, Ordering::SeqCst); break; }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            });
+            TurnCancelMirror { alive, task }
+        });
         let turn_id = format!("turn_{}", &random_id("", 5)[..10]);
         let started_at = now_ms();
         let emit_host = self.host.clone();
@@ -1056,6 +1200,22 @@ impl SessionRuntime {
         'outer: loop {
             if self.max_steps > 0 && steps >= self.max_steps { error = Some(format!("Reached maximum tool steps ({})", self.max_steps)); status = "error".into(); break; }
             if self.cancel_flag.load(Ordering::SeqCst) || external_cancel.as_ref().map(|f| f.load(Ordering::SeqCst)).unwrap_or(false) { error = Some("Aborted by user".into()); status = "aborted".into(); break; }
+            // Safe boundary: inject queued steering messages before the next model request.
+            let mut pending_steering = self.host.take_steering(&self.id);
+            if steps == 0 && !pending_steering.is_empty() {
+                // A new turn may race with a just-finished turn's queue; never duplicate its own prompt.
+                let own = trimmed.to_string();
+                pending_steering.retain(|s| s.trim() != own);
+            }
+            for steer_text in pending_steering {
+                let steer_msg = Message::user(&steer_text);
+                let steer_ev = self.host.store.append_message(&mut self.session, steer_msg.clone(), Some(&turn_id));
+                self.meta = self.session.meta.clone();
+                if let Ok(ev) = &steer_ev {
+                    emit(json!({"type": "user_message", "sessionId": self.id, "turnId": turn_id, "eventId": ev["id"], "message": serde_json::to_value(&steer_msg)?, "text": steer_text, "images": 0, "steering": true}));
+                }
+                emit(json!({"type": "steering_injected", "sessionId": self.id, "turnId": turn_id, "text": steer_text}));
+            }
             steps += 1;
             let messages = self.messages();
             let tool_pack_tools = self.tools.clone();
@@ -1065,16 +1225,16 @@ impl SessionRuntime {
             };
             let usage_for_ledger = self.last_usage.clone();
             annotate_ledger(&mut assembled.ledger, Some(&selection), usage_for_ledger.as_ref(), &self.spine_system, &tool_pack_tools, &self.host.config().context, None);
-            let request_max_tokens = safe_max_tokens(selection.info.context_window, selection.info.max_output, assembled.ledger.used_tokens);
+            let mut request_max_tokens = safe_max_tokens(selection.info.context_window, selection.info.max_output, assembled.ledger.used_tokens);
             assembled.ledger.request_max_tokens = Some(request_max_tokens);
-            let ledger = assembled.ledger.clone();
+            let mut ledger = assembled.ledger.clone();
             self.ledger = Some(ledger.clone());
             self.engine.state.last_ledger = Some(serde_json::to_value(&ledger).unwrap_or(Value::Null));
             let _ = self.host.store.save_context(&self.id, &self.engine.snapshot_state());
             emit(json!({"type": "context", "sessionId": self.id, "turnId": turn_id, "step": steps, "ledger": serde_json::to_value(&ledger)?}));
             let cfg_now = self.host.config();
             let profile = request_profile(&cfg_now, &selection, &client.kind, false);
-            let base_body = build_chat_body_with(&selection.model, &assembled.messages, Some(&tool_pack_tools), Some(request_max_tokens), None, &selection.effort, selection.info.reasoning, selection.info.supports_effort, true, &profile);
+            let mut base_body = build_chat_body_with(&selection.model, &assembled.messages, Some(&tool_pack_tools), Some(request_max_tokens), None, &selection.effort, selection.info.reasoning, selection.info.supports_effort, true, &profile);
             emit(json!({
                 "type": "request_start", "sessionId": self.id, "turnId": turn_id, "step": steps,
                 "messageCount": assembled.messages.len(), "toolCount": tool_pack_tools.len(),
@@ -1110,6 +1270,7 @@ impl SessionRuntime {
             let mut last_cost: Option<CostBreakdown> = None;
             let mut continuations = 0u32;
             let mut capacity_retries = 0u32;
+            let mut overflow_recoveries = 0u32;
             let max_continuations = 2u32;
             let max_capacity = cfg_now.provider_runtime.max_retries.clamp(1, 3) as u32;
             let mut final_result: Option<CompletionResult> = None;
@@ -1117,11 +1278,46 @@ impl SessionRuntime {
             let mut aborted = false;
             loop {
                 { let mut p = partial.lock().unwrap(); p.0.clear(); p.1.clear(); }
-                let attempt = client.stream_completion(&round_body, &mut on_event, &mut on_retry).await;
+                let attempt = {
+                    let stream_fut = client.stream_completion(&round_body, &mut on_event, &mut on_retry);
+                    tokio::pin!(stream_fut);
+                    let cancel_wait = crate::tools::wait_cancel(Some(self.cancel_flag.clone()));
+                    tokio::pin!(cancel_wait);
+                    tokio::select! {
+                        res = &mut stream_fut => res,
+                        _ = &mut cancel_wait => Err(crate::provider::ProviderError::new("Cancelled by user").code("ABORTED").status(499)),
+                    }
+                };
                 let mut result = match attempt {
                     Ok(r) => r,
                     Err(e) => {
                         if e.code == "ABORTED" || self.cancel_flag.load(Ordering::SeqCst) { aborted = true; break; }
+                        if crate::provider::is_context_overflow_error(&e) && overflow_recoveries < 2 && !self.cancel_flag.load(Ordering::SeqCst) {
+                            overflow_recoveries += 1;
+                            emit(json!({"type": "provider_retry", "sessionId": self.id, "turnId": turn_id, "step": steps, "purpose": "context-overflow-recovery", "attempt": overflow_recoveries, "maxRetries": 2, "status": e.status, "message": format!("context overflow; compacting and retrying: {}", e.message)}));
+                            match self.engine.recover_overflow(&self.spine_system, &messages, &tool_pack_tools).await {
+                                Ok(mut recovered) => {
+                                    request_max_tokens = safe_max_tokens(selection.info.context_window, selection.info.max_output, recovered.ledger.used_tokens);
+                                    recovered.ledger.request_max_tokens = Some(request_max_tokens);
+                                    annotate_ledger(&mut recovered.ledger, Some(&selection), self.last_usage.clone().as_ref(), &self.spine_system, &tool_pack_tools, &self.host.config().context, None);
+                                    assembled = recovered;
+                                    ledger = assembled.ledger.clone();
+                                    self.ledger = Some(ledger.clone());
+                                    self.engine.state.last_ledger = Some(serde_json::to_value(&ledger).unwrap_or(Value::Null));
+                                    let _ = self.host.store.save_context(&self.id, &self.engine.snapshot_state());
+                                    emit(json!({"type": "context", "sessionId": self.id, "turnId": turn_id, "step": steps, "ledger": serde_json::to_value(&ledger)?, "overflowRecovery": true}));
+                                    base_body = build_chat_body_with(&selection.model, &assembled.messages, Some(&tool_pack_tools), Some(request_max_tokens), None, &selection.effort, selection.info.reasoning, selection.info.supports_effort, true, &profile);
+                                    round_body = base_body.clone();
+                                    { let mut p = partial.lock().unwrap(); p.0.clear(); p.1.clear(); }
+                                    accumulated_text.clear(); accumulated_reasoning.clear();
+                                    continue;
+                                }
+                                Err(err) => {
+                                    forced = Some(("error".into(), format!("Context overflow and compaction failed: {err}")));
+                                    break;
+                                }
+                            }
+                        }
                         let (partial_text, partial_reasoning) = { let p = partial.lock().unwrap(); (p.0.clone(), p.1.clone()) };
                         let combined_text = format!("{}{}", accumulated_text, partial_text);
                         let combined_reasoning = format!("{}{}", accumulated_reasoning, partial_reasoning);
@@ -1213,8 +1409,22 @@ impl SessionRuntime {
                 add(&mut totals, "inputTokens", usage.input_tokens); add(&mut totals, "outputTokens", usage.output_tokens); add(&mut totals, "cachedTokens", usage.cached_tokens); add(&mut totals, "cacheMissTokens", usage.cache_miss_tokens); add(&mut totals, "requests", usage.requests.unwrap_or(1));
                 add_f(&mut totals, "costUsd", step_cost); add_f(&mut totals, "cacheSavedUsd", step_saved);
                 self.meta.extra.insert("totals".into(), totals);
+                {
+                    let mut map = self.meta.extra.get("turnStats").and_then(Value::as_object).cloned().unwrap_or_default();
+                    let updated = {
+                        let entry = map.entry(turn_id.clone()).or_insert_with(|| json!({"inputTokens":0,"outputTokens":0,"cachedTokens":0,"cacheMissTokens":0,"requests":0,"costUsd":0.0,"cacheSavedUsd":0.0}));
+                        let add_u = |e: &mut Value, key: &str, val: u64| { let cur = e.get(key).and_then(Value::as_u64).unwrap_or(0); e[key] = json!(cur + val); };
+                        let add_f2 = |e: &mut Value, key: &str, val: f64| { let cur = e.get(key).and_then(Value::as_f64).unwrap_or(0.0); e[key] = json!(cur + val); };
+                        add_u(entry, "inputTokens", usage.input_tokens); add_u(entry, "outputTokens", usage.output_tokens); add_u(entry, "cachedTokens", usage.cached_tokens); add_u(entry, "cacheMissTokens", usage.cache_miss_tokens); add_u(entry, "requests", usage.requests.unwrap_or(1));
+                        add_f2(entry, "costUsd", step_cost); add_f2(entry, "cacheSavedUsd", step_saved);
+                        entry.clone()
+                    };
+                    map.insert(turn_id.clone(), updated);
+                    self.meta.extra.insert("turnStats".into(), Value::Object(map));
+                }
                 let last_usage = self.last_usage.clone().unwrap_or_else(|| usage.clone());
                 self.meta.extra.insert("lastRequestUsage".into(), json!({
+                    "turnId": turn_id,
                     "inputTokens": last_usage.input_tokens, "outputTokens": last_usage.output_tokens,
                     "cachedTokens": last_usage.cached_tokens, "cacheMissTokens": last_usage.cache_miss_tokens,
                     "cacheHitRate": last_usage.cache_hit_rate, "cacheReported": last_usage.cache_reported,
@@ -1239,6 +1449,7 @@ impl SessionRuntime {
                 reasoning_content: if msg.reasoning_content.as_deref().unwrap_or("").is_empty() { None } else { msg.reasoning_content.clone() },
                 tool_calls: if has_tools { msg.tool_calls.clone() } else { None },
                 tool_call_id: None, name: None,
+                thought_signature: msg.thought_signature.clone(),
             };
             let has_assistant_payload = !text_part.is_empty() || assistant_message.reasoning_content.as_deref().unwrap_or("").trim().len() > 0 || has_tools;
             if has_assistant_payload {
@@ -1248,9 +1459,9 @@ impl SessionRuntime {
             if !text_part.is_empty() { final_text = text_part.clone(); }
             if !text_part.is_empty() || assistant_message.reasoning_content.as_deref().map(|r| !r.trim().is_empty()).unwrap_or(false) {
                 if let Some(arr) = self.meta.extra.get_mut("assistantStats").and_then(Value::as_array_mut) {
-                    arr.push(json!({"inputTokens": result.usage.as_ref().map(|u| u.input_tokens).unwrap_or(0), "outputTokens": result.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0), "reasoningTokens": result.usage.as_ref().map(|u| u.reasoning_tokens).unwrap_or(0), "cacheHitRate": result.usage.as_ref().map(|u| u.cache_hit_rate).unwrap_or(0.0), "latencyMs": latency_ms, "ttftMs": result.ttft_ms, "costUsd": step_cost, "cacheSavedUsd": step_saved, "continuations": continuations}));
+                    arr.push(json!({"turnId": turn_id, "inputTokens": result.usage.as_ref().map(|u| u.input_tokens).unwrap_or(0), "outputTokens": result.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0), "cachedTokens": result.usage.as_ref().map(|u| u.cached_tokens).unwrap_or(0), "cacheMissTokens": result.usage.as_ref().map(|u| u.cache_miss_tokens).unwrap_or(0), "reasoningTokens": result.usage.as_ref().map(|u| u.reasoning_tokens).unwrap_or(0), "cacheHitRate": result.usage.as_ref().map(|u| u.cache_hit_rate).unwrap_or(0.0), "latencyMs": latency_ms, "ttftMs": result.ttft_ms, "costUsd": step_cost, "cacheSavedUsd": step_saved, "continuations": continuations, "ts": now_iso()}));
                 } else {
-                    let entry = json!([{"inputTokens": result.usage.as_ref().map(|u| u.input_tokens).unwrap_or(0), "outputTokens": result.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0), "reasoningTokens": result.usage.as_ref().map(|u| u.reasoning_tokens).unwrap_or(0), "cacheHitRate": result.usage.as_ref().map(|u| u.cache_hit_rate).unwrap_or(0.0), "latencyMs": latency_ms, "ttftMs": result.ttft_ms, "costUsd": step_cost, "cacheSavedUsd": step_saved, "continuations": continuations}]);
+                    let entry = json!([{"turnId": turn_id, "inputTokens": result.usage.as_ref().map(|u| u.input_tokens).unwrap_or(0), "outputTokens": result.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0), "cachedTokens": result.usage.as_ref().map(|u| u.cached_tokens).unwrap_or(0), "cacheMissTokens": result.usage.as_ref().map(|u| u.cache_miss_tokens).unwrap_or(0), "reasoningTokens": result.usage.as_ref().map(|u| u.reasoning_tokens).unwrap_or(0), "cacheHitRate": result.usage.as_ref().map(|u| u.cache_hit_rate).unwrap_or(0.0), "latencyMs": latency_ms, "ttftMs": result.ttft_ms, "costUsd": step_cost, "cacheSavedUsd": step_saved, "continuations": continuations, "ts": now_iso()}]);
                     self.meta.extra.insert("assistantStats".into(), entry);
                 }
             }
@@ -1260,7 +1471,10 @@ impl SessionRuntime {
             if steps == 1 {
                 if let Ok(Some(goal)) = self.host.goals.get(&self.id) { let _ = self.host.goals.record_turn(&self.id, turn_usage.as_ref().map(|u| u.total_tokens).unwrap_or(0)); let _ = goal; }
             }
-            if !has_tools { break 'outer; }
+            if !has_tools {
+                if self.host.has_steering(&self.id) { continue; }
+                break 'outer;
+            }
             let calls = assistant_message.tool_calls.clone().unwrap_or_default();
             for call in calls {
                 if self.cancel_flag.load(Ordering::SeqCst) || external_cancel.as_ref().map(|f| f.load(Ordering::SeqCst)).unwrap_or(false) { status = "aborted".into(); error = Some("Aborted by user".into()); break 'outer; }
@@ -1296,7 +1510,7 @@ impl SessionRuntime {
                     Err(e) => ("failed", format!("Error: {}", e.message), json!(format!("Error: {}", e.message))),
                 };
                 emit(json!({"type": "tool_end", "sessionId": self.id, "turnId": turn_id, "id": call.id, "name": name, "args": args, "status": status_str, "output": output_text, "durationMs": duration_ms}));
-                let tool_message = Message { role: "tool".into(), content: stored_content, reasoning_content: None, tool_calls: None, tool_call_id: Some(call.id.clone()), name: Some(name) };
+                let tool_message = Message { role: "tool".into(), content: stored_content, reasoning_content: None, tool_calls: None, tool_call_id: Some(call.id.clone()), name: Some(name), thought_signature: None };
                 let _ = self.host.store.append_message(&mut self.session, tool_message, Some(&turn_id));
                 self.meta = self.session.meta.clone();
             }
@@ -1311,6 +1525,13 @@ impl SessionRuntime {
                     let _ = self.host.goals.set_status(&self.id, &new_status, if new_status == "completed" { detail.as_deref() } else { None }, if new_status == "blocked" { detail.as_deref() } else { None }, None, None);
                 }
                 let _ = goal;
+            }
+        }
+        self.fill_missing_tool_results(&turn_id);
+        if status != "completed" {
+            let pending = self.host.take_steering(&self.id);
+            if !pending.is_empty() {
+                emit(json!({"type": "steering_returned", "sessionId": self.id, "turnId": turn_id, "messages": pending}));
             }
         }
         self.running = false;

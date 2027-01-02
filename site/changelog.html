@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Changelog — HarDeep</title>
-  <meta name="description" content="HarDeep development timeline from the first commit on 2026-09-12 through v0.1.0–v0.7.5 (current) on 2027-01-02.">
+  <meta name="description" content="HarDeep development timeline from the first commit on 2026-09-12 through v0.1.0–v0.7.6 (current) on 2027-01-03.">
   <meta name="theme-color" content="#06111f">
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="stylesheet" href="styles.css">
@@ -25,11 +25,11 @@
   <main id="main">
     <section class="page-hero">
       <div class="container">
-        <div class="eyebrow">From zero · 2026-09-12 → 2027-01-02</div>
-        <h1>One hundred and twelve days.<br>One kernel at a time.</h1>
-        <p>HarDeep was built in the open from an empty repository: foundation, provider, context tide, tools, runtime, TUI, CLI, website, docs and the current v0.7.5 release. The timeline is grouped into twenty-two active milestones with extra detail for the September and October foundation work. Each kernel component is reviewed against DeepSeek Harness only.</p>
+        <div class="eyebrow">From zero · 2026-09-12 → 2027-01-03</div>
+        <h1>One hundred and thirteen days.<br>One kernel at a time.</h1>
+        <p>HarDeep was built in the open from an empty repository: foundation, provider, context tide, tools, runtime, TUI, CLI, website, docs and the current v0.7.6 release. The timeline is grouped into twenty-three active milestones with extra detail for the September and October foundation work. Each kernel component is reviewed against DeepSeek Harness only.</p>
         <div class="hero-meta" style="margin-top:20px">
-          <span class="pill"><span class="dot"></span>v0.1.0 → v0.7.5 (current)</span>
+          <span class="pill"><span class="dot"></span>v0.1.0 → v0.7.6 (current)</span>
           <span class="pill amber"><span class="dot"></span>MIT · original work</span>
           <span class="pill">pure Rust · zero npm runtime dependencies</span>
         </div>
@@ -40,9 +40,20 @@
       <div class="container">
         <div class="timeline">
           <article class="tl-item major" data-reveal>
+            <div class="tl-date"><b>2027-01-03</b>v0.7.6</div>
+            <div class="tl-card">
+              <div class="ver amber">● CURRENT RELEASE · v0.7.6</div>
+              <h3>Runtime hardening: cancellation, overflow recovery, multimodal history, steering and session branching</h3>
+              <p>User aborts now propagate into every running tool: bash runs in its own process group and receives SIGKILL on timeout or cancel while keeping partial output, while web_search, web_fetch, task_output, MCP calls, subagents and workflows all observe the session cancel flag. External cancel flags are mirrored into the runtime and watched during provider streaming, and the TUI returns queued follow-ups to the composer after an aborted or failed turn instead of running them automatically. Aborted multi-tool batches persist a synthetic error result for every unexecuted tool call, and request building repairs missing tool results or orphan tool messages so later turns remain valid.</p>
+              <p>Provider context-overflow errors are classified across 400/413/422 responses and trigger a bounded recovery path: consolidate and force-fold older history with a zero keep budget, rebuild the request and retry once; oversize user/assistant messages are capped into a prefix/suffix window with the full text stored in EvidenceStore and recoverable through <code>evidence_recall</code>, and the keep-cut boundary now handles a newest message that exceeds the keep budget. Anthropic tool results keep text, base64 images and PDFs; Gemini tool results keep images/files as sibling inline parts and persist/echo <code>thoughtSignature</code> values while OpenAI-compatible requests strip those fields; MCP results preserve images as multimodal output and structuredContent.</p>
+              <p>Subagents and workflows inherit the parent session route. Rewind prunes removed-turn usage from totals, per-turn and assistant stats and resets last-request usage, and <code>sessions fork --at &lt;turn&gt;</code> forks a session before a chosen user turn with recalculated statistics and no mutation of the original. Running turns accept steering messages through <code>Host::steer</code> and inject them at the next safe boundary before the next model request; aborted or failed turns return pending steering items to the composer. <code>web_fetch</code> follows safe cross-host redirects with per-hop SSRF/DNS checks. The offline suite expands to cover these cancellation, recovery, protocol, steering, fork, shell and redirect behaviors with real local-provider fixtures.</p>
+            </div>
+          </article>
+
+          <article class="tl-item major" data-reveal>
             <div class="tl-date"><b>2027-01-02</b>v0.7.5</div>
             <div class="tl-card">
-              <div class="ver amber">● CURRENT RELEASE · v0.7.5</div>
+              <div class="ver">previous release · v0.7.5</div>
               <h3>Tianshu-style compact transcript: grouped tool cards and inline thinking review</h3>
               <p>The terminal transcript has been rebuilt around the way Tianshu-harness manages bash, tools and thinking: one clean evidence line per action, repetitive work grouped, full details one click away, and no raw output flooding scrollback. Tool cards render a Claude Code/Tianshu-style header such as <code>✓ Run  cargo test --test context · done 1.4s</code> with a status glyph and color, a family-colored verb (Run / Read / Search / Find / Patch / Write / Fetch / Agent), muted arguments and <code>⎿</code> output rails. Successful output is compact by default — short run commands show up to two lines, truncated runs show only the blue truncation line with bash <code>[exit … · sandbox …]</code> metadata four spaces after it (<code>… +N lines    [exit 0 · …]</code>) and hide the raw tail until expanded, read/search cards stay single-line, errors keep the last four lines, and write/edit diffs plus test results are colored red/green/amber/cyan. Click a card to expand or collapse it; expanded output caps at 240 lines with a clear remainder marker, and MCP/unknown tools stay honest as <code>mcp·server:tool</code>.</p>
               <p>Consecutive short non-mutating bash commands collapse into one <code>✓ Ran N shell commands · 1.4s</code> line, while mutating commands (<code>rm</code>, <code>cp</code>, <code>mv</code>, redirection, <code>git commit/push</code>, <code>npm install</code>, <code>make</code> and similar) remain individual cards. Consecutive read/search/list calls collapse into <code>Searched N patterns · Read N files · Listed N dirs</code>. Clicking a group summary expands or collapses every card in the group; failed commands keep their tail diagnostics visible even while collapsed. The Ctrl+O and Ctrl+T shortcuts and their UI hints were removed; expansion is mouse-click only and the status bar keeps just the mode on the left.</p>
@@ -345,7 +356,7 @@
   <footer class="site-footer">
     <div class="container">
       <div class="footer-bottom" style="margin-top:0;border-top:0;padding-top:0">
-        <span>© 2026–2027 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.7.5</span>
+        <span>© 2026–2027 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.7.6</span>
         <span><a href="index.html">Home</a> · <a href="docs.html">Docs</a> · <a href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">GitHub ↗</a></span>
       </div>
     </div>

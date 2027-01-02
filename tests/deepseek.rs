@@ -13,8 +13,13 @@ struct Seen { url: String, body: Option<Value> }
 struct Server { base: String, seen: Arc<Mutex<Vec<Seen>>> }
 
 type Handler = Arc<dyn Fn(&str, &Value) -> (String, String) + Send + Sync>;
+type RawHandler = Arc<dyn Fn(&str, &Value) -> (u16, String, String) + Send + Sync>;
 
 async fn start_server(handler: Handler) -> Server {
+    start_raw_server(Arc::new(move |url, body| { let (ct, text) = handler(url, body); (200, ct, text) })).await
+}
+
+async fn start_raw_server(handler: RawHandler) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let seen: Arc<Mutex<Vec<Seen>>> = Arc::new(Mutex::new(Vec::new()));
@@ -56,9 +61,10 @@ async fn start_server(handler: Handler) -> Server {
                 let body_raw = raw.get(hdr_end + 4..).unwrap_or(&[]);
                 let body: Option<Value> = serde_json::from_slice(body_raw).ok();
                 seen.lock().unwrap().push(Seen { url: url.clone(), body: body.clone() });
-                let (content_type, response_body) = handler(&url, body.as_ref().unwrap_or(&json!({})));
+                let (status, content_type, response_body) = handler(&url, body.as_ref().unwrap_or(&json!({})));
+                let reason = match status { 200 => "OK", 400 => "Bad Request", 413 => "Payload Too Large", 500 => "Internal Server Error", _ => "Error" };
                 let resp = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    "HTTP/1.1 {status} {reason}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
                     response_body.len(), response_body
                 );
                 let _ = stream.write_all(resp.as_bytes()).await;
@@ -337,7 +343,7 @@ async fn deepseek_explorer_subagent_uses_non_thinking_route() {
         }
     })).await;
     let (host, _home, _cwd) = deepseek_host(&server, json!({}), &[]).await;
-    let out = host.run_subagent(None, "inspect the workspace", "explorer", None, "auto-edit", "all", 0).await.unwrap();
+    let out = host.run_subagent(None, "inspect the workspace", "explorer", None, "auto-edit", "all", 0, None, None).await.unwrap();
     assert_eq!(out, "subagent finished");
     let reqs = server.seen.lock().unwrap().clone();
     assert!(reqs.len() >= 2);
@@ -586,5 +592,163 @@ async fn malformed_tool_arguments_surface_as_tool_errors_for_model_repair() {
     assert_eq!(failed_ends, 2, "tool_end should report failed for malformed arguments");
     let start_with_error = events.iter().find(|e| e["type"] == "tool_start" && e["id"] == "call_bad").unwrap();
     assert!(start_with_error["argsError"].as_str().unwrap_or("").contains("Invalid arguments"));
+    host.shutdown().await;
+}
+
+
+#[tokio::test]
+async fn context_overflow_error_compacts_and_retries_once() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let calls2 = calls.clone();
+    let server = start_raw_server(Arc::new(move |_url, body| {
+        let mut n = calls2.lock().unwrap(); *n += 1;
+        if *n == 1 {
+            let _ = body;
+            return (400, "application/json".into(), json!({"error":{"message":"This model's maximum context length is 128000 tokens. However, your messages resulted in 200000 tokens.","type":"invalid_request_error","code":"context_length_exceeded"}}).to_string());
+        }
+        let (ct, text) = sse(vec![
+            json!({"choices":[{"delta":{"content":"recovered after compaction"}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":5}}),
+        ]);
+        (200, ct, text)
+    })).await;
+    let (host, _home, _cwd) = deepseek_host(&server, json!({}), &[]).await;
+    let rt = host.new_session(None).await.unwrap();
+    let result = { let mut r = rt.lock().await; r.send_message("a very long prompt", vec![], None).await.unwrap() };
+    assert_eq!(result.status, "completed", "{:?}", result.error);
+    assert_eq!(result.text, "recovered after compaction");
+    assert_eq!(*calls.lock().unwrap(), 2, "one overflow failure + one successful retry");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn steering_message_is_injected_after_tool_before_next_model_call() {
+    let server = start_server(Arc::new(|_url, body| {
+        let has_tool_result = body["messages"].as_array().map(|a| a.iter().any(|m| m["role"] == "tool")).unwrap_or(false);
+        if !has_tool_result {
+            sse(vec![
+                json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_sleep","type":"function","function":{"name":"bash","arguments":"{\"command\":\"sleep 0.7\"}"}}]}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":200,"completion_tokens":20}}),
+            ])
+        } else {
+            sse(vec![
+                json!({"choices":[{"delta":{"content":"steered final answer"}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":220,"completion_tokens":5}}),
+            ])
+        }
+    })).await;
+    let (host, _home, _cwd) = deepseek_host(&server, json!({"mode":"full-auto"}), &[]).await;
+    let rt = host.new_session(None).await.unwrap();
+    let sid = rt.lock().await.id.clone();
+    let rt_task = rt.clone();
+    let task = tokio::spawn(async move {
+        let mut r = rt_task.lock().await;
+        r.send_message("run a slow tool", vec![], None).await.unwrap()
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    host.steer(&sid, "steer: mention the blue door").unwrap();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(10), task).await.expect("steering turn timed out").unwrap();
+    assert_eq!(result.status, "completed", "{:?}", result.error);
+    let reqs = server.seen.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 2, "tool call request + steered follow-up request");
+    let second = reqs[1].body.as_ref().unwrap();
+    let messages = second["messages"].as_array().unwrap();
+    let tool_idx = messages.iter().position(|m| m["role"] == "tool").expect("tool result present");
+    let steer_idx = messages.iter().position(|m| m["role"] == "user" && m["content"].as_str().map(|s| s.contains("blue door")).unwrap_or(false)).expect("steering user message delivered");
+    assert!(steer_idx > tool_idx, "steering must arrive after the tool result, before the next model request");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn subagent_inherits_parent_session_selection() {
+    let server = start_server(Arc::new(|url, body| {
+        if url.starts_with("/alt/") {
+            assert_eq!(body["model"].as_str(), Some("alt-model"));
+            return sse(vec![
+                json!({"choices":[{"delta":{"content":"child used alt route"}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":30,"completion_tokens":4}}),
+            ]);
+        }
+        let has_tool_result = body["messages"].as_array().map(|a| a.iter().any(|m| m["role"] == "tool")).unwrap_or(false);
+        if !has_tool_result {
+            sse(vec![
+                json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_agent","type":"function","function":{"name":"agent","arguments":"{\"prompt\":\"inspect the repo\",\"role\":\"explorer\"}"}}]}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":50,"completion_tokens":10}}),
+            ])
+        } else {
+            sse(vec![
+                json!({"choices":[{"delta":{"content":"done"}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":60,"completion_tokens":2}}),
+            ])
+        }
+    })).await;
+    let extra = json!({
+        "mode": "full-auto",
+        "providers": {"alt": {"kind": "openai-compatible", "label": "Alt", "baseUrl": format!("{}/alt", server.base), "models": ["alt-model"], "enabled": true}}
+    });
+    let (host, _home, _cwd) = deepseek_host(&server, extra, &[]).await;
+    let rt = host.new_session(None).await.unwrap();
+    { let mut r = rt.lock().await; r.set_model(Some("alt"), Some("alt-model"), None).await.unwrap(); }
+    let result = { let mut r = rt.lock().await; r.send_message("delegate this", vec![], None).await.unwrap() };
+    assert_eq!(result.status, "completed", "{:?}", result.error);
+    let reqs = server.seen.lock().unwrap().clone();
+    assert!(reqs.iter().any(|r| r.url.starts_with("/alt/") && r.body.as_ref().and_then(|b| b["model"].as_str()) == Some("alt-model")), "subagent must use the parent session's selected provider/model");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn abort_mid_multitool_batch_persists_every_tool_result_and_next_turn_succeeds() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let calls2 = calls.clone();
+    let server = start_server(Arc::new(move |_url, body| {
+        let mut n = calls2.lock().unwrap(); *n += 1;
+        if *n == 1 {
+            return sse(vec![
+                json!({"choices":[{"delta":{"tool_calls":[
+                    {"index":0,"id":"call_slow","type":"function","function":{"name":"bash","arguments":"{\"command\":\"sleep 5\"}"}},
+                    {"index":1,"id":"call_second","type":"function","function":{"name":"list_dir","arguments":"{}"}}
+                ]}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":100,"completion_tokens":10}}),
+            ]);
+        }
+        let _ = body;
+        sse(vec![
+            json!({"choices":[{"delta":{"content":"continued cleanly"}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":120,"completion_tokens":4}}),
+        ])
+    })).await;
+    let (host, _home, _cwd) = deepseek_host(&server, json!({"mode":"full-auto"}), &[]).await;
+    let rt = host.new_session(None).await.unwrap();
+    let sid = rt.lock().await.id.clone();
+    let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag_cancel = flag.clone();
+    let rt_task = rt.clone();
+    let task = tokio::spawn(async move {
+        let mut r = rt_task.lock().await;
+        r.send_message("run two tools", vec![], Some(flag_cancel)).await.unwrap()
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    let abort_started = std::time::Instant::now();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(3), task).await.expect("aborted turn hung").unwrap();
+    assert!(abort_started.elapsed() < std::time::Duration::from_secs(2), "abort must interrupt the running tool promptly, took {:?}", abort_started.elapsed());
+    assert_eq!(result.status, "aborted", "{:?}", result.error);
+    let saved = host.store.load(&sid).unwrap();
+    let msgs = host.store.messages(&saved);
+    let assistant_idx = msgs.iter().position(|m| m.role == "assistant" && m.tool_calls.is_some()).expect("assistant tool batch saved");
+    let call_ids: Vec<String> = msgs[assistant_idx].tool_calls.as_ref().unwrap().iter().map(|c| c.id.clone()).collect();
+    assert_eq!(call_ids.len(), 2);
+    for id in &call_ids {
+        assert!(msgs[assistant_idx + 1..].iter().any(|m| m.role == "tool" && m.tool_call_id.as_deref() == Some(id.as_str())), "missing tool result for {id}: {msgs:?}");
+    }
+    // Next turn must be accepted with the repaired history.
+    let result2 = { let mut r = rt.lock().await; r.send_message("continue", vec![], None).await.unwrap() };
+    assert_eq!(result2.status, "completed", "{:?}", result2.error);
+    let reqs = server.seen.lock().unwrap().clone();
+    let last_req = reqs.last().unwrap().body.as_ref().unwrap();
+    let sent_msgs = last_req["messages"].as_array().unwrap();
+    for id in &call_ids {
+        assert!(sent_msgs.iter().any(|m| m["role"] == "tool" && m["tool_call_id"].as_str() == Some(id.as_str())), "provider request missing tool result for {id}");
+    }
     host.shutdown().await;
 }

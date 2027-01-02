@@ -112,5 +112,5 @@ statically indexed package commands.
 
 ## Demo
 
-`docs/demo.gif` is rendered from real TUI snapshots (v0.7.5: compact tool cards,
+`docs/demo.gif` is rendered from real TUI snapshots (v0.7.5 recording reused for v0.7.6: compact tool cards,
 grouped bash and read/search calls, streaming thinking tail and inline thinking review). Dev-only rendering helpers live outside the runtime crate.

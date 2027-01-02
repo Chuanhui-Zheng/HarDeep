@@ -998,6 +998,18 @@ impl TuiApp {
                     }
                 }
             }
+            "steering_injected" => {
+                if let Some(text) = ev.get("text").and_then(Value::as_str) {
+                    if let Some(pos) = self.queue.iter().position(|q| q == text) { self.queue.remove(pos); }
+                    self.toast("steering delivered", "accent");
+                }
+            }
+            "steering_returned" => {
+                if let Some(msgs) = ev.get("messages").and_then(Value::as_array) {
+                    let pending: Vec<String> = msgs.iter().filter_map(Value::as_str).map(String::from).collect();
+                    if !pending.is_empty() { self.queue = pending; }
+                }
+            }
             "turn_end" => {
                 self.running = false; self.streaming = None; self.thinking_started_at = None;
                 let status = ev.get("status").and_then(Value::as_str).unwrap_or("completed");
@@ -1005,8 +1017,17 @@ impl TuiApp {
                     let msg = ev.get("error").and_then(Value::as_str).unwrap_or(if status == "aborted" { "Aborted by user" } else { "Turn failed" }).to_string();
                     if !self.transcript.iter().rev().take(1).any(|b| matches!(b, Block::Error { message } if message == &msg)) { self.transcript.push(Block::Error { message: msg }); }
                 }
-                let next = if !self.queue.is_empty() { Some(self.queue.remove(0)) } else { None };
-                if let Some(text) = next { self.spawn_turn(text); }
+                if status == "completed" {
+                    let next = if !self.queue.is_empty() { Some(self.queue.remove(0)) } else { None };
+                    if let Some(text) = next { self.spawn_turn(text); }
+                } else if !self.queue.is_empty() {
+                    // Pi-style abort/error: do not auto-run queued follow-ups.
+                    // Return them to the composer so the user decides what to send.
+                    let restored = self.queue.join("\n");
+                    self.queue.clear();
+                    if self.input.trim().is_empty() { self.input = restored; self.cursor = self.input.chars().count(); }
+                    self.toast("queued message returned to composer", "warning");
+                }
             }
             "error" | "client_error" => {
                 if let Some(msg) = ev.get("message").and_then(Value::as_str) { if !self.transcript.iter().rev().take(1).any(|b| matches!(b, Block::Error { message } if message == msg)) { self.transcript.push(Block::Error { message: msg.to_string() }); } }
@@ -1344,7 +1365,12 @@ impl TuiApp {
                 if line.is_empty() { return Ok(()); }
                 self.input_history.push(line.clone());
                 if line.starts_with('/') { self.handle_slash(&line).await?; }
-                else if self.running { self.queue.push(line.clone()); self.toast("queued for the next turn", "muted"); }
+                else if self.running {
+                    let sent = self.runtime_id.as_deref().map(|sid| self.host.steer(sid, &line).is_ok()).unwrap_or(false);
+                    self.queue.push(line.clone());
+                    if sent { self.toast("queued as steering (delivered after current tool)", "muted"); }
+                    else { self.toast("queued for the next turn", "muted"); }
+                }
                 else { self.spawn_turn(line); }
             }
             _ => {}

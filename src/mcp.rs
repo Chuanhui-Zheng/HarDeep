@@ -1,4 +1,5 @@
 use crate::core::*;
+use crate::tools::{ToolOutput, wait_cancel};
 use base64::Engine;
 use regex::Regex;
 use serde_json::{json, Value};
@@ -226,24 +227,57 @@ impl McpConnection {
         conn.state = "ready".into();
         conn
     }
-    async fn call_tool(&self, name: &str, args: Value) -> std::result::Result<String, String> {
+    async fn call_tool(&self, name: &str, args: Value, cancel: Option<Arc<AtomicBool>>) -> std::result::Result<ToolOutput, String> {
         let timeout = self.cfg.get("timeoutMs").and_then(Value::as_u64).unwrap_or(DEFAULT_TIMEOUT_MS).max(DEFAULT_TIMEOUT_MS);
-        let result = self.transport.request("tools/call", json!({"name": name, "arguments": if args.is_object() { args } else { json!({}) }}), timeout).await?;
-        let mut parts = Vec::new();
+        let request = self.transport.request("tools/call", json!({"name": name, "arguments": if args.is_object() { args } else { json!({}) }}), timeout);
+        let result = tokio::select! {
+            r = request => r?,
+            _ = wait_cancel(cancel) => return Err("Cancelled by user".into()),
+        };
+        let mut parts: Vec<String> = Vec::new();
+        let mut images: Vec<String> = Vec::new();
         if let Some(content) = result.get("content").and_then(Value::as_array) {
             for item in content {
                 match item.get("type").and_then(Value::as_str).unwrap_or("") {
                     "text" => parts.push(item.get("text").and_then(Value::as_str).unwrap_or("").to_string()),
-                    "image" => parts.push(format!("[image {} · base64 omitted]", item.get("mimeType").and_then(Value::as_str).unwrap_or("image"))),
-                    "resource" => parts.push(item.get("resource").and_then(|r| r.get("text")).and_then(Value::as_str).map(String::from).unwrap_or_else(|| format!("[resource {}]", item.get("resource").and_then(|r| r.get("uri")).and_then(Value::as_str).unwrap_or("")))),
+                    "image" => {
+                        let mime = item.get("mimeType").and_then(Value::as_str).unwrap_or("image/png");
+                        if let Some(data) = item.get("data").and_then(Value::as_str).filter(|d| !d.is_empty()) {
+                            images.push(format!("data:{mime};base64,{data}"));
+                        } else {
+                            parts.push(format!("[image {mime} · no data returned]"));
+                        }
+                    }
+                    "resource" => {
+                        let r = item.get("resource");
+                        if let Some(t) = r.and_then(|r| r.get("text")).and_then(Value::as_str) {
+                            parts.push(t.to_string());
+                        } else if let Some(data) = r.and_then(|r| r.get("blob")).and_then(Value::as_str) {
+                            let mime = r.and_then(|r| r.get("mimeType")).and_then(Value::as_str).unwrap_or("image/png");
+                            if mime.starts_with("image/") { images.push(format!("data:{mime};base64,{data}")); }
+                            else { parts.push(format!("[resource {mime} · {} bytes base64 omitted]", data.len())); }
+                        } else {
+                            parts.push(format!("[resource {}]", r.and_then(|r| r.get("uri")).and_then(Value::as_str).unwrap_or("")));
+                        }
+                    }
                     "resource_link" => parts.push(format!("[resource {} · {}]", item.get("uri").and_then(Value::as_str).unwrap_or(""), item.get("name").and_then(Value::as_str).unwrap_or(""))),
                     _ => parts.push(item.to_string()),
                 }
             }
         }
-        let text = if parts.is_empty() { result.get("structuredContent").map(|s| serde_json::to_string_pretty(s).unwrap_or_default()).unwrap_or_else(|| "(no output)".into()) } else { parts.join("\n").trim().to_string() };
+        let structured = result.get("structuredContent").cloned();
+        let mut text = parts.join("\n").trim().to_string();
+        if let Some(sc) = &structured {
+            if text.is_empty() {
+                text = serde_json::to_string_pretty(sc).unwrap_or_default();
+            } else {
+                text.push_str(&format!("\n[structuredContent]\n{}", serde_json::to_string_pretty(sc).unwrap_or_default()));
+            }
+        }
+        if text.is_empty() && images.is_empty() { text = "(no output)".into(); }
         if result.get("isError").and_then(Value::as_bool).unwrap_or(false) { return Err(text); }
-        Ok(text)
+        if images.is_empty() { Ok(ToolOutput::Text(text)) }
+        else { Ok(ToolOutput::Multimodal { text, images, meta: json!({"server": self.name, "tool": name, "structuredContent": structured}) }) }
     }
     async fn read_resource(&self, uri: &str) -> std::result::Result<Vec<Value>, String> {
         let result = self.transport.request("resources/read", json!({"uri": uri}), DEFAULT_TIMEOUT_MS).await?;
@@ -294,11 +328,17 @@ impl McpManager {
     pub fn set_registered(&self, server: &str, names: Vec<String>) {
         self.registered.lock().unwrap().insert(server.to_string(), names);
     }
-    pub async fn call_tool(&self, server: &str, tool: &str, args: Value) -> Result<String> {
+    pub async fn call_tool(&self, server: &str, tool: &str, args: Value) -> Result<ToolOutput> {
+        self.call_tool_cancellable(server, tool, args, None).await
+    }
+    pub async fn call_tool_cancellable(&self, server: &str, tool: &str, args: Value, cancel: Option<Arc<AtomicBool>>) -> Result<ToolOutput> {
         let conn = self.connections.lock().unwrap().get(server).cloned().ok_or_else(|| HarDeepError::with_code(format!("MCP server \"{server}\" is not connected"), "MCP_UNAVAILABLE", 1))?;
         if conn.state != "ready" { return Err(HarDeepError::with_code(format!("MCP server \"{server}\" is not connected"), "MCP_UNAVAILABLE", 1)); }
-        let text = conn.call_tool(tool, args).await.map_err(|e| HarDeepError::with_code(e, "MCP_TOOL_ERROR", 1))?;
-        Ok(truncate_end(&text, 200_000, "\n[MCP output truncated]"))
+        let out = conn.call_tool(tool, args, cancel).await.map_err(|e| if e == "Cancelled by user" { HarDeepError::with_code(e, "ABORTED", 130) } else { HarDeepError::with_code(e, "MCP_TOOL_ERROR", 1) })?;
+        Ok(match out {
+            ToolOutput::Text(t) => ToolOutput::Text(truncate_end(&t, 200_000, "\n[MCP output truncated]")),
+            ToolOutput::Multimodal { text, images, meta } => ToolOutput::Multimodal { text: truncate_end(&text, 200_000, "\n[MCP output truncated]"), images, meta },
+        })
     }
     pub async fn list_resources(&self, server: Option<&str>) -> Vec<McpResource> {
         let conns: Vec<Arc<McpConnection>> = self.connections.lock().unwrap().values().filter(|c| c.state == "ready" && server.map(|s| c.name == s).unwrap_or(true)).cloned().collect();

@@ -24,7 +24,7 @@ fn user_turn(tag: &str, size: usize) -> Vec<Message> {
     let output: String = output.chars().take(650).collect();
     vec![
         Message::user(&prompt),
-        Message { role: "assistant".into(), content: json!(""), reasoning_content: Some(format!("Reasoning for {tag}: {}", "trace the call path and inspect the failing assertion carefully before editing. ".repeat(2))), tool_calls: Some(vec![ToolCall { id: format!("call_{tag}"), kind: "function".into(), function: FunctionCall { name: "bash".into(), arguments: json!({"command": format!("node --test tests/{tag}.test.js")}).to_string() } }]), tool_call_id: None, name: None },
+        Message { role: "assistant".into(), content: json!(""), reasoning_content: Some(format!("Reasoning for {tag}: {}", "trace the call path and inspect the failing assertion carefully before editing. ".repeat(2))), tool_calls: Some(vec![ToolCall { id: format!("call_{tag}"), kind: "function".into(), function: FunctionCall { name: "bash".into(), arguments: json!({"command": format!("node --test tests/{tag}.test.js")}).to_string() }, thought_signature: None }]), tool_call_id: None, name: None , thought_signature: None },
         Message::tool(&format!("call_{tag}"), "bash", &output),
         Message::new("assistant", json!(format!("Root cause for {tag}: {}", "the boundary check compares the wrong index. Next I will patch it and rerun the focused suite. ".repeat(2)))),
     ]
@@ -48,7 +48,7 @@ fn token_estimator_deterministic_and_budget() {
     assert!(estimate_tokens("中文") > estimate_tokens("ab"));
     let m = Message::user("hello");
     assert_eq!(estimate_message_tokens(&m), estimate_tokens("hello") + 4);
-    let complex = Message { role: "assistant".into(), content: json!("x"), reasoning_content: Some("think".into()), tool_calls: Some(vec![ToolCall { id: "1".into(), kind: "function".into(), function: FunctionCall { name: "bash".into(), arguments: "{\"command\":\"ls\"}".into() } }]), tool_call_id: None, name: None };
+    let complex = Message { role: "assistant".into(), content: json!("x"), reasoning_content: Some("think".into()), tool_calls: Some(vec![ToolCall { id: "1".into(), kind: "function".into(), function: FunctionCall { name: "bash".into(), arguments: "{\"command\":\"ls\"}".into() }, thought_signature: None }]), tool_call_id: None, name: None , thought_signature: None };
     assert!(estimate_message_tokens(&complex) > 10);
     let b = input_budget(1_000_000, 65_536);
     assert_eq!((b.window, b.reserve, b.usable), (1_000_000, 65_536, 934_464));
@@ -99,11 +99,11 @@ fn reasoning_burn_capsule_and_dedupe() {
     let mut engine = ContextEngine::new(info(), test_cfg(|_| {}), None, None, store.clone(), None);
     let messages = vec![
         Message::user("first"),
-        Message { role: "assistant".into(), content: json!("old answer"), reasoning_content: Some("OLD-REASONING-MUST-GO".into()), tool_calls: None, tool_call_id: None, name: None },
+        Message { role: "assistant".into(), content: json!("old answer"), reasoning_content: Some("OLD-REASONING-MUST-GO".into()), tool_calls: None, tool_call_id: None, name: None , thought_signature: None },
         Message::user("second"),
-        Message { role: "assistant".into(), content: json!(""), reasoning_content: Some("CURRENT-REASONING-KEEP".into()), tool_calls: Some(vec![ToolCall { id: "c1".into(), kind: "function".into(), function: FunctionCall { name: "read_file".into(), arguments: "{\"path\":\"a.js\"}".into() } }]), tool_call_id: None, name: None },
+        Message { role: "assistant".into(), content: json!(""), reasoning_content: Some("CURRENT-REASONING-KEEP".into()), tool_calls: Some(vec![ToolCall { id: "c1".into(), kind: "function".into(), function: FunctionCall { name: "read_file".into(), arguments: "{\"path\":\"a.js\"}".into() }, thought_signature: None }]), tool_call_id: None, name: None , thought_signature: None },
         Message::tool("c1", "read_file", "file body"),
-        Message { role: "assistant".into(), content: json!("working"), reasoning_content: Some("ALSO-CURRENT-KEEP".into()), tool_calls: None, tool_call_id: None, name: None },
+        Message { role: "assistant".into(), content: json!("working"), reasoning_content: Some("ALSO-CURRENT-KEEP".into()), tool_calls: None, tool_call_id: None, name: None , thought_signature: None },
     ];
     let assembled = engine.build_provider_messages("sys", &messages, &[]);
     assert!(assembled.messages[2].reasoning_content.is_none());
@@ -115,7 +115,7 @@ fn reasoning_burn_capsule_and_dedupe() {
     let huge = bash_output("huge", 240);
     let messages = vec![
         Message::user("run the suite"),
-        Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![ToolCall { id: "t1".into(), kind: "function".into(), function: FunctionCall { name: "bash".into(), arguments: "{\"command\":\"node --test\"}".into() } }]), tool_call_id: None, name: None },
+        Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![ToolCall { id: "t1".into(), kind: "function".into(), function: FunctionCall { name: "bash".into(), arguments: "{\"command\":\"node --test\"}".into() }, thought_signature: None }]), tool_call_id: None, name: None , thought_signature: None },
         Message::tool("t1", "bash", &huge),
         Message::new("assistant", json!("checking")),
     ];
@@ -134,10 +134,10 @@ fn reasoning_burn_capsule_and_dedupe() {
     let repeated = bash_output("repeat", 30);
     let messages = vec![
         Message::user("find the failure"),
-        Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![ToolCall { id: "a".into(), kind: "function".into(), function: FunctionCall { name: "grep".into(), arguments: "{\"pattern\":\"x\"}".into() } }]), tool_call_id: None, name: None },
+        Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![ToolCall { id: "a".into(), kind: "function".into(), function: FunctionCall { name: "grep".into(), arguments: "{\"pattern\":\"x\"}".into() }, thought_signature: None }]), tool_call_id: None, name: None , thought_signature: None },
         Message::tool("a", "grep", &repeated),
         Message::new("assistant", json!("retry")),
-        Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![ToolCall { id: "b".into(), kind: "function".into(), function: FunctionCall { name: "grep".into(), arguments: "{\"pattern\":\"x\"}".into() } }]), tool_call_id: None, name: None },
+        Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![ToolCall { id: "b".into(), kind: "function".into(), function: FunctionCall { name: "grep".into(), arguments: "{\"pattern\":\"x\"}".into() }, thought_signature: None }]), tool_call_id: None, name: None , thought_signature: None },
         Message::tool("b", "grep", &repeated),
         Message::new("assistant", json!("done")),
     ];
@@ -151,10 +151,10 @@ fn reasoning_burn_capsule_and_dedupe() {
     let short = "abcdefghij".repeat(16);
     let msgs = vec![
         Message::user("u"),
-        Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![ToolCall { id: "1".into(), kind: "function".into(), function: FunctionCall { name: "read_file".into(), arguments: "{\"path\":\"a\"}".into() } }]), tool_call_id: None, name: None },
+        Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![ToolCall { id: "1".into(), kind: "function".into(), function: FunctionCall { name: "read_file".into(), arguments: "{\"path\":\"a\"}".into() }, thought_signature: None }]), tool_call_id: None, name: None , thought_signature: None },
         Message::tool("1", "read_file", &short),
         Message::new("assistant", json!("x")),
-        Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![ToolCall { id: "2".into(), kind: "function".into(), function: FunctionCall { name: "read_file".into(), arguments: "{\"path\":\"a\"}".into() } }]), tool_call_id: None, name: None },
+        Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![ToolCall { id: "2".into(), kind: "function".into(), function: FunctionCall { name: "read_file".into(), arguments: "{\"path\":\"a\"}".into() }, thought_signature: None }]), tool_call_id: None, name: None , thought_signature: None },
         Message::tool("2", "read_file", &short),
         Message::new("assistant", json!("y")),
     ];
@@ -168,7 +168,7 @@ fn reasoning_burn_capsule_and_dedupe() {
 #[test]
 fn fold_cut_respects_tool_pairs_and_tail_budget() {
     let messages = vec![
-        Message::user(""), Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![]), tool_call_id: None, name: None },
+        Message::user(""), Message { role: "assistant".into(), content: json!(""), reasoning_content: None, tool_calls: Some(vec![]), tool_call_id: None, name: None , thought_signature: None },
         Message::tool("t", "x", ""), Message::new("assistant", json!("")), Message::tool("t2", "x", ""), Message::new("assistant", json!("")), Message::user(""), Message::new("assistant", json!("")),
     ];
     let tokens = vec![100, 100, 500, 100, 500, 100, 100, 100];
@@ -379,9 +379,9 @@ fn priced_info(echo: &str) -> ModelInfo {
 fn reasoning_echo_policy_respects_deepseek_tool_requirement() {
     let messages = vec![
         Message::user("first"),
-        Message { role: "assistant".into(), content: json!("old answer"), reasoning_content: Some("OLD-MUST-KEEP-WITH-TOOLS".into()), tool_calls: None, tool_call_id: None, name: None },
+        Message { role: "assistant".into(), content: json!("old answer"), reasoning_content: Some("OLD-MUST-KEEP-WITH-TOOLS".into()), tool_calls: None, tool_call_id: None, name: None , thought_signature: None },
         Message::user("second"),
-        Message { role: "assistant".into(), content: json!("new answer"), reasoning_content: Some("RECENT".into()), tool_calls: None, tool_call_id: None, name: None },
+        Message { role: "assistant".into(), content: json!("new answer"), reasoning_content: Some("RECENT".into()), tool_calls: None, tool_call_id: None, name: None , thought_signature: None },
     ];
     let tools = vec![json!({"type":"function","function":{"name":"read_file","parameters":{"type":"object"}}})];
     let mut tool_engine = ContextEngine::new(priced_info("tool-request"), test_cfg(|_| {}), None, None, EvidenceStore::new(None), None);
@@ -557,4 +557,49 @@ fn default_auto_compact_threshold_is_800k_tokens_and_caps_to_window() {
     let ledger = engine.build_provider_messages("SYS", &conversation(1), &[]).ledger;
     let threshold_tokens = (ledger.thresholds.compact_at * ledger.usable as f64).round() as u64;
     assert_eq!(threshold_tokens, 8_000, "80% of a 10k window");
+}
+
+#[tokio::test]
+async fn oversized_user_and_assistant_messages_are_capsuled_into_evidence() {
+    let dir = TempDir::new().unwrap();
+    let store = EvidenceStore::new(Some(dir.path().to_path_buf()));
+    let mut engine = ContextEngine::new(info(), test_cfg(|_| {}), None, None, store.clone(), None);
+    let huge_user = format!("{}TAIL-MARKER-USER", "A".repeat(12_000));
+    let huge_assistant = format!("{}TAIL-MARKER-ASSISTANT", "B".repeat(12_000));
+    let messages = vec![Message::user(&huge_user), Message::new("assistant", json!(huge_assistant))];
+    let assembled = engine.prepare("SYS", &messages, &[], None, false).await.unwrap();
+    assert_eq!(assembled.ledger.counts.capsules, 2, "both oversized messages should be capped");
+    let user_out = assembled.messages.iter().find(|m| m.role == "user").unwrap().text();
+    let assistant_out = assembled.messages.iter().find(|m| m.role == "assistant").unwrap().text();
+    for (out, marker, full, role) in [(user_out, "TAIL-MARKER-USER", &huge_user, "user_message"), (assistant_out, "TAIL-MARKER-ASSISTANT", &huge_assistant, "assistant_message")] {
+        assert!(out.contains("message truncated from"), "{out}");
+        assert!(out.contains(marker), "tail preserved: {out}");
+        assert!(out.contains("evidence_recall"), "{out}");
+        let id = EvidenceStore::id_for(full);
+        assert_eq!(store.get(&id).as_deref(), Some(full.as_str()), "full {role} text must be recoverable from evidence");
+        assert!(store.get(&id).unwrap().contains(&marker));
+    }
+}
+
+#[test]
+fn keep_cut_handles_newest_message_larger_than_budget() {
+    let huge = "X".repeat(50_000);
+    let msgs = vec![Message::user("old question"), Message::new("assistant", json!("old answer")), Message::user(&huge)];
+    let tokens = vec![50usize, 50, 20_000];
+    assert_eq!(choose_opencode_keep_cut(&msgs, 0, &tokens, 1000), Some(2), "fold older history, keep capped newest message");
+    let short = vec![Message::user("only one message")];
+    assert_eq!(choose_opencode_keep_cut(&short, 0, &[50], 1000), None);
+}
+
+#[tokio::test]
+async fn recover_overflow_forces_compaction_and_keeps_newest_turn() {
+    let mut engine = ContextEngine::new(info(), test_cfg(|_| {}), None, None, EvidenceStore::new(None), None);
+    let messages = conversation(6);
+    let newest_text = messages.last().unwrap().text();
+    let assembled = engine.recover_overflow("SYS", &messages, &[]).await.unwrap();
+    assert!(assembled.ledger.compacted, "recovery marks the ledger compacted");
+    assert!(!engine.state.folds.is_empty(), "overflow recovery should produce a fold chronicle");
+    assert!(!assembled.messages.is_empty());
+    assert!(assembled.messages.last().unwrap().text().contains(&newest_text[..newest_text.len().min(40)]), "newest reply stays in the kept tail");
+    assert!(assembled.messages.len() < messages.len(), "older history must be folded away");
 }

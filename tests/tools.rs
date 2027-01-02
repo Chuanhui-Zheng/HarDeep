@@ -203,17 +203,22 @@ fn web_fetch_retry_redirect_links_and_cache_helpers() {
     assert_eq!(web_retry_delay(403, 0, None), None);
     assert_eq!(web_retry_delay(404, 0, None), None);
 
-    // Same-site redirects: www normalization and http->https upgrade are allowed;
-    // cross-host, port changes and https->http downgrades are handed back.
+    // Public cross-host redirects (shorteners/CDNs/www) are followed; the next
+    // fetch hop re-runs SSRF checks. Downgrades, credentials and private hosts
+    // are still rejected.
     let https = url::Url::parse("https://example.com/docs/a").unwrap();
     assert_eq!(followable_redirect(&https, "/b").unwrap().as_str(), "https://example.com/b");
     assert_eq!(followable_redirect(&https, "https://www.example.com/b").unwrap().as_str(), "https://www.example.com/b");
-    assert!(followable_redirect(&https, "https://other.example/b").is_none());
+    assert_eq!(followable_redirect(&https, "https://other.example/b").unwrap().as_str(), "https://other.example/b");
     assert!(followable_redirect(&https, "http://example.com/b").is_none());
-    assert!(followable_redirect(&https, "https://example.com:8443/b").is_none());
+    assert!(followable_redirect(&https, "https://example.com:8443/b").is_some());
     let http = url::Url::parse("http://example.com/a").unwrap();
     assert_eq!(followable_redirect(&http, "https://example.com/b").unwrap().as_str(), "https://example.com/b");
     assert!(followable_redirect(&https, "/b?x=1").is_some());
+    assert!(followable_redirect(&https, "https://localhost/b").is_none());
+    assert!(followable_redirect(&https, "https://127.0.0.1/b").is_none());
+    assert!(followable_redirect(&https, "https://user:pass@other.example/b").is_none());
+    assert!(followable_redirect(&https, "file:///etc/passwd").is_none());
 
     // Readable markdown keeps absolute links, headings and lists, strips scripts.
     let base = url::Url::parse("https://example.com/docs/start").unwrap();
@@ -250,4 +255,65 @@ async fn web_fetch_rejects_localhost_and_metadata_before_attempting() {
     assert_eq!(err.code, "SSRF_BLOCKED", "{err:?}");
     let err = web_fetch_url("file:///etc/passwd", 4000, 1000).await.unwrap_err();
     assert_eq!(err.code, "INVALID_URL", "{err:?}");
+}
+
+fn shell_env() -> std::collections::BTreeMap<String, String> {
+    let mut env = std::collections::BTreeMap::new();
+    env.insert("PATH".into(), "/usr/bin:/bin".into());
+    env
+}
+
+#[tokio::test]
+async fn run_shell_command_timeout_kills_process_group_and_preserves_partial_output() {
+    let dir = TempDir::new().unwrap();
+    let marker = dir.path().join("child.pid");
+    let cmd = format!("printf 'partial-before-sleep'; sleep 20 & echo $! > {}; wait", marker.display());
+    let started = std::time::Instant::now();
+    let res = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        run_shell_command("/bin/sh", &["-c".into(), cmd], dir.path(), &shell_env(), 300, 10_000, None),
+    ).await.expect("run_shell_command did not return after timeout").unwrap();
+    assert!(res.timed_out, "{res:?}");
+    assert_eq!(res.exit_code, Some(124));
+    assert!(res.output.contains("partial-before-sleep"), "partial output preserved: {:?}", res.output);
+    assert!(res.error.as_deref().unwrap_or("").contains("timed out"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(3), "returned promptly after timeout");
+    #[cfg(unix)]
+    {
+        let pid_text = fs::read_to_string(&marker).unwrap_or_default();
+        if let Ok(pid) = pid_text.trim().parse::<i32>() {
+            let alive = unsafe { libc::kill(pid, 0) } == 0;
+            assert!(!alive, "grandchild sleep {pid} must be killed with the process group");
+        }
+    }
+}
+
+#[tokio::test]
+async fn run_shell_command_cancel_sets_cancelled_and_exit_130() {
+    let dir = TempDir::new().unwrap();
+    let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag2 = flag.clone();
+    let started = std::time::Instant::now();
+    let task = tokio::spawn(async move {
+        let dir_path = dir.path().to_path_buf();
+        run_shell_command("/bin/sh", &["-c".into(), "printf 'before-cancel'; sleep 20".into()], &dir_path, &shell_env(), 30_000, 10_000, Some(flag2)).await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    let res = tokio::time::timeout(std::time::Duration::from_secs(3), task).await.expect("cancelled command hung").unwrap().unwrap();
+    assert!(res.cancelled && !res.timed_out, "{res:?}");
+    assert_eq!(res.exit_code, Some(130));
+    assert!(res.output.contains("before-cancel"), "partial output preserved: {:?}", res.output);
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+}
+
+#[tokio::test]
+async fn run_shell_command_truncates_output_beyond_cap() {
+    let dir = TempDir::new().unwrap();
+    let res = run_shell_command("/bin/sh", &["-c".into(), "yes x | head -c 2000".into()], dir.path(), &shell_env(), 5_000, 100, None).await.unwrap();
+    assert_eq!(res.exit_code, Some(0), "{res:?}");
+    assert!(res.truncated, "{res:?}");
+    assert!(res.output.contains("[output truncated after 100 characters]"), "{:?}", res.output);
+    let body = res.output.split("\n[output truncated").next().unwrap();
+    assert_eq!(body.chars().count(), 100, "output capped at exactly the configured char limit");
 }

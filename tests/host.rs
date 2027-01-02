@@ -209,3 +209,39 @@ async fn route_capabilities_flag_gateway_degradation_and_doctor_surfaces_it() {
     assert!(degraded3.iter().any(|d| d.contains("non-beta endpoint")), "{degraded3:?}");
     host3.shutdown().await;
 }
+
+#[tokio::test]
+async fn rewind_apply_prunes_removed_turn_usage_and_stats() {
+    let (host, _home, _cwd) = setup_host(Some(provider_config()), &[], true, HostOptions::default()).await;
+    let rt = host.new_session(None).await.unwrap();
+    let mut r = rt.lock().await;
+    host.store.append_message(&mut r.session, Message::user("first"), Some("t1")).unwrap();
+    host.store.append_message(&mut r.session, Message::new("assistant", json!("one")), Some("t1")).unwrap();
+    host.store.append_message(&mut r.session, Message::user("second"), Some("t2")).unwrap();
+    host.store.append_message(&mut r.session, Message::new("assistant", json!("two")), Some("t2")).unwrap();
+    r.session.meta.extra.insert("totals".into(), json!({"inputTokens":300,"outputTokens":60,"cachedTokens":120,"cacheMissTokens":180,"requests":4,"turns":2,"costUsd":0.03,"cacheSavedUsd":0.01}));
+    r.session.meta.extra.insert("turnStats".into(), json!({
+        "t1":{"inputTokens":100,"outputTokens":20,"cachedTokens":40,"cacheMissTokens":60,"requests":2,"costUsd":0.01,"cacheSavedUsd":0.004},
+        "t2":{"inputTokens":200,"outputTokens":40,"cachedTokens":80,"cacheMissTokens":120,"requests":2,"costUsd":0.02,"cacheSavedUsd":0.006}
+    }));
+    r.session.meta.extra.insert("assistantStats".into(), json!([{"turnId":"t1"},{"turnId":"t2"}]));
+    r.session.meta.extra.insert("lastRequestUsage".into(), json!({"turnId":"t2"}));
+    r.session.meta.extra.insert("lastUsage".into(), json!({"inputTokens":200}));
+    host.store.save_meta(&mut r.session).unwrap();
+    let payload = host.rewind_apply(&mut r, 1).unwrap();
+    assert_eq!(payload["turnsRemaining"], 1);
+    assert_eq!(r.session.events.len(), 2);
+    let totals = &r.session.meta.extra["totals"];
+    assert_eq!(totals["inputTokens"], 100); assert_eq!(totals["outputTokens"], 20); assert_eq!(totals["cachedTokens"], 40); assert_eq!(totals["cacheMissTokens"], 60); assert_eq!(totals["requests"], 2); assert_eq!(totals["turns"], 1);
+    assert!((totals["costUsd"].as_f64().unwrap() - 0.01).abs() < 1e-9);
+    assert!(r.session.meta.extra["turnStats"].get("t2").is_none());
+    assert_eq!(r.session.meta.extra["assistantStats"].as_array().unwrap().len(), 1);
+    assert_eq!(r.session.meta.extra["lastRequestUsage"], Value::Null);
+    assert_eq!(r.session.meta.extra["lastUsage"], Value::Null);
+    // persisted to disk as well
+    let saved = host.store.load(&r.session.id).unwrap();
+    assert_eq!(saved.meta.extra["totals"]["inputTokens"], 100);
+    assert_eq!(saved.meta.extra["lastRequestUsage"], Value::Null);
+    drop(r);
+    host.shutdown().await;
+}

@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Chuanhui-Zheng/HarDeep/releases/latest"><img alt="Latest release" src="https://img.shields.io/badge/release-v0.7.5-5de4d0"></a>
+  <a href="https://github.com/Chuanhui-Zheng/HarDeep/releases/latest"><img alt="Latest release" src="https://img.shields.io/badge/release-v0.7.6-5de4d0"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ffb454"></a>
   <a href="#install"><img alt="written in Rust" src="https://img.shields.io/badge/core-pure%20Rust-b7410e"></a>
   <a href="#install"><img alt="install with npm" src="https://img.shields.io/badge/install-npm%20installer-cb3837"></a>
@@ -45,13 +45,13 @@
 npm install -g github:Chuanhui-Zheng/HarDeep
 
 # or pure Cargo
-cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.5 --locked
+cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.6 --locked
 
 # or the shell installer (prebuilt binary, Cargo fallback)
 curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh
 
 # or from the GitHub release asset
-npm install -g ./hardeep-0.7.5.tgz
+npm install -g ./hardeep-0.7.6.tgz
 ```
 
 The npm installer shows its own HarDeep banner, progress steps and coloured status panel (similar in spirit to Pi's installer, with an original black/teal/blue design). The Git install avoids npm lifecycle-script races: on the first `hardeep` launch it fetches the release binary or builds it with Cargo, then caches it in the installed package. It is only a launcher/installer; after installation `hardeep` is a single native binary. Start inside a project:

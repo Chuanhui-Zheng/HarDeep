@@ -173,9 +173,44 @@ pub fn tool_shell_env(base: &BTreeMap<String, String>) -> BTreeMap<String, Strin
 pub fn env_from_process() -> BTreeMap<String, String> { std::env::vars().collect() }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ShellResult { pub exit_code: Option<i32>, pub signal: Option<String>, pub timed_out: bool, pub duration_ms: u64, pub output: String, pub truncated: bool, pub error: Option<String> }
+pub struct ShellResult { pub exit_code: Option<i32>, pub signal: Option<String>, pub timed_out: bool, #[serde(default)] pub cancelled: bool, pub duration_ms: u64, pub output: String, pub truncated: bool, pub error: Option<String> }
 
-pub async fn run_shell_command(file: &str, args: &[String], cwd: &Path, env: &BTreeMap<String, String>, timeout_ms: u64, max_output_chars: usize) -> Result<ShellResult> {
+pub fn cancel_requested(cancel: &Option<Arc<AtomicBool>>) -> bool {
+    cancel.as_ref().map(|f| f.load(Ordering::SeqCst)).unwrap_or(false)
+}
+pub async fn wait_cancel(cancel: Option<Arc<AtomicBool>>) {
+    if let Some(flag) = cancel {
+        while !flag.load(Ordering::SeqCst) { tokio::time::sleep(Duration::from_millis(25)).await; }
+    } else {
+        std::future::pending::<()>().await;
+    }
+}
+fn kill_process_tree(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        // The shell was spawned in its own process group (process_group(0));
+        // signal the whole group so grandchildren cannot outlive a cancel/timeout.
+        unsafe { libc::kill(-(pid as i32), libc::SIGKILL); }
+    }
+    let _ = child.start_kill();
+}
+async fn read_pipe_limited<R: tokio::io::AsyncRead + Unpin>(mut reader: Option<R>, byte_cap: usize) -> Vec<u8> {
+    use tokio::io::AsyncReadExt;
+    let Some(mut r) = reader.take() else { return Vec::new(); };
+    let mut out = Vec::new(); let mut buf = [0u8; 4096];
+    loop {
+        match r.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let room = byte_cap.saturating_sub(out.len());
+                if room > 0 { out.extend_from_slice(&buf[..n.min(room)]); }
+            }
+        }
+    }
+    out
+}
+
+pub async fn run_shell_command(file: &str, args: &[String], cwd: &Path, env: &BTreeMap<String, String>, timeout_ms: u64, max_output_chars: usize, cancel: Option<Arc<AtomicBool>>) -> Result<ShellResult> {
     let started = Instant::now();
     let mut cmd = tokio::process::Command::new(file);
     cmd.args(args).current_dir(cwd).env_clear().envs(env).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
@@ -184,22 +219,36 @@ pub async fn run_shell_command(file: &str, args: &[String], cwd: &Path, env: &BT
         use std::os::unix::process::CommandExt;
         cmd.as_std_mut().process_group(0);
     }
-    let child = cmd.spawn().map_err(|e| HarDeepError::with_code(format!("Failed to run command: {e}"), "SPAWN_FAILED", 1))?;
-    let fut = child.wait_with_output();
-    let out = match tokio::time::timeout(Duration::from_millis(timeout_ms.max(1)), fut).await {
-        Ok(Ok(o)) => o,
-        Ok(Err(e)) => return Ok(ShellResult { exit_code: Some(127), signal: None, timed_out: false, duration_ms: started.elapsed().as_millis() as u64, output: String::new(), truncated: false, error: Some(e.to_string()) }),
-        Err(_) => {
-            return Ok(ShellResult { exit_code: Some(124), signal: None, timed_out: true, duration_ms: started.elapsed().as_millis() as u64, output: String::from_utf8_lossy(&[]).to_string(), truncated: false, error: Some(format!("timed out after {timeout_ms}ms")) });
+    let mut child = cmd.spawn().map_err(|e| HarDeepError::with_code(format!("Failed to run command: {e}"), "SPAWN_FAILED", 1))?;
+    let byte_cap = max_output_chars.saturating_mul(4).max(max_output_chars);
+    let stdout_task = tokio::spawn(read_pipe_limited(child.stdout.take(), byte_cap));
+    let stderr_task = tokio::spawn(read_pipe_limited(child.stderr.take(), byte_cap));
+    let mut timed_out = false; let mut cancelled = false;
+    let waiter = {
+        let deadline = tokio::time::sleep(Duration::from_millis(timeout_ms.max(1)));
+        tokio::pin!(deadline);
+        let cancel_wait = wait_cancel(cancel.clone());
+        tokio::pin!(cancel_wait);
+        tokio::select! {
+            res = child.wait() => res,
+            _ = &mut deadline => { timed_out = true; kill_process_tree(&mut child); child.wait().await }
+            _ = &mut cancel_wait => { cancelled = true; kill_process_tree(&mut child); child.wait().await }
         }
     };
-    let mut combined = Vec::new();
-    combined.extend_from_slice(&out.stdout); combined.extend_from_slice(&out.stderr);
+    let stdout = stdout_task.await.unwrap_or_default();
+    let stderr = stderr_task.await.unwrap_or_default();
+    let mut combined = Vec::new(); combined.extend_from_slice(&stdout); combined.extend_from_slice(&stderr);
     let text = String::from_utf8_lossy(&combined).to_string();
     let mut truncated = false;
     let output = if text.chars().count() > max_output_chars { truncated = true; format!("{}\n[output truncated after {max_output_chars} characters]", text.chars().take(max_output_chars).collect::<String>()) } else { text };
-    let signal = if out.status.code().is_none() { Some("signal".into()) } else { None };
-    Ok(ShellResult { exit_code: out.status.code(), signal, timed_out: false, duration_ms: started.elapsed().as_millis() as u64, output, truncated, error: None })
+    let (status, wait_error) = match waiter {
+        Ok(s) => (Some(s), None),
+        Err(e) => (None, Some(e.to_string())),
+    };
+    let exit_code = if cancelled { Some(130) } else if timed_out { Some(124) } else { status.as_ref().and_then(|s| s.code()).or(Some(127)) };
+    let signal = status.as_ref().map(|s| if s.code().is_none() { Some("signal".into()) } else { None }).unwrap_or(None);
+    let error = if cancelled { Some("cancelled by user".into()) } else if timed_out { Some(format!("timed out after {timeout_ms}ms")) } else { wait_error };
+    Ok(ShellResult { exit_code, signal, timed_out, cancelled, duration_ms: started.elapsed().as_millis() as u64, output, truncated, error })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -833,22 +882,27 @@ pub fn describe_web_http_failure(status: u16, attempts: usize, retry_after: Opti
 pub fn describe_http_failure(status: u16, attempts: usize, retry_after: Option<&str>, location: Option<&str>, body: &str) -> String {
     describe_web_http_failure(status, attempts, retry_after, location, body)
 }
-/// Same-site redirect rule: http→https on the same host is allowed; https→http
-/// and cross-host/port redirects are returned to the model instead.
+fn obviously_private_host(host: &str) -> bool {
+    let h = host.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    if h.is_empty() || h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local") || h.ends_with(".internal") || h == "0.0.0.0" || h == "::" || h == "::1" { return true; }
+    if let Ok(ip) = h.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local() || v.is_unspecified() || v.is_multicast() || v.is_broadcast(),
+            std::net::IpAddr::V6(v) => v.is_loopback() || v.is_unspecified() || v.is_unique_local() || v.is_unicast_link_local() || v.is_multicast(),
+        };
+    }
+    false
+}
+/// Redirect rule: safe cross-host hops (shorteners, CDNs, www/non-www, docs
+/// domains) are followed, with per-hop SSRF/DNS checks in fetch_direct. Never
+/// allow credential-bearing URLs, non-http(s) schemes, obvious private hosts,
+/// or an https→http protocol downgrade.
 pub fn followable_redirect(from: &url::Url, location: &str) -> Option<url::Url> {
     let to = from.join(location).ok()?;
     if !matches!(to.scheme(), "http" | "https") || !to.username().is_empty() || to.password().is_some() { return None; }
-    let norm = |h: &str| h.trim_start_matches("www.").to_ascii_lowercase();
-    let from_host = from.host_str()?; let to_host = to.host_str()?;
-    if norm(from_host) != norm(to_host) { return None; }
-    let scheme_ok = to.scheme() == from.scheme() || (from.scheme() == "http" && to.scheme() == "https");
-    if !scheme_ok { return None; }
-    if from.scheme() == to.scheme() {
-        if from.port() != to.port() { return None; }
-    } else {
-        let fp = from.port_or_known_default(); let tp = to.port_or_known_default();
-        if fp != tp && !(fp == Some(80) && tp == Some(443)) { return None; }
-    }
+    if from.scheme() == "https" && to.scheme() == "http" { return None; }
+    let to_host = to.host_str()?;
+    if obviously_private_host(to_host) { return None; }
     Some(to)
 }
 fn web_request_headers(req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -1055,7 +1109,7 @@ fn render_web_page(page: &WebPage, max_chars: usize, cache_age: Option<Duration>
     format!("{head}\n---\n{body}")
 }
 fn render_redirect_notice(original: &url::Url, status: u16, target: &str) -> String {
-    format!("REDIRECT DETECTED\nOriginal URL: {original}\nRedirect URL: {target}\nStatus: {status}\nThe redirect changes host, port or scheme and was not followed automatically. Call web_fetch again with the new URL if you trust it.")
+    format!("REDIRECT DETECTED\nOriginal URL: {original}\nRedirect URL: {target}\nStatus: {status}\nThe redirect points to an unsafe target (private host, credentials, protocol downgrade or non-http scheme) and was not followed automatically. Call web_fetch again with a public URL if you trust it.")
 }
 async fn web_fetch_url_inner(url: &str, max_chars: usize, deadline: Instant) -> Result<String> {
     let requested = parse_web_url(url)?;
@@ -1518,6 +1572,7 @@ impl ApprovalDecision {
 
 #[derive(Clone)]
 pub struct ToolContext {
+    pub cancel: Option<Arc<AtomicBool>>,
     pub cwd: PathBuf,
     pub home: PathBuf,
     pub session_id: String,
@@ -1547,7 +1602,7 @@ pub struct ToolContext {
 }
 impl ToolContext {
     pub fn minimal(cwd: &Path, home: &Path, mode: &str) -> Self {
-        Self { cwd: normalize_path(cwd), home: home.to_path_buf(), session_id: "ses_test".into(), turn_id: None, mode: mode.into(), trusted: true, rules: vec![], sandbox: SandboxConfig { enabled: false, ..Default::default() }, env: env_from_process(), platform: std::env::consts::OS.to_string(), tasks: Some(Arc::new(TaskManager::new(250_000))), evidence: EvidenceStore::new(None), memory: None, skills: None, mcp: None, multimodal: MultimodalConfig::default(), plan: Arc::new(Mutex::new(vec![])), checkpoint: None, note_change: None, set_plan: None, approve: None, spawn_subagent: None, run_workflow: None, max_subagent_depth: 1, depth: 0, allowed_tools: None }
+        Self { cancel: None, cwd: normalize_path(cwd), home: home.to_path_buf(), session_id: "ses_test".into(), turn_id: None, mode: mode.into(), trusted: true, rules: vec![], sandbox: SandboxConfig { enabled: false, ..Default::default() }, env: env_from_process(), platform: std::env::consts::OS.to_string(), tasks: Some(Arc::new(TaskManager::new(250_000))), evidence: EvidenceStore::new(None), memory: None, skills: None, mcp: None, multimodal: MultimodalConfig::default(), plan: Arc::new(Mutex::new(vec![])), checkpoint: None, note_change: None, set_plan: None, approve: None, spawn_subagent: None, run_workflow: None, max_subagent_depth: 1, depth: 0, allowed_tools: None }
     }
 }
 
@@ -1662,7 +1717,8 @@ pub fn create_default_registry() -> ToolRegistry {
                 let task = tasks.spawn_bash(&command, &ctx.cwd, &spec, &env, Some(ctx.session_id.clone()), label);
                 return Ok(ToolOutput::Text(format!("Started background task {} ({sandbox_tag}).\nUse task_output({{task_id:\"{}\", wait_ms:30000}}) to wait/read, task_stop({{task_id:\"{}\"}}) to stop.", task.id, task.id, task.id)));
             }
-            let res = run_shell_command(&spec.file, &spec.args, &ctx.cwd, &env, timeout_ms, 120_000).await?;
+            let res = run_shell_command(&spec.file, &spec.args, &ctx.cwd, &env, timeout_ms, 120_000, ctx.cancel.clone()).await?;
+            if res.cancelled { return Err(HarDeepError::with_code("Cancelled by user", "ABORTED", 130)); }
             let mut footer = Vec::new();
             if res.timed_out { footer.push(format!("timed out after {timeout_ms}ms")); }
             if let Some(c) = res.exit_code { footer.push(format!("exit {c}")); } else if let Some(s) = &res.signal { footer.push(format!("signal {s}")); }
@@ -1682,7 +1738,10 @@ pub fn create_default_registry() -> ToolRegistry {
             let tasks = ctx.tasks.as_ref().ok_or_else(|| HarDeepError::new("Task manager is not available"))?;
             if tasks.get(&id).is_none() { return Err(HarDeepError::with_code(format!("Unknown task: {id}"), "UNKNOWN_TASK", 1)); }
             let wait_ms = args.get("wait_ms").and_then(Value::as_u64).unwrap_or(30_000).min(120_000);
-            let task = tasks.wait(&id, wait_ms).await.ok_or_else(|| HarDeepError::with_code(format!("Unknown task: {id}"), "UNKNOWN_TASK", 1))?;
+            let task = tokio::select! {
+                t = tasks.wait(&id, wait_ms) => t.ok_or_else(|| HarDeepError::with_code(format!("Unknown task: {id}"), "UNKNOWN_TASK", 1))?,
+                _ = wait_cancel(ctx.cancel.clone()) => return Err(HarDeepError::with_code("Cancelled by user", "ABORTED", 130)),
+            };
             let output = tasks.output_of(&id);
             let count = output.chars().count();
             let shown = if count > 20_000 { let tail: String = output.chars().skip(count - 20_000).collect(); format!("[showing last 20000 of {count} chars]\n{tail}") } else { output };
@@ -1747,18 +1806,24 @@ pub fn create_default_registry() -> ToolRegistry {
             parameters: schema(json!({"query": {"type": "string"}}), vec!["query"]),
             execute: Arc::new(|args, ctx| Box::pin(async move {
                 let query = args.get("query").and_then(Value::as_str).unwrap_or("").trim().to_string();
-                web_search_query(&query, &ctx.session_id).await.map(ToolOutput::Text)
+                tokio::select! {
+                    r = web_search_query(&query, &ctx.session_id) => r.map(ToolOutput::Text),
+                    _ = wait_cancel(ctx.cancel.clone()) => Err(HarDeepError::with_code("Cancelled by user", "ABORTED", 130)),
+                }
             })),
         });
     }
     defs.push(ToolDef {
-        name: "web_fetch".into(), pack: "extra".into(), risk: "network".into(), description: "Fetch a public http(s) URL and return readable Markdown/text. Follows same-site redirects with per-hop SSRF checks, retries temporary failures briefly, keeps links, caches for 15 minutes and falls back to Jina Reader for blocked or JavaScript-heavy pages. Blocks localhost/private networks. Use for documentation or error references.".into(),
+        name: "web_fetch".into(), pack: "extra".into(), risk: "network".into(), description: "Fetch a public http(s) URL and return readable Markdown/text. Follows redirects across public hosts with per-hop SSRF checks, retries temporary failures briefly, keeps links, caches for 15 minutes and falls back to Jina Reader for blocked or JavaScript-heavy pages. Blocks localhost/private networks. Use for documentation or error references.".into(),
         parameters: schema(json!({"url": {"type": "string"}, "max_chars": {"type": "integer"}}), vec!["url"]),
-        execute: Arc::new(|args, _ctx| Box::pin(async move {
+        execute: Arc::new(|args, ctx| Box::pin(async move {
             let url = args.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
             if url.is_empty() { return Err(HarDeepError::with_code("\"url\" is required", "INVALID_ARGS", 1)); }
             let max_chars = args.get("max_chars").and_then(Value::as_u64).unwrap_or(12_000).clamp(1000, 30_000) as usize;
-            web_fetch_url(&url, max_chars, 30_000).await.map(ToolOutput::Text)
+            tokio::select! {
+                r = web_fetch_url(&url, max_chars, 30_000) => r.map(ToolOutput::Text),
+                _ = wait_cancel(ctx.cancel.clone()) => Err(HarDeepError::with_code("Cancelled by user", "ABORTED", 130)),
+            }
         })),
     });
     defs.push(text_tool("skill_read", "extra", "read", "Load the full instructions for an installed HarDeep skill by name.", schema(json!({"name": {"type": "string"}}), vec!["name"]), |args, ctx| {

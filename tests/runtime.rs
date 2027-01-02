@@ -340,7 +340,7 @@ async fn mcp_streamable_http_transport() {
     assert_eq!(status[0]["state"], "ready", "{}", status[0]);
     assert_eq!(status[0]["transport"], "http");
     assert_eq!(status[0]["tools"][0]["name"], "ping");
-    assert_eq!(mgr.call_tool("remote", "ping", json!({})).await.unwrap(), "pong");
+    assert_eq!(mgr.call_tool("remote", "ping", json!({})).await.unwrap().text(), "pong");
     let reqs = requests.lock().unwrap().clone();
     assert_eq!(reqs[0]["msg"]["method"], "initialize");
     assert_eq!(reqs[0]["headers"]["x-test"], "yes");
@@ -370,4 +370,51 @@ fn deepseek_stable_system_prefix_is_shared_between_parent_and_subagent() {
     let tools = vec![json!({"type":"function","function":{"name":"read_file","description":"read","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}})];
     assert_eq!(hardeep::provider::stable_prefix_hash(&parent, &tools), hardeep::provider::stable_prefix_hash(&sub, &tools));
     assert_ne!(hardeep::provider::prefix_hash(&parent, &tools), hardeep::provider::prefix_hash(&sub, &tools));
+}
+
+#[test]
+fn fork_at_turn_truncates_and_recomputes_stats_without_touching_original() {
+    let home = TempDir::new().unwrap(); let cwd = TempDir::new().unwrap();
+    let store = SessionStore::new(home.path());
+    let spine = json!({"system":"SPINE","toolPack":"core"});
+    let mut s = store.create(cwd.path(), "p", "m", "", "max", "auto-edit", "core", spine, None, None, None, 0).unwrap();
+    store.append_message(&mut s, Message::user("turn one"), Some("t1")).unwrap();
+    store.append_message(&mut s, Message::new("assistant", json!("answer one")), Some("t1")).unwrap();
+    store.append_message(&mut s, Message::user("turn two"), Some("t2")).unwrap();
+    store.append_message(&mut s, Message::new("assistant", json!("answer two")), Some("t2")).unwrap();
+    store.save_context(&s.id, &ContextState { fold_end: 2, ..Default::default() }).unwrap();
+    s.meta.extra.insert("totals".into(), json!({"inputTokens":300,"outputTokens":60,"cachedTokens":120,"cacheMissTokens":180,"requests":4,"turns":2,"costUsd":0.03,"cacheSavedUsd":0.01}));
+    s.meta.extra.insert("turnStats".into(), json!({
+        "t1": {"inputTokens":100,"outputTokens":20,"cachedTokens":40,"cacheMissTokens":60,"requests":2,"costUsd":0.01,"cacheSavedUsd":0.004},
+        "t2": {"inputTokens":200,"outputTokens":40,"cachedTokens":80,"cacheMissTokens":120,"requests":2,"costUsd":0.02,"cacheSavedUsd":0.006}
+    }));
+    s.meta.extra.insert("assistantStats".into(), json!([
+        {"turnId":"t1","inputTokens":100,"outputTokens":20},
+        {"turnId":"t2","inputTokens":200,"outputTokens":40}
+    ]));
+    s.meta.extra.insert("lastRequestUsage".into(), json!({"turnId":"t2","inputTokens":200}));
+    s.meta.extra.insert("lastUsage".into(), json!({"inputTokens":200}));
+    store.save_meta(&mut s).unwrap();
+
+    let forked = store.fork_at_turn(&s.id, Some(1)).unwrap();
+    assert!(forked.meta.title.contains("fork @ turn 1"), "{}", forked.meta.title);
+    assert_eq!(forked.meta.forked_from.as_deref(), Some(s.id.as_str()));
+    assert_eq!(store.messages(&forked).len(), 2, "only turn one kept");
+    assert!(store.load_context(&forked.id).is_none(), "compaction state dropped for partial fork");
+    let totals = &forked.meta.extra["totals"];
+    assert_eq!(totals["inputTokens"], 100); assert_eq!(totals["outputTokens"], 20); assert_eq!(totals["cachedTokens"], 40); assert_eq!(totals["cacheMissTokens"], 60); assert_eq!(totals["requests"], 2); assert_eq!(totals["turns"], 1);
+    assert!((totals["costUsd"].as_f64().unwrap() - 0.01).abs() < 1e-9);
+    assert!(forked.meta.extra["turnStats"].get("t2").is_none() && forked.meta.extra["turnStats"].get("t1").is_some());
+    assert_eq!(forked.meta.extra["assistantStats"].as_array().unwrap().len(), 1);
+    assert_eq!(forked.meta.extra["lastRequestUsage"], Value::Null);
+    assert_eq!(forked.meta.extra["lastUsage"], Value::Null);
+    // original untouched
+    let orig = store.load(&s.id).unwrap();
+    assert_eq!(store.messages(&orig).len(), 4);
+    assert_eq!(orig.meta.extra["totals"]["inputTokens"], 300);
+    assert!(orig.meta.extra["turnStats"].get("t2").is_some());
+    // invalid turn is rejected without creating a session
+    let err = store.fork_at_turn(&s.id, Some(9)).unwrap_err();
+    assert_eq!(err.code, "REWIND_INVALID");
+    store.delete(&forked.id).unwrap();
 }

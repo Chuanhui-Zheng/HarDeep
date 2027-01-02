@@ -23,7 +23,7 @@ Usage:
   hardeep compact [--session id] [--json]   Force fold the current session history
   hardeep context [--session id] [--json]   Show the current context ledger without folding
   hardeep rewind [--at n] [--dry-run]       Preview or restore files + conversation to before a user turn
-  hardeep sessions [list|show|rename|archive|delete|fork]
+  hardeep sessions [list|show|rename|archive|delete|fork [--at <turn>]]
   hardeep workflow [list|show|run <name> \"<task>\"]
   hardeep goal [status|set \"<objective>\"|pause|resume|done|clear]
   hardeep memory [list|add \"<text>\"|remove <id>] [--scope user|project]
@@ -68,7 +68,7 @@ pub fn command_help(command: &str) -> Option<String> {
         "blueprint" => "Usage: hardeep blueprint [--json] [--model id] [--provider id] [--tool-pack core|all|core+<tool>,...]\nDeterministic read-only report of the routed model, input budget, watermarks, hold band, tool packs and schema tokens, approval rules, and sandbox backend.\n",
         "compact" | "context" => "Usage: hardeep context|compact [--session <id> | --last] [--json]\nShows the context ledger; compact additionally compresses older history into the rolling checkpoint.\n",
         "rewind" => "Usage: hardeep rewind [--session <id> | --last] [--at <user-turn-index>] [--dry-run] [--json]\nWithout --at, lists user turns. With --at, previews or applies file restoration and transcript truncation. Backups are written before applying.\n",
-        "sessions" | "session" => "Usage: hardeep sessions [list|show <id>|rename <id> <title>|archive <id>|unarchive <id>|delete <id>|fork <id>] [--all] [--json]\n",
+        "sessions" | "session" => "Usage: hardeep sessions [list|show <id>|rename <id> <title>|archive <id>|unarchive <id>|delete <id>|fork <id> [--at <user-turn-index>]] [--all] [--json]\n",
         "workflow" | "workflows" => "Usage: hardeep workflow [list|show <name>|run <name> \"<task>\"] [--json]\nBuilt-in workflows: review, plan. User workflows live in ~/.hardeep/workflows; project workflows in .hardeep/workflows load only after trust.\n",
         "goal" | "goals" => "Usage: hardeep goal [status|list|set \"<objective>\"|pause|resume|done|block|clear] [--session <id>|--last] [--budget <tokens>] [--json]\nGoals are per session and persist in ~/.hardeep/goals.json. TUI sessions auto-continue active goals until GOAL_COMPLETE/GOAL_BLOCKED, the turn limit, or the token budget.\n",
         "memory" => "Usage: hardeep memory [list [query]|add \"<text>\" [--scope user|project]|remove <id>] [--json]\nProject memory lives in .hardeep/memory.jsonl and requires trust; user memory lives in ~/.hardeep/memory.jsonl.\n",
@@ -387,7 +387,7 @@ async fn run_verifier(command: &str, cwd: &Path, env: &BTreeMap<String, String>)
     let started = std::time::Instant::now();
     let (shell, prefix) = shell_for_platform(if cfg!(target_os = "macos") { "darwin" } else if cfg!(target_os = "windows") { "win32" } else { "linux" });
     let mut args = prefix; args.push(command.to_string());
-    match run_shell_command(&shell, &args, cwd, &tool_shell_env(env), 300_000, 100_000).await {
+    match run_shell_command(&shell, &args, cwd, &tool_shell_env(env), 300_000, 100_000, None).await {
         Ok(r) => json!({"exitCode": if r.timed_out { 124 } else { r.exit_code.unwrap_or(1) }, "timedOut": r.timed_out, "durationMs": started.elapsed().as_millis() as u64, "output": r.output, "signal": r.signal}),
         Err(e) => json!({"exitCode": 127, "timedOut": false, "durationMs": started.elapsed().as_millis() as u64, "output": format!("Failed to start verifier: {}", e.message), "signal": null}),
     }
@@ -482,7 +482,10 @@ async fn run_sessions(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Re
             } else if action == "archive" { let mut s = host.store.load(&id)?; host.store.set_archived(&mut s, true)?; println!("Archived {id}"); }
             else if action == "unarchive" { let mut s = host.store.load(&id)?; host.store.set_archived(&mut s, false)?; println!("Unarchived {id}"); }
             else if action == "delete" { host.store.delete(&id)?; println!("Deleted {id}"); }
-            else if action == "fork" { let forked = host.store.fork(&id)?; println!("{}", forked.id); }
+            else if action == "fork" {
+                let turn = match parsed.flag_str("at") { Some(v) => Some(v.parse::<usize>().map_err(|_| HarDeepError::usage("--at must be a non-negative integer user-turn index"))?), None => None };
+                let forked = host.store.fork_at_turn(&id, turn)?; println!("{}", forked.id);
+            }
             else {
                 let session = host.store.load(&id)?;
                 if parsed.has("json") { print_json(&json!({"id": session.id, "meta": session.meta, "messages": host.store.messages(&session)})); }
@@ -625,7 +628,7 @@ async fn run_workflow(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Re
             let name = parsed.positionals.get(1).cloned().unwrap_or_default();
             let task = parsed.positionals.iter().skip(2).cloned().collect::<Vec<_>>().join(" ").trim().to_string();
             if name.is_empty() || task.is_empty() { return Err(HarDeepError::usage("Usage: hardeep workflow run <name> \"<task>\"")); }
-            let out = host.run_workflow(&name, &task, None, &host.effective_mode(), &host.config().tool_pack, 0).await?;
+            let out = host.run_workflow(&name, &task, None, &host.effective_mode(), &host.config().tool_pack, 0, None, None).await?;
             if parsed.has("json") { print_json(&out); }
             else { println!("{}\n\n{}", WorkflowManager::summarize_run(&out["run"]), out["output"].as_str().unwrap_or("")); }
         }
@@ -813,7 +816,7 @@ async fn run_mcp(parsed: &ParsedArgs, env: &BTreeMap<String, String>) -> Result<
             let tool = parsed.positionals.get(2).cloned().ok_or_else(|| HarDeepError::usage("Usage: hardeep mcp call <server> <tool> [json]"))?;
             let args: Value = parsed.positionals.get(3).map(|s| serde_json::from_str(s).unwrap_or_else(|_| json!({}))).unwrap_or_else(|| json!({}));
             let out = host.mcp().call_tool(&server, &tool, args).await?;
-            println!("{out}");
+            println!("{}", out.text());
         }
         _ => { host.shutdown().await; return Err(HarDeepError::usage(format!("Unknown mcp action: {action}"))); }
     }

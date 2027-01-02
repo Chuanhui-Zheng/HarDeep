@@ -533,10 +533,11 @@ impl ContextEngine {
         let dup_chars = self.opts.duplicate_chars.max(40);
         for i in start..messages.len() {
             let original = &messages[i];
-            let mut out = Message { role: original.role.clone(), content: if original.content.is_null() { json!("") } else { original.content.clone() }, reasoning_content: None, tool_calls: None, tool_call_id: None, name: None };
+            let mut out = Message { role: original.role.clone(), content: if original.content.is_null() { json!("") } else { original.content.clone() }, reasoning_content: None, tool_calls: None, tool_call_id: None, name: None, thought_signature: None };
             if original.role == "assistant" {
                 out.reasoning_content = original.reasoning_content.clone();
                 out.tool_calls = original.tool_calls.clone();
+                out.thought_signature = original.thought_signature.clone();
             }
             if original.role == "tool" {
                 out.tool_call_id = original.tool_call_id.clone();
@@ -590,6 +591,24 @@ impl ContextEngine {
                     continue;
                 }
             }
+            if matches!(out.role.as_str(), "user" | "assistant") {
+                if let Some(text) = out.content.as_str() {
+                    let chars = text.chars().count();
+                    let cap = self.oversized_message_cap_chars();
+                    if chars > cap {
+                        let id = EvidenceStore::id_for(text);
+                        self.evidence.put(text, Some(&format!("{}_message", out.role)));
+                        let keep_chars = cap.saturating_sub(160) / 2;
+                        let prefix: String = text.chars().take(keep_chars).collect();
+                        let suffix: String = text.chars().skip(chars.saturating_sub(keep_chars)).collect();
+                        let before = estimate_message_tokens(&out);
+                        out.content = json!(format!("[message truncated from {chars} chars; full text stored as {id}]\n{prefix}\n... [middle omitted] ...\n{suffix}\n[full text: call evidence_recall({{\"id\":\"{id}\"}})]"));
+                        let after = estimate_message_tokens(&out);
+                        counters.capsules += 1;
+                        counters.capsule_saved_tokens += before.saturating_sub(after);
+                    }
+                }
+            }
             let tokens = estimate_message_tokens(&out);
             entries.push(TailEntry { raw_index: i, raw_content: original.text(), message: out, tokens });
         }
@@ -597,6 +616,8 @@ impl ContextEngine {
     }
 
     pub fn build_provider_messages(&mut self, system: &str, messages: &[Message], tools: &[Value]) -> Assembled {
+        let repaired = crate::provider::repair_tool_history(messages);
+        let messages: &[Message] = &repaired;
         if self.state.fold_end > messages.len() {
             self.state.folds.clear();
             self.state.fold_end = 0;
@@ -658,6 +679,13 @@ impl ContextEngine {
     /// OpenCode harness keep budget: the most recent 15,000 tokens stay
     /// verbatim beside the rolling checkpoint (compaction.keep.tokens).
     fn recent_tail_budget(&self) -> usize { OPENCODE_KEEP_RECENT_TOKENS }
+    /// No single user/assistant message may consume more than a quarter of the
+    /// usable prompt budget; larger pastes are head/tail capped and the full text
+    /// stays addressable through `evidence_recall`.
+    fn oversized_message_cap_chars(&self) -> usize {
+        let usable = self.budget.usable.max(1) as f64;
+        ((usable * 0.25 * 3.0).floor() as usize).clamp(3000, 400_000)
+    }
     /// Auto-compaction ratio. With compactAtTokens (default 800k) the prompt
     /// triggers when input reaches that token count, capped to 80% of the model
     /// window so smaller windows still compact before overflow. Setting
@@ -716,7 +744,7 @@ impl ContextEngine {
         self.state.consolidation_count += 1;
         Ok(true)
     }
-    async fn fold_once(&mut self, _system: &str, messages: &[Message], tools: &[Value], force: bool) -> std::result::Result<Option<Fold>, String> {
+    async fn fold_once(&mut self, _system: &str, messages: &[Message], tools: &[Value], force: bool, keep_budget_override: Option<usize>) -> std::result::Result<Option<Fold>, String> {
         let n = messages.len();
         let start = self.state.fold_end;
         let available = n.saturating_sub(start);
@@ -726,7 +754,7 @@ impl ContextEngine {
         // verbatim. When the whole history fits inside that budget, keep the
         // latest user exchange and summarize everything before it; a single
         // exchange with nothing older is "Nothing to compact yet".
-        let keep_budget = self.recent_tail_budget();
+        let keep_budget = keep_budget_override.unwrap_or_else(|| self.recent_tail_budget());
         let transform = self.transform_tail(messages, start, !tools.is_empty());
         let tail_tokens: Vec<usize> = transform.entries.iter().map(|e| e.tokens).collect();
         if tail_tokens.len() != available { return Ok(None); }
@@ -786,7 +814,7 @@ impl ContextEngine {
                     if self.opts.cache_aware && warm && ledger.ratio < extended { deferred = true; deferred_reason = Some("warm-prefix-hold".into()); break; }
                 }
             }
-            match self.fold_once(system, messages, tools, force_now).await {
+            match self.fold_once(system, messages, tools, force_now, None).await {
                 Ok(Some(_)) => {
                     if force_now { manual_done = true; }
                     compacted = true;
@@ -814,6 +842,19 @@ impl ContextEngine {
     }
     pub async fn compact(&mut self, system: &str, messages: &[Message], tools: &[Value]) -> std::result::Result<Assembled, String> {
         self.prepare(system, messages, tools, None, true).await
+    }
+    /// Last-resort recovery after a provider reports context overflow. Folds
+    /// every message older than the newest one (keep budget 0) and rebuilds the
+    /// outbound prompt; oversized newest text is already capped by transform_tail.
+    pub async fn recover_overflow(&mut self, system: &str, messages: &[Message], tools: &[Value]) -> std::result::Result<Assembled, String> {
+        if self.state.folds.len() >= 2 {
+            let _ = self.consolidate().await;
+        }
+        let _ = self.fold_once(system, messages, tools, true, Some(0)).await?;
+        let mut assembled = self.build_provider_messages(system, messages, tools);
+        assembled.ledger.compacted = true;
+        self.state.last_ledger = Some(serde_json::to_value(&assembled.ledger).unwrap_or(Value::Null));
+        Ok(assembled)
     }
 }
 
@@ -870,8 +911,17 @@ pub fn choose_opencode_keep_cut(messages: &[Message], start: usize, tokens: &[us
     } else if keep_idx < n {
         keep_idx
     } else {
-        // The newest message alone exceeds the keep budget.
-        return None;
+        // The newest message alone exceeds the keep budget. Keep that message
+        // (transform_tail caps oversized user/assistant text) and fold everything
+        // older instead of giving up compaction entirely. If the newest message
+        // is a tool result, keep the whole last user exchange.
+        let cut = if messages[n - 1].role != "tool" {
+            n - 1
+        } else {
+            (start..n).rev().find(|i| messages[*i].role == "user").unwrap_or(start)
+        };
+        if cut <= start { return None; }
+        cut
     };
     if cut <= start { return None; }
     // Never start the kept tail on a tool result without its tool call.

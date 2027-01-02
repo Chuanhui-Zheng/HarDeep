@@ -24,10 +24,10 @@ fn setup() -> (TempDir, TempDir) { (TempDir::new().unwrap(), TempDir::new().unwr
 #[tokio::test]
 async fn cli_version_help_errors_and_non_tty_guidance() {
     let (home, cwd) = setup();
-    let (code, out, _) = run_cli(&["--version"], &home, &cwd, &[], None).await; assert_eq!(code, 0); assert_eq!(out.trim(), "hardeep 0.7.5");
-    let (_, out, _) = run_cli(&["version"], &home, &cwd, &[], None).await; assert_eq!(out.trim(), "hardeep 0.7.5");
+    let (code, out, _) = run_cli(&["--version"], &home, &cwd, &[], None).await; assert_eq!(code, 0); assert_eq!(out.trim(), "hardeep 0.7.6");
+    let (_, out, _) = run_cli(&["version"], &home, &cwd, &[], None).await; assert_eq!(out.trim(), "hardeep 0.7.6");
     let (code, out, _) = run_cli(&["--help"], &home, &cwd, &[], None).await; assert_eq!(code, 0);
-    assert!(out.contains("HarDeep 0.7.5")); assert!(out.contains("hardeep exec [options]")); assert!(out.contains("hardeep rewind")); assert!(out.contains("hardeep mcp")); assert!(out.contains("hardeep extension"));
+    assert!(out.contains("HarDeep 0.7.6")); assert!(out.contains("hardeep exec [options]")); assert!(out.contains("hardeep rewind")); assert!(out.contains("hardeep mcp")); assert!(out.contains("hardeep extension"));
     assert!(out.contains("--kind <auto|openai-compatible|anthropic-compatible|deepseek|gemini>")); assert!(out.contains("Website: https://chuanhui-zheng.github.io/HarDeep/"));
     assert!(out.contains("written in Rust"));
     let (code, out, _) = run_cli(&["exec", "--help"], &home, &cwd, &[], None).await; assert_eq!(code, 0);
@@ -314,7 +314,7 @@ async fn cli_update_check_and_confirmed_update_command() {
     let (code, out, err) = run_cli(&["update", "--check", "--json"], &home, &cwd, &[("HARDEEP_UPDATE_CHECK_URL", url.as_str())], None).await;
     assert_eq!(code, 0, "{err}");
     let info: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(info["current"], "0.7.5"); assert_eq!(info["latest"], "9.9.9"); assert_eq!(info["updateAvailable"], true);
+    assert_eq!(info["current"], "0.7.6"); assert_eq!(info["latest"], "9.9.9"); assert_eq!(info["updateAvailable"], true);
     let (code, out, err) = run_cli(&["update"], &home, &cwd, &[("HARDEEP_UPDATE_CHECK_URL", url.as_str()), ("HARDEEP_UPDATE_COMMAND", "printf updated-in-test")], None).await;
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("new version 9.9.9 is available"), "{out}");

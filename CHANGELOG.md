@@ -1,6 +1,38 @@
 # Changelog
 
-All notable changes to HarDeep. Releases are grouped into 22 milestones from the first commit on 2026-09-12 through **v0.7.5** on 2027-01-02.
+All notable changes to HarDeep. Releases are grouped into 23 milestones from the first commit on 2026-09-12 through **v0.7.6** on 2027-01-03.
+
+## v0.7.6 — 2027-01-03
+
+Runtime hardening and Pi-aligned cancellation, overflow recovery, multimodal tool history, steering and session branching.
+
+### Cancellation and tool-call integrity
+
+User aborts now reach every running part of a turn immediately. `ToolContext` carries the session cancel flag into `bash`, `web_fetch`, `web_search`, `task_output`, MCP calls, subagents and workflows, and the runtime mirrors an external cancellation flag (TUI Ctrl+C, subagents, API callers) into its own flag and watches it while the provider stream is running. `bash` runs in its own process group; timeout or cancellation sends `SIGKILL` to the whole group and then waits for the shell, so background children cannot outlive the turn. Partial stdout/stderr is kept and returned with explicit `exit 124` (timeout) or `exit 130` (cancel) and an `[output truncated after N characters]` marker when capped.
+
+Interrupted tool batches can no longer poison later requests. `SessionRuntime::fill_missing_tool_results()` runs at the end of every turn and writes a synthetic `Error: tool call ... was interrupted before a result was recorded` tool result for any tool call that was not executed, including when a multi-tool batch is aborted halfway through. Before every provider request, `repair_tool_history()` also enforces the same pairing rule and drops orphan tool messages, so a dangling `tool_call_id` can never make the next API request fail with 400. When an aborted or failed turn has queued follow-ups, the TUI returns them to the composer instead of auto-running the next turn.
+
+### Context overflow recovery and oversized messages
+
+Provider context-overflow errors are now classified across 400/413/422 responses, including `context_length_exceeded`, `maximum context length`, `prompt is too long`, `request too large`, `too many tokens` and related phrasings. On overflow, the runtime emits a `provider_retry` event with purpose `context-overflow-recovery`, force-folds older history with a zero keep budget (after consolidation when needed), rebuilds the request body and retries with a bounded cap; if compaction itself fails, the turn ends with an actionable error instead of looping.
+
+`choose_opencode_keep_cut()` no longer gives up when the newest message alone exceeds the keep budget: for an oversized user/assistant message it keeps the newest message and folds everything older, while a tool result keeps its whole user exchange. Oversized user and assistant strings are capped to a prefix/suffix window with a clear `[message truncated from N chars; full text stored as ev_...]` notice and an `evidence_recall` hint, and the complete original text is stored in the EvidenceStore. The context engine now records capsule counts and saved tokens for these caps, and the local-provider integration suite covers an overflow error followed by a successful compact-and-retry turn.
+
+### Multimodal history and provider-specific state
+
+Anthropic `tool_result` blocks are now content arrays that preserve text, base64 images and PDF documents instead of flattening the tool result to plain text. Gemini `functionResponse` parts keep their text payload and carry tool images/files as sibling `inlineData`/`fileData` parts in the same user turn. `Message` and `ToolCall` gain an optional `thought_signature` field: Gemini stream and non-stream responses persist text and function-call thought signatures, and `to_gemini_request()` echoes them back on the matching assistant text or `functionCall` part. OpenAI-compatible endpoints strip these Gemini-only fields before sending, while Anthropic and Gemini paths keep them. MCP tool results now preserve images as `ToolOutput::Multimodal` with data URLs, retain `structuredContent`, flatten resource links/blobs with clear notes, honor cancellation, and cap text output at 200,000 characters.
+
+### Subagent routing, rewind and fork statistics, bash and web_fetch
+
+Subagents and workflows inherit the parent session's active provider/model/effort/base URL selection instead of silently falling back to the global default; standalone invocations still resolve the configured default, and non-thinking roles still disable thinking on the inherited route. Rewind now subtracts the removed turns from `totals` (input/output/cached/miss tokens, requests and USD cost/savings), drops their `turnStats` and `assistantStats` entries, resets `lastRequestUsage`/`lastUsage`, and persists the corrected metadata. `SessionStore::fork_at_turn()` and `Host::fork_runtime_at()` can fork a session right before a chosen user turn: the copy keeps the truncated transcript, drops stale compaction state for partial forks, recalculates totals/stat entries for the kept turns, preserves the `forked_from` link and never modifies the original; `hardeep sessions fork --at <turn>` exposes it on the CLI.
+
+`run_shell_command()` now collects stdout/stderr concurrently while waiting on child, deadline and cancel signals, so timeout/cancel paths keep partial output and kill the whole process group. `web_fetch` follows safe cross-host redirects (shorteners, CDNs, www/non-www) up to 10 hops, with `check_web_target()` SSRF/DNS validation on every hop, rejecting credential-bearing URLs, non-HTTP(S) schemes, obvious private hosts and HTTPS-to-HTTP downgrades; unsafe targets still return a `REDIRECT DETECTED` notice instead of being silently followed. The offline suite adds direct timeout, cancellation and truncation tests for `run_shell_command()`.
+
+### Pi-style steering queue
+
+Running turns now accept steering messages through `Host::steer(session_id, text)`. Queued messages are injected as user messages at the next safe boundary before the next model request (after the current tool batch, or after a tool-free reply when more steering is waiting), emitted as `steering_injected` events, and reflected in the transcript with a `steering` flag. If a turn is aborted or fails, pending steering messages are emitted as `steering_returned` and restored to the TUI composer; queued follow-ups are never auto-run after an error. The TUI shows `queued as steering (delivered after current tool)` while running and removes delivered items from its local queue count; integration tests cover injection after a slow tool and cancellation returning queued messages.
+
+The `docs/demo.gif` recording remains the real v0.7.5 TUI capture; v0.7.6 has no visual redesign, only runtime, protocol, CLI and interaction fixes. The offline suite now exercises cancellation propagation and persisted tool-result repair during an aborted multi-tool batch, context-overflow recovery, oversized-message capsules, Anthropic/Gemini multimodal tool results and thought-signature round-trips, MCP multimodal results, steering injection, fork-at-turn/rewind statistics, shell timeout/cancel/truncation and safe redirect rules.
 
 ## v0.7.5 — 2027-01-02
 

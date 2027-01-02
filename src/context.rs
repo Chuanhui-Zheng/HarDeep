@@ -540,7 +540,8 @@ impl ContextEngine {
                         seen.insert(digest, i);
                     }
                 }
-                if !handled && chars > capsule_chars {
+                // Recalled text is already paged by the tool; hiding it again would force another recall.
+                if !handled && chars > capsule_chars && tool_name != "evidence_recall" {
                     let id = EvidenceStore::id_for(&content);
                     self.evidence.put(&content, Some(&tool_name));
                     let capsule = render_capsule(&id, &content, &tool_name, chars, lines);

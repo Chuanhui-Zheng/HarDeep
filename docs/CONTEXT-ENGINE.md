@@ -28,16 +28,26 @@ messages and a ledger without mutating the stored transcript.
    from the model's cache-hit/miss/output prices, summary output budget and
    context window (`foldBreakevenHit` in the ledger). If the provider does not
    report cache usage, hold is off.
-6. **Rolling checkpoint (OpenCode-style)**: compaction summarizes everything
-   older than a small recent tail verbatim budget — `min(usable input ×
-   preserveRecentRatio, 15,000 tokens)` — and rewrites one rolling checkpoint
-   instead of accumulating chronicles. Manual `/compact` uses the same rule even
-   below the automatic threshold, so repeated compaction cannot inflate history;
-   when the recent tail already fits the keep budget it is a no-op. The summary
-   prompt uses a structured checkpoint template (Objective, Requirements,
-   Decisions, Work State, Next Move, Relevant Files, Important Context) and
-   updates the previous checkpoint when one exists. Summary calls are
-   content-addressed via `make_summary_cache_key` (model + prompt version +
+6. **Rolling checkpoint (OpenCode-style)**: compaction keeps the most recent
+   `15,000` tokens verbatim and rewrites one rolling checkpoint instead of
+   accumulating chronicles. The keep boundary follows OpenCode: walk backward
+   within 15k tokens; when the whole remaining history fits inside that budget,
+   keep only the latest user exchange and summarize everything before it. A
+   single exchange with nothing older is `Nothing to compact yet`.
+   - **Automatic compaction** follows the OpenCode harness strategy: it triggers
+     when input reaches `compactAtTokens` (default 800,000, capped to 80% of the
+     model window; `0` falls back to the `compactAt` ratio), writes the rolling
+     checkpoint once, and restarts from the compacted context.
+   - **Manual `/compact`** follows OpenCode's manual `session.compact` path used
+     by the context panel plugin's Compact button: it bypasses the automatic
+     threshold and applies the same 15k keep boundary immediately, so clicking
+     `/compact` on a short multi-turn session still folds older exchanges into
+     the checkpoint while keeping only the latest exchange. Repeated compaction
+     keeps one checkpoint and never accumulates folds.
+   The summary prompt uses a structured checkpoint template (Objective,
+   Requirements, Decisions, Work State, Next Move, Relevant Files, Important
+   Context) and updates the previous checkpoint when one exists. Summary calls
+   are content-addressed via `make_summary_cache_key` (model + prompt version +
    scope + input), stored on disk by `SummaryCache`; failures use deterministic
    `extractive_fold`.
 7. **Ledger**: exposes used/raw tokens, breakdown, counts, savings, folds,
@@ -57,7 +67,7 @@ messages and a ledger without mutating the stored transcript.
 | capsuleChars / duplicateChars | 2600 / 160 |
 | foldMinMessages / foldMaxChars | 4 / 64000 |
 | summaryMaxTokens / maxFolds / foldBudgetRatio | 1200 / 24 / 0.32 |
-| cacheAware / preserveRecentRatio | true / 0.16 (recent tail = min(usable × ratio, 15k)) |
+| cacheAware | true (recent tail keep budget is fixed at 15,000 tokens; legacy preserveRecentRatio is accepted but not used for the OpenCode keep boundary) |
 
 ## Notes
 

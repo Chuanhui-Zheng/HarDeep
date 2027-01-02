@@ -47,10 +47,13 @@
 ## v0.7.5 update
 
 Append-only chronicle accumulation was replaced with an OpenCode-style rolling
-checkpoint. Compaction now keeps only a small recent tail verbatim
-(`min(usable × preserveRecentRatio, 15,000)` tokens), summarizes older history
-with a structured checkpoint template, and updates one checkpoint in place.
-Manual `/compact` uses the same aggressive rule even below the automatic
-threshold and becomes a no-op when the recent tail already fits, preventing
-repeated compaction from growing summary history. The 2026-09-30 notes above
+checkpoint. Automatic compaction follows the OpenCode harness keep boundary:
+the most recent 15,000 tokens stay verbatim, or only the latest user exchange
+when the whole history fits, and one checkpoint is updated from the structured
+checkpoint template. Manual `/compact` matches OpenCode's manual
+`session.compact` path used by the context panel plugin's Compact button: it
+bypasses the automatic threshold and applies the same keep boundary
+immediately, so older exchanges fold on short multi-turn sessions while a
+single exchange reports `Nothing to compact yet`. Repeated compaction keeps one
+checkpoint instead of growing summary history. The 2026-09-30 notes above
 remain as the original review record.

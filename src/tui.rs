@@ -1938,7 +1938,7 @@ impl TuiApp {
                                     *scroll = 0;
                                 }
                             } else {
-                                self.toast("Nothing to compact — recent context is already within the keep window", "muted");
+                                self.toast("Nothing to compact yet — the latest exchange is already the only thread to keep", "muted");
                             }
                         }
                         Err(e) => self.toast(&format!("Compact failed: {}", e.message), "error"),

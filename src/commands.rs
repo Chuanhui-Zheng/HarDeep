@@ -558,7 +558,7 @@ async fn run_context(parsed: &ParsedArgs, env: &BTreeMap<String, String>, force:
         let rt = runtime.lock().await;
         println!("Session {} · {}", rt.id, rt.meta.title);
         print!("{}", format_ledger(&ledger));
-        if force && !ledger.compacted { println!("Nothing to compact yet (recent context is already within the keep window)."); }
+        if force && !ledger.compacted { println!("Nothing to compact yet (a single exchange has nothing older to fold)."); }
     }
     host.shutdown().await;
     Ok(0)

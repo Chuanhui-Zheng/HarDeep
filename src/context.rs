@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 pub const OPENCODE_KEEP_RECENT_TOKENS: usize = 15_000;
-pub const FOLD_SYSTEM_PROMPT: &str = "You are HarDeep's context compaction assistant. Maintain one concise checkpoint summary that lets another agent resume the work without losing critical state.\n\nUse this Markdown template (omit sections that are not applicable):\n\n## Objective\n- [one or two brief sentences describing what the user is trying to accomplish]\n\n## Requirements\n- [constraints, preferences, requirements and scope boundaries stated by the user, or \"(none)\"]\n\n## Decisions\n- [decisions already made and why, or \"(none)\"]\n\n## Work State\n### Completed\n- [goals that have been completed; otherwise \"(none)\"]\n\n### Active\n- [goals currently being worked on; otherwise \"(none)\"]\n\n### Blocked\n- [anything blocking progress, and why; otherwise \"(none)\"]\n\n## Next Move\n1. [ordered list of next actions, or \"(none)\"]\n\n## Relevant Files\n- `[file or directory path]`: [brief reason it matters] (at most 15, most important first)\n\n## Important Context\n- [facts the next agent cannot continue without, or \"(none)\"]\n\nRules:\n- Keep every section concise: terse single-line bullets, not prose paragraphs or nested lists.\n- Preserve exact file paths, symbols, commands, error strings, URLs and identifiers.\n- Carry forward only user questions or requests that remain unanswered or require further action; newer history takes precedence over the existing checkpoint when it contradicts or resolves older facts.\n- Reconcile Work State and Next Move as work progresses.\n- Do not mention the summary process or that context was compacted.\n- Do not continue the task or call tools.\n- Return only the Markdown summary, with no preamble or commentary.\n- Respond in the same language as the conversation when practical, keeping code identifiers and paths verbatim.";
+pub const FOLD_SYSTEM_PROMPT: &str = "You are HarDeep's context compaction assistant. Maintain one concise checkpoint summary that lets another agent resume the work without losing critical state.\n\nUse this Markdown template (omit sections that are not applicable):\n\n## Objective\n- [one or two brief sentences describing what the user is trying to accomplish]\n\n## Requirements\n- [constraints, preferences, requirements and scope boundaries stated by the user, or \"(none)\"]\n\n## Decisions\n- [decisions already made and why, or \"(none)\"]\n\n## Work State\n### Completed\n- [goals that have been completed; otherwise \"(none)\"]\n\n### Active\n- [goals currently being worked on; otherwise \"(none)\"]\n\n### Blocked\n- [anything blocking progress, and why; otherwise \"(none)\"]\n\n## Next Move\n1. [ordered list of next actions, or \"(none)\"]\n\n## Relevant Files\n- `[file or directory path]`: [brief reason it matters] (at most 15, most important first)\n\n## Important Context\n- [facts the next agent cannot continue without, or \"(none)\"]\n\nRules:\n- Summarize only what the user and assistant said and did. Leave out setup instructions the assistant was given rather than told by the user (repository conventions, AGENTS.md, environment details); the next agent receives current versions of those separately.\n- Keep every section concise: terse single-line bullets, not prose paragraphs or nested lists. Prefer short references over detailed restatement; the next agent can recover details from the code or listed files.\n- Preserve exact file paths, symbols, commands, error strings, URLs and identifiers.\n- Preserve consequential workflow state, including whether changes are uncommitted, committed, pushed, under review, or merged.\n- Carry forward only user questions or requests that remain unanswered or require further action; newer history takes precedence over the existing checkpoint when it contradicts or resolves older facts.\n- Reconcile Work State and Next Move as work progresses.\n- Do not mention the summary process or that context was compacted.\n- Do not continue the task or call tools.\n- Return only the Markdown summary, with no preamble or commentary.\n- Respond in the same language as the conversation when practical, keeping code identifiers and paths verbatim.";
 
 // ── tokens ──────────────────────────────────────────────────────────────
 pub fn estimate_tokens_value(v: &Value) -> usize {
@@ -630,12 +630,9 @@ impl ContextEngine {
         let from_budget = ((self.budget.usable as f64) * 0.32 * 3.1).floor() as usize;
         (self.opts.fold_max_chars.min(from_budget)).max(3000)
     }
-    /// Recent tail kept verbatim beside the rolling checkpoint (OpenCode-style):
-    /// min(usable input * preserveRecentRatio, 15k tokens).
-    fn recent_tail_budget(&self) -> usize {
-        let useable = self.budget.usable.max(1) as f64;
-        ((useable * self.opts.preserve_recent_ratio).floor() as usize).min(OPENCODE_KEEP_RECENT_TOKENS)
-    }
+    /// OpenCode harness keep budget: the most recent 15,000 tokens stay
+    /// verbatim beside the rolling checkpoint (compaction.keep.tokens).
+    fn recent_tail_budget(&self) -> usize { OPENCODE_KEEP_RECENT_TOKENS }
     /// Auto-compaction ratio. With compactAtTokens (default 800k) the prompt
     /// triggers when input reaches that token count, capped to 80% of the model
     /// window so smaller windows still compact before overflow. Setting
@@ -698,22 +695,24 @@ impl ContextEngine {
         let n = messages.len();
         let start = self.state.fold_end;
         let available = n.saturating_sub(start);
-        let configured_min = self.opts.fold_min_messages.max(2);
-        let min_messages = if force && available >= 3 && available <= configured_min { 2usize.max(available - 1) } else { configured_min };
-        if available < min_messages + 1 { return Ok(None); }
-        // OpenCode-style compaction: summarize everything older than the recent
-        // tail budget, keeping that tail verbatim beside a single rolling checkpoint.
-        let tail_budget = self.recent_tail_budget();
+        if available < 2 { return Ok(None); }
+        // OpenCode compaction boundary (used by both the manual session.compact
+        // path and automatic compaction): keep the most recent 15,000 tokens
+        // verbatim. When the whole history fits inside that budget, keep the
+        // latest user exchange and summarize everything before it; a single
+        // exchange with nothing older is "Nothing to compact yet".
+        let keep_budget = self.recent_tail_budget();
         let transform = self.transform_tail(messages, start, !tools.is_empty());
         let tail_tokens: Vec<usize> = transform.entries.iter().map(|e| e.tokens).collect();
         if tail_tokens.len() != available { return Ok(None); }
-        let total_tail: usize = tail_tokens.iter().sum();
-        if total_tail <= tail_budget { return Ok(None); }
-        let Some(cut) = choose_fold_cut(messages, start, &tail_tokens, tail_budget, min_messages) else { return Ok(None); };
+        let Some(cut) = choose_opencode_keep_cut(messages, start, &tail_tokens, keep_budget) else { return Ok(None); };
+        let min_messages = self.opts.fold_min_messages.max(2);
+        if !force && cut.saturating_sub(start) < min_messages { return Ok(None); }
         let folded_wire_tokens: usize = tail_tokens[..cut - start].iter().sum();
         if folded_wire_tokens < 100 && !force { return Ok(None); }
         let summary_entries: Vec<Message> = transform.entries.iter().filter(|e| e.raw_index >= start && e.raw_index < cut).map(|e| e.message.clone()).collect();
-        if summary_entries.len() < min_messages { return Ok(None); }
+        if summary_entries.is_empty() { return Ok(None); }
+        if !force && summary_entries.len() < min_messages { return Ok(None); }
         let source_chars: usize = summary_entries.iter().map(|m| if let Some(s) = m.content.as_str() { s.chars().count() } else { 0 }).sum();
         let previous: Option<String> = if self.state.folds.is_empty() { None } else {
             Some(self.state.folds.iter().map(|f| f.summary.clone()).collect::<Vec<_>>().join("\n\n"))
@@ -763,7 +762,12 @@ impl ContextEngine {
                 }
             }
             match self.fold_once(system, messages, tools, force_now).await {
-                Ok(Some(_)) => { if force_now { manual_done = true; } compacted = true; assembled = self.build_provider_messages(system, messages, tools); }
+                Ok(Some(_)) => {
+                    if force_now { manual_done = true; }
+                    compacted = true;
+                    assembled = self.build_provider_messages(system, messages, tools);
+                    if force_now { break; }
+                }
                 Ok(None) => break,
                 Err(e) => return Err(e),
             }
@@ -813,6 +817,42 @@ pub fn warm_hold_threshold(info: &ModelInfo, opts: &ContextConfig, ratio: f64, f
     let fold_cost = stable * tier.input_hit + (target - stable) * tier.input_miss + summary_per_million;
     let threshold = (hold_miss_cost - fold_cost) / (ratio * spread);
     clamp_f64(threshold, 0.05, 0.95)
+}
+
+/// OpenCode keep boundary: walk backwards from the newest message while the
+/// suffix stays within the keep budget. If the entire remaining history fits,
+/// keep only the latest user exchange (everything from the last user message
+/// onward) so manual compaction still compacts older exchanges; a single
+/// exchange with nothing older returns None ("Nothing to compact yet").
+pub fn choose_opencode_keep_cut(messages: &[Message], start: usize, tokens: &[usize], keep_budget: usize) -> Option<usize> {
+    let n = messages.len();
+    let length = n.checked_sub(start)?;
+    if length < 2 || tokens.len() != length { return None; }
+    let mut kept = 0usize;
+    let mut keep_idx = n;
+    for i in (start..n).rev() {
+        let add = tokens[i - start];
+        if kept.saturating_add(add) > keep_budget { break; }
+        kept = kept.saturating_add(add);
+        keep_idx = i;
+    }
+    let mut cut = if keep_idx == start {
+        let last_user = (start..n).rev().find(|i| messages[*i].role == "user");
+        match last_user {
+            Some(u) if u > start => u,
+            _ => return None,
+        }
+    } else if keep_idx < n {
+        keep_idx
+    } else {
+        // The newest message alone exceeds the keep budget.
+        return None;
+    };
+    if cut <= start { return None; }
+    // Never start the kept tail on a tool result without its tool call.
+    while cut < n && messages[cut].role == "tool" { cut += 1; }
+    if cut >= n || cut <= start { return None; }
+    Some(cut)
 }
 
 pub fn choose_fold_cut(messages: &[Message], start: usize, tokens: &[usize], tail_budget: usize, min_messages: usize) -> Option<usize> {

@@ -477,12 +477,41 @@ async fn manual_compact_on_large_window_keeps_only_small_recent_tail() {
     assert_eq!(engine.state.folds.len(), 1, "one rolling checkpoint");
     let tail = &after.ledger;
     assert!(tail.saved_tokens > before.ledger.saved_tokens);
-    // Running compact again immediately must not add folds or call the model.
+    // Like OpenCode's manual session.compact, a second click folds the remaining
+    // older exchanges into the same checkpoint while keeping the latest exchange.
     let calls = prompts.lock().unwrap().len();
     let again = engine.prepare("SYS", &messages, &[], None, true).await.unwrap();
-    assert!(!again.ledger.compacted);
-    assert_eq!(prompts.lock().unwrap().len(), calls);
+    assert!(again.ledger.compacted, "manual compact keeps folding older exchanges");
+    assert_eq!(engine.state.folds.len(), 1, "still one rolling checkpoint");
+    assert!(again.ledger.tail_tokens < after.ledger.tail_tokens);
+    assert_eq!(prompts.lock().unwrap().len(), calls + 1);
+    // Once only the latest user exchange remains there is nothing to compact.
+    let third = engine.prepare("SYS", &messages, &[], None, true).await.unwrap();
+    assert!(!third.ledger.compacted);
+    assert_eq!(prompts.lock().unwrap().len(), calls + 1);
     assert_eq!(engine.state.folds.len(), 1);
+}
+
+#[tokio::test]
+async fn manual_compact_on_short_multi_turn_keeps_latest_exchange_only() {
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let summarizer: Arc<dyn Summarizer> = Arc::new(CapturingSummarizer { prompts: prompts.clone(), text: "## Objective\n- compact two short turns".into() });
+    let mut engine = ContextEngine::new(info(), test_cfg(|_| {}), None, Some(summarizer.clone()), EvidenceStore::new(None), None);
+    let messages = conversation(2);
+    let before = engine.build_provider_messages("SYS", &messages, &[]);
+    assert!(before.ledger.tail_tokens < OPENCODE_KEEP_RECENT_TOKENS, "test input should fit entirely inside the 15k keep budget");
+    let after = engine.prepare("SYS", &messages, &[], None, true).await.unwrap();
+    assert!(after.ledger.compacted, "manual compact must compact older turns even under the 15k keep budget");
+    assert_eq!(engine.state.folds.len(), 1);
+    let cut = engine.state.fold_end;
+    assert_eq!(messages[cut].role, "user", "kept tail starts at the latest user exchange");
+    assert_eq!(messages[cut..].iter().filter(|m| m.role == "user").count(), 1);
+    // A single exchange has nothing older to compact, matching OpenCode's
+    // "Nothing to compact yet" behavior.
+    let mut one = ContextEngine::new(info(), test_cfg(|_| {}), None, Some(summarizer.clone()), EvidenceStore::new(None), None);
+    let single = conversation(1);
+    let noop = one.prepare("SYS", &single, &[], None, true).await.unwrap();
+    assert!(!noop.ledger.compacted && one.state.folds.is_empty());
 }
 
 

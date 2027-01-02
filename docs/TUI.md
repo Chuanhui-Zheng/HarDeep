@@ -39,10 +39,13 @@ Main screen (full-width, no sidebar):
   read/search/list calls collapse into `Searched N patterns · Read N files · Listed N dirs`.
   Click a group summary to reveal or hide every card in the group; failed commands keep their tail
   diagnostics visible even when collapsed.
-- **Thinking:** streaming reasoning shows `✶ HAR · Thinking… 1.2s · N lines` plus the newest three
-  lines. Completed reasoning shows `✶ HAR · Thought · …` (duration when known, line count and character
-  count, with no expand hint); click the summary line (or use `/thinking` for the latest block) to
-  expand or collapse the full reasoning inline under the summary (up to 160 lines, emphasis markers stripped for readability). Intermediate thinking
+- **Thinking:** as soon as a request starts with thinking enabled, the thought row pops up
+  immediately as `✶ HAR · Thought ⠋` with an animated braille spinner, before the first reasoning
+  token arrives. Streaming reasoning keeps the spinner and shows the newest three tail lines.
+  When the step completes, the row turns into `✶ HAR · Thought · …` (duration when known, line
+  count and character count, with no expand hint); click the summary line (or use `/thinking`
+  for the latest block) to expand or collapse the full reasoning inline under the summary
+  (up to 160 lines, emphasis markers stripped for readability). Intermediate thinking
   between tool calls stays visible as its own expandable summary line. The mouse wheel and PgUp/PgDn
   scroll the conversation.
 - **Conversation tree:** the `☰ Tree` button and `/tree` open a modal index of

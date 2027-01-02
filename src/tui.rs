@@ -671,6 +671,7 @@ pub struct TuiApp {
     pub selection: Option<Selection>,
     pub transcript: Vec<Block>,
     pub streaming: Option<Streaming>,
+    pub thinking_started_at: Option<u64>,
     pub ledger: Option<Ledger>,
     pub running: bool,
     pub queue: Vec<String>,
@@ -732,7 +733,7 @@ impl TuiApp {
             host: host.clone(), launch_options: launch_options.clone(), init_opts: init.clone(), cols: init.cols, rows: init.rows, screen: ScreenKind::Launch,
             onboarding: Onboarding::default(), input: String::new(), cursor: 0, input_history: vec![], history_index: None, attachments: vec![], overlay: None, popup: None,
             runtime: None, runtime_id: None, title: "New session".into(), title_auto: true, mode: if host.trusted() { host.effective_mode() } else { "plan".into() },
-            selection: host.selection(), transcript: vec![], streaming: None, ledger: None, running: false, queue: vec![], scroll: 0, max_scroll: 0, measured_max_scroll: StdCell::new(0), layout_cache: RefCell::new(None), expanded_tools: BTreeSet::new(), tick_count: 0,
+            selection: host.selection(), transcript: vec![], streaming: None, thinking_started_at: None, ledger: None, running: false, queue: vec![], scroll: 0, max_scroll: 0, measured_max_scroll: StdCell::new(0), layout_cache: RefCell::new(None), expanded_tools: BTreeSet::new(), tick_count: 0,
             toast: None, update_prompt: None, exited: false, exit_code: 0, theme_name, themes, color_mode, clock_text: init.clock_text.clone(), now_ms_override: init.now_ms,
             event_rx: rx, cancel_flag: None, new_session_hit: None, force_redraw: true, launch_update_notice: None, capability_notice_shown: false, pending_mouse_click: None,
             last_input_blink: init.now_ms.map(|ms| (ms / INPUT_BLINK_MS) % 2 == 0).unwrap_or(true), composer_focused: false,
@@ -814,7 +815,7 @@ impl TuiApp {
         self.runtime = Some(rt); self.runtime_id = Some(id); self.title = meta.title.clone(); self.title_auto = meta.title_auto;
         self.mode = mode; self.selection = selection.or_else(|| self.host.selection()); self.ledger = ledger; self.cancel_flag = Some(cancel_flag);
         self.transcript = transcript_from_messages(&messages, &stats);
-        self.running = false; self.streaming = None; self.scroll = 0;
+        self.running = false; self.streaming = None; self.thinking_started_at = None; self.scroll = 0;
         Ok(())
     }
     pub fn select_model_info(&self) -> Option<&ModelInfo> { self.selection.as_ref().map(|s| &s.info) }
@@ -927,7 +928,13 @@ impl TuiApp {
                     });
                 }
             }
-            "turn_start" => { self.running = true; self.streaming = Some(Streaming { text: String::new(), reasoning: String::new(), started_at: self.now_ms() }); if self.title == "New session" || self.title == "Untitled session" { self.title_auto = true; } }
+            "turn_start" => { self.running = true; self.streaming = Some(Streaming { text: String::new(), reasoning: String::new(), started_at: self.now_ms() }); self.thinking_started_at = None; if self.title == "New session" || self.title == "Untitled session" { self.title_auto = true; } }
+            "request_start" => {
+                let now = self.now_ms();
+                if self.streaming.is_none() { self.streaming = Some(Streaming { text: String::new(), reasoning: String::new(), started_at: now }); }
+                let thinking = ev.get("thinking").and_then(Value::as_bool).unwrap_or(false);
+                self.thinking_started_at = if thinking { Some(now) } else { None };
+            }
             "user_message" => {
                 let text = ev.get("text").and_then(Value::as_str).unwrap_or("").to_string();
                 let images = ev.get("images").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -935,8 +942,17 @@ impl TuiApp {
                 self.transcript.push(Block::User { text: text.clone(), clock: Some(self.clock_label()), images });
                 self.scroll = 0;
             }
-            "reasoning_delta" => { let d = ev.get("delta").and_then(Value::as_str).unwrap_or("").to_string(); if let Some(s) = &mut self.streaming { s.reasoning.push_str(&d); } else { self.streaming = Some(Streaming { text: String::new(), reasoning: d, started_at: self.now_ms() }); } }
-            "text_delta" => { let d = ev.get("delta").and_then(Value::as_str).unwrap_or("").to_string(); if let Some(s) = &mut self.streaming { s.text.push_str(&d); } else { self.streaming = Some(Streaming { text: d, reasoning: String::new(), started_at: self.now_ms() }); } }
+            "reasoning_delta" => {
+                let d = ev.get("delta").and_then(Value::as_str).unwrap_or("").to_string();
+                let now = self.now_ms();
+                if let Some(s) = &mut self.streaming { s.reasoning.push_str(&d); } else { self.streaming = Some(Streaming { text: String::new(), reasoning: d, started_at: now }); }
+                if self.thinking_started_at.is_none() { self.thinking_started_at = Some(now); }
+            }
+            "text_delta" => {
+                let d = ev.get("delta").and_then(Value::as_str).unwrap_or("").to_string();
+                let now = self.now_ms();
+                if let Some(s) = &mut self.streaming { s.text.push_str(&d); } else { self.streaming = Some(Streaming { text: d, reasoning: String::new(), started_at: now }); }
+            }
             "assistant_message" => {
                 let msg_val = ev.get("message").cloned().unwrap_or(Value::Null);
                 let msg: Message = serde_json::from_value(msg_val).unwrap_or_else(|_| Message::new("assistant", json!("")));
@@ -948,6 +964,7 @@ impl TuiApp {
                     self.transcript.push(Block::Assistant { text, reasoning, latency_ms: ev.get("latencyMs").and_then(Value::as_u64), ttft_ms: ev.get("ttftMs").and_then(Value::as_u64), usage: usage.clone(), resumed: false });
                 }
                 self.streaming = None;
+                self.thinking_started_at = None;
                 let _ = has_tools;
                 self.record_assistant_stat(usage.as_ref(), ev.get("latencyMs").and_then(Value::as_u64));
             }
@@ -958,6 +975,7 @@ impl TuiApp {
                 let args_summary = summarize_tool_args(&name, &args);
                 self.transcript.push(Block::Tool { id, name, args_summary, output: String::new(), status: "running".into(), duration_ms: None, started_at: self.now_ms(), expanded: false });
                 self.streaming = None;
+                self.thinking_started_at = None;
                 self.scroll = 0;
             }
             "tool_end" => {
@@ -981,7 +999,7 @@ impl TuiApp {
                 }
             }
             "turn_end" => {
-                self.running = false; self.streaming = None;
+                self.running = false; self.streaming = None; self.thinking_started_at = None;
                 let status = ev.get("status").and_then(Value::as_str).unwrap_or("completed");
                 if status != "completed" {
                     let msg = ev.get("error").and_then(Value::as_str).unwrap_or(if status == "aborted" { "Aborted by user" } else { "Turn failed" }).to_string();
@@ -1007,6 +1025,7 @@ impl TuiApp {
         let images = std::mem::take(&mut self.attachments);
         self.running = true;
         self.streaming = Some(Streaming { text: String::new(), reasoning: String::new(), started_at: self.now_ms() });
+        self.thinking_started_at = None;
         self.scroll = 0;
         let external_cancel = self.cancel_flag.clone();
         tokio::spawn(async move {
@@ -2451,17 +2470,29 @@ impl TuiApp {
         let t = self.theme(); let w = width.max(28); let mut lines: Vec<TLine> = Vec::new();
         macro_rules! push { ($segs:expr, $bg:expr) => { lines.push(TLine { segs: $segs, bg: $bg }) }; }
         if let Some(s) = &self.streaming {
-            let mut header = vec![Seg { right: false, text: "●".into(), style: Style::new().fg(&t.accent).bold() }, Seg { right: false, text: " HAR".into(), style: Style::new().fg(&t.accent).bold() }, Seg { right: false, text: format!("  {} streaming", spinner(self.tick_count)), style: Style::new().fg(&t.muted) }];
-            push!(header, None);
-            if !s.reasoning.trim().is_empty() {
-                let elapsed = self.now_ms().saturating_sub(s.started_at) as f64 / 1000.0;
+            let now = self.now_ms();
+            let has_reasoning = !s.reasoning.trim().is_empty();
+            let thinking_pending = self.thinking_started_at.is_some() && s.text.is_empty();
+            let show_thinking = has_reasoning || thinking_pending;
+            let thinking_active = s.text.is_empty() && show_thinking;
+            if !s.text.is_empty() || !show_thinking {
+                let header = vec![Seg { right: false, text: "●".into(), style: Style::new().fg(&t.accent).bold() }, Seg { right: false, text: " HAR".into(), style: Style::new().fg(&t.accent).bold() }, Seg { right: false, text: format!("  {} streaming", spinner(self.tick_count)), style: Style::new().fg(&t.muted) }];
+                push!(header, None);
+            }
+            if show_thinking {
                 let think_lines = thinking_display_lines(&s.reasoning);
-                let head = vec![
+                let started = self.thinking_started_at.unwrap_or(s.started_at);
+                let elapsed = now.saturating_sub(started) as f64 / 1000.0;
+                let mut head = vec![
                     Seg { right: false, text: "✶".into(), style: Style::new().fg(&t.purple).bold() },
-                    Seg { right: false, text: " HAR".into(), style: Style::new().fg(&t.accent).bold() },
-                    Seg { right: false, text: format!(" · Thinking… {:.1}s", elapsed), style: Style::new().fg(&t.cyan).italic() },
-                    Seg { right: false, text: format!(" · {} lines", think_lines.len()), style: Style::new().fg(&t.muted) },
+                    Seg { right: false, text: " HAR · Thought".into(), style: Style::new().fg(&t.accent).bold() },
                 ];
+                if thinking_active {
+                    head.push(Seg { right: false, text: format!(" {}", spinner(self.tick_count)), style: Style::new().fg(&t.accent2).bold() });
+                } else {
+                    head.push(Seg { right: false, text: format!(" · {:.1}s", elapsed), style: Style::new().fg(&t.muted) });
+                    head.push(Seg { right: false, text: format!(" · {} lines", think_lines.len()), style: Style::new().fg(&t.muted) });
+                }
                 push!(head, None);
                 let max_rows = 3usize;
                 let start = think_lines.len().saturating_sub(max_rows);
@@ -3061,7 +3092,7 @@ fn inline_segments(line: &str, t: &Theme) -> Seg {
     if line.contains('`') { style = style.fg(&t.code_text); }
     Seg { right: false, text: line.to_string(), style }
 }
-fn spinner(tick: u64) -> &'static str { const S: [&str; 4] = ["⠋", "⠙", "⠹", "⠸"]; S[(tick as usize) % S.len()] }
+fn spinner(tick: u64) -> &'static str { const S: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]; S[(tick as usize) % S.len()] }
 fn mode_color(t: &Theme, mode: &str) -> String { match mode { "plan" => t.purple.clone(), "suggest" => t.amber.clone(), "full-auto" => t.red.clone(), _ => t.accent.clone() } }
 fn compact_cwd(cwd: &str, home: &str, max_width: usize) -> String {
     let mut text = cwd.to_string();

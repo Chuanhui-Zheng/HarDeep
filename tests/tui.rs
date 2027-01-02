@@ -523,19 +523,43 @@ async fn explore_tools_group_and_mutating_bash_stays_a_card() {
 }
 
 #[tokio::test]
-async fn streaming_thinking_shows_tail_and_ctrl_t_opens_review() {
+async fn streaming_thinking_shows_immediate_spinner_tail_and_final_summary() {
     let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
-    app.running = true;
+    app.now_ms_override = Some(0);
+    // The thought row appears as soon as the request starts thinking, before any reasoning delta.
+    host.emit(json!({"type": "turn_start"}));
+    host.emit(json!({"type": "request_start", "thinking": true}));
+    app.tick().await;
+    let early = app.snapshot(108, 32);
+    let thought = early.iter().find(|l| l.contains("✶ HAR · Thought")).unwrap_or_else(|| panic!("thinking placeholder should appear immediately:\n{}", early.join("\n")));
+    assert!(thought.chars().any(|c| ('\u{2800}'..='\u{28ff}').contains(&c)), "thinking placeholder needs a spinner: {thought}");
+    assert!(!early.join("\n").contains("Thinking…"), "streaming should use the Thought label:\n{}", early.join("\n"));
+    // Reasoning deltas keep the spinner and show only the newest tail rows.
     app.now_ms_override = Some(2500);
-    app.streaming = Some(Streaming { text: String::new(), reasoning: "first thought\nsecond thought\nthird thought\nfourth thought".into(), started_at: 0 });
+    host.emit(json!({"type": "reasoning_delta", "delta": "first thought\nsecond thought\nthird thought\nfourth thought"}));
+    app.tick().await;
     let snap = app.snapshot(108, 32).join("\n");
-    assert!(snap.contains("Thinking… 2.5s") && snap.contains("4 lines") && !snap.contains("Ctrl+T"), "{snap}");
+    let thought = snap.lines().find(|l| l.contains("✶ HAR · Thought")).unwrap();
+    assert!(thought.chars().any(|c| ('\u{2800}'..='\u{28ff}').contains(&c)) && !thought.contains("Thinking…"), "{thought}");
+    assert!(!snap.contains("Ctrl+T"), "{snap}");
     assert!(!snap.contains("first thought"), "streaming thinking should keep only the newest tail rows:\n{snap}");
     assert!(snap.contains("third thought") && snap.contains("fourth thought"), "{snap}");
     app.handle_key(TuiKey::ctrl("t")).await.unwrap();
     let after = app.snapshot(108, 32).join("\n");
     assert!(!after.contains("first thought"), "Ctrl+T must not toggle streaming thinking:\n{after}");
-    app.streaming = None;
+    // Once answer text streams the thinking spinner stops.
+    host.emit(json!({"type": "text_delta", "delta": "answer"}));
+    app.tick().await;
+    let lines = app.snapshot(108, 32);
+    let thought = lines.iter().find(|l| l.contains("✶ HAR · Thought")).unwrap();
+    assert!(!thought.chars().any(|c| ('\u{2800}'..='\u{28ff}').contains(&c)), "spinner must stop when thinking ends: {thought}");
+    // Completion turns the row into the timed summary with lines/chars.
+    host.emit(json!({"type": "assistant_message", "message": {"role": "assistant", "content": "answer", "reasoning_content": "first thought\nsecond thought\nthird thought\nfourth thought"}, "latencyMs": 6600, "ttftMs": 1200}));
+    app.tick().await;
+    let done = app.snapshot(108, 32);
+    let thought = done.iter().find(|l| l.contains("✶ HAR · Thought")).unwrap();
+    assert!(thought.contains("6.60s") && thought.contains("4 lines") && thought.contains("chars"), "final thought summary missing timing/counts: {thought}");
+    assert!(!thought.chars().any(|c| ('\u{2800}'..='\u{28ff}').contains(&c)), "final summary has no spinner: {thought}");
     app.running = false;
     host.shutdown().await;
 }

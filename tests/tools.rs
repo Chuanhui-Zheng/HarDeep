@@ -263,6 +263,37 @@ fn shell_env() -> std::collections::BTreeMap<String, String> {
     env
 }
 
+/// Returns true only for a live (non-zombie) process. A killed grandchild can
+/// linger briefly as a zombie until its new parent reaps it, and kill(pid, 0)
+/// still succeeds for zombies.
+fn process_is_live(pid: i32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        match fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Ok(stat) => {
+                let state = stat.rsplit(')').next().and_then(|rest| rest.trim_start().chars().next()).unwrap_or('Z');
+                matches!(state, 'R' | 'S' | 'D' | 'T' | 't' | 'I')
+            }
+            Err(_) => false,
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output();
+        match out {
+            Ok(o) => {
+                let st = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                !st.is_empty() && !st.starts_with('Z')
+            }
+            Err(_) => false,
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+}
+
 #[tokio::test]
 async fn run_shell_command_timeout_kills_process_group_and_preserves_partial_output() {
     let dir = TempDir::new().unwrap();
@@ -282,8 +313,7 @@ async fn run_shell_command_timeout_kills_process_group_and_preserves_partial_out
     {
         let pid_text = fs::read_to_string(&marker).unwrap_or_default();
         if let Ok(pid) = pid_text.trim().parse::<i32>() {
-            let alive = unsafe { libc::kill(pid, 0) } == 0;
-            assert!(!alive, "grandchild sleep {pid} must be killed with the process group");
+            assert!(!process_is_live(pid), "grandchild sleep {pid} must be killed with the process group");
         }
     }
 }

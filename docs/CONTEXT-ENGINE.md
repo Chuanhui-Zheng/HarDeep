@@ -16,7 +16,7 @@ messages and a ledger without mutating the stored transcript.
 4. **Evidence capsule**: tool content > `capsuleChars` (2,600) is replaced by a
    capsule (status, counts, key lines, evidence id). Full bytes are stored in
    the evidence vault (`EvidenceStore`) and retrieved with `evidence_recall`
-   (page or regex search).
+   (page or regex search). `evidence_recall` results are not replaced.
 5. **Warm-prefix hold**: compute ratio against usable input. At `compactAt`
    (0.68) a cold cache folds; when the previous request's cache hit is at or
    above the break-even threshold, hold up to `compactAt + deferGrowth` (0.76),

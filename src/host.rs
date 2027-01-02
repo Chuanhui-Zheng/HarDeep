@@ -639,7 +639,7 @@ impl Host {
         let arc = Arc::new(tokio::sync::Mutex::new(runtime));
         self.runtimes.lock().unwrap().insert(id.clone(), arc.clone());
         self.emit(json!({"type": "subagent_start", "sessionId": id, "parentSessionId": parent_id, "role": role, "title": arc.lock().await.meta.title, "depth": depth}));
-        let result = { let mut rt = arc.lock().await; rt.allowed_tools.retain(|n| n != "agent" && n != "workflow_run"); rt.send_message(prompt, vec![], None).await };
+        let result = { let mut rt = arc.lock().await; rt.allowed_tools.retain(|n| n != "agent" && n != "workflow_run" && subagent_role_allows_tool(role, n)); rt.send_message(prompt, vec![], None).await };
         self.runtimes.lock().unwrap().remove(&id);
         match result {
             Ok(res) if res.status == "completed" => { self.emit(json!({"type": "subagent_end", "sessionId": id, "status": "completed"})); Ok(res.text) }

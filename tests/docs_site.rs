@@ -118,13 +118,26 @@ fn website_old_navy_aqua_palette_full_viewport_and_install_highlight() {
         assert!(!html.contains("v1.0.0"), "{name} should not mention v1.0.0");
         assert!(html.contains("#06111f"), "{name} theme color should be old navy");
         assert!(!html.contains("#080a10") && !html.contains("#ff8c42"), "{name} should not use black/orange tokens");
+        assert!(!html.contains("0.9.2"), "{name} must not mention stale version 0.9.2");
+        // Persistent header Install is a primary Quickstart-style button next to GitHub.
+        let nav = html.find("<nav class=\"nav-links\" id=\"navLinks\"").unwrap_or_else(|| panic!("{name} has primary nav"));
+        let tail = &html[nav..];
+        let install_pos = tail.find("class=\"btn btn-primary nav-install\"").unwrap_or_else(|| panic!("{name} nav install button"));
+        let github_pos = tail.find("class=\"nav-github\"").unwrap();
+        assert!(install_pos < github_pos, "{name}: nav Install button sits next to GitHub");
+        assert!(tail[install_pos..github_pos].contains("#install") || tail[install_pos..github_pos].contains("index.html#install"));
     }
+    // The landing deck keeps exactly four slides: Home, The bill, Compare/Reviews, Install.
     let slides = index.matches("class=\"slide").count();
-    assert!(slides >= 8, "slides count {slides}");
+    assert_eq!(slides, 4, "slides count {slides}");
     assert!(index.contains("class=\"deck\"") && index.contains("id=\"deckRail\""));
-    assert!(index.contains("pure Rust") && index.contains("zero npm runtime") && index.contains("Shift+Tab auto-edit"));
-    assert!(index.contains("ctx [████▒▒▒▒] 50.0%") && index.contains("in /") && index.contains("tk/s"));
-    assert!(index.contains("Update") && index.contains("+ New session"));
+    for id in ["id=\"hero\"", "id=\"problem\"", "id=\"reviews\"", "id=\"install\""] { assert!(index.contains(id), "index missing slide {id}"); }
+    for id in ["id=\"context\"", "id=\"tools\"", "id=\"providers\"", "id=\"tui\""] { assert!(!index.contains(id), "index should drop slide {id}"); }
+    assert!(index.contains("The bill is not one big prompt.") && index.contains("No synthetic scoreboard."));
+    assert!(index.contains("pure Rust") && index.contains("zero npm runtime") && index.contains("tk/s"));
+    // The current demo GIF is the real v0.7.3 TUI recording, never an older-version frame.
+    assert_eq!(fs::read(root().join("docs/demo.gif")).unwrap(), fs::read(root().join("docs/releases/tui-v0.7.3.gif")).unwrap());
+    assert_eq!(fs::read(root().join("site/assets/demo.gif")).unwrap(), fs::read(root().join("site/assets/releases/tui-v0.7.3.gif")).unwrap());
     // old palette tokens preserved
     for token in ["--ink: #06111f", "--aqua: #5de4d0", "--aqua-2: #2bb8c4", "--amber: #ffb454", "--gold: #ffd27a", "--text: #dcebf4"] {
         assert!(css.contains(token), "CSS missing old palette token {token}");
@@ -142,6 +155,8 @@ fn website_old_navy_aqua_palette_full_viewport_and_install_highlight() {
     assert!(app.contains("deck-mode") && app.contains("ArrowDown") && app.contains("scrollTo"));
     assert!(!app.to_lowercase().contains("bench") && !app.to_lowercase().contains(&["ris", "so"].concat()));
     assert!(app.contains("cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.3 --locked"));
+    assert!(app.contains("npm install -g ./hardeep-0.7.3.tgz"));
+    assert!(css.contains(".nav-links a.nav-install") && css.contains("linear-gradient(135deg, var(--aqua), #8ff0e2)"));
     assert!(!app.contains("Node.js ≥ 22.13") && !app.contains("node bin/hardeep.js"));
     assert!(install_sh.contains("HARDEEP_VERSION") && install_sh.contains("cargo install") && install_sh.contains("pure Rust"));
     let sh_check = Command::new("sh").args(["-n", root().join("site/install.sh").to_str().unwrap()]).output().unwrap();

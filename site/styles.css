@@ -122,6 +122,9 @@ strong { color: #f2fafd; font-weight: 600; }
 .nav-links a:hover, .nav-links a[aria-current="page"] { color: #f2fafd; background: rgba(93, 228, 208, 0.08); }
 .nav-cta { display: inline-flex; align-items: center; gap: 8px; padding: 9px 15px !important; margin-left: 8px; color: #04121f !important; background: var(--aqua) !important; font-weight: 700; border-radius: 10px !important; }
 .nav-cta:hover { background: var(--gold) !important; color: #04121f !important; }
+/* Header Install button: same look as the primary Quickstart button (btn btn-primary) */
+.nav-links a.nav-install { display: inline-flex; align-items: center; justify-content: center; padding: 9px 17px; margin-left: 6px; border-radius: 10px; font-size: 0.86rem; font-weight: 700; color: #04121f !important; background: linear-gradient(135deg, var(--aqua), #8ff0e2) !important; box-shadow: 0 10px 26px rgba(93, 228, 208, 0.24); transition: transform 0.18s ease, box-shadow 0.2s ease, background 0.2s ease; }
+.nav-links a.nav-install:hover, .nav-links a.nav-install[aria-current="page"] { color: #04121f !important; background: linear-gradient(135deg, var(--aqua), #8ff0e2) !important; box-shadow: 0 14px 34px rgba(93, 228, 208, 0.34); transform: translateY(-1px); }
 .nav-toggle { display: none; margin-left: auto; background: transparent; border: 1px solid var(--line-strong); color: var(--text); padding: 8px 11px; border-radius: 9px; font-family: var(--mono); font-size: 0.78rem; cursor: pointer; }
 
 /* Buttons & badges */

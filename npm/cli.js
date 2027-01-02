@@ -23,6 +23,42 @@ function findBinary() {
   return null;
 }
 
+// Local workspace installs (npm install -g ./repo or npm link) point at the
+// repository and may reuse its target/ build. If Rust sources changed since the
+// last release build, rebuild before launching so a git pull is not masked by a
+// stale executable.
+function newestSourceMtime(dir) {
+  let newest = 0;
+  const visit = (p) => {
+    let st;
+    try { st = fs.statSync(p); } catch { return; }
+    if (st.isDirectory()) {
+      let entries = [];
+      try { entries = fs.readdirSync(p); } catch { return; }
+      for (const entry of entries) visit(path.join(p, entry));
+    } else if (st.isFile()) {
+      newest = Math.max(newest, st.mtimeMs);
+    }
+  };
+  for (const rel of ['Cargo.toml', 'Cargo.lock', 'src']) visit(path.join(root, rel));
+  return newest;
+}
+function staleRepoBinary(file) {
+  try {
+    if (!fs.statSync(file).isFile()) return false;
+    return newestSourceMtime(root) > fs.statSync(file).mtimeMs + 1000;
+  } catch { return false; }
+}
+const releaseBuild = path.join(root, 'target', 'release', exe);
+if (fs.existsSync(path.join(root, 'Cargo.toml')) && staleRepoBinary(releaseBuild)) {
+  console.error(`HarDeep: Rust sources are newer than ${path.relative(root, releaseBuild)} — rebuilding native binary...`);
+  const build = spawnSync('cargo', ['build', '--release', '--locked'], { cwd: root, stdio: 'inherit' });
+  if (build.error || build.status !== 0) {
+    console.error('Failed to rebuild HarDeep after source changes. Run `cargo build --release --locked` in the repository and retry.');
+    process.exit(build.status === null ? 1 : build.status);
+  }
+}
+
 // Global installs from git URLs cannot rely on npm lifecycle scripts:
 // recent npm versions run git-dependency preparation in a temporary clone and
 // inherit `global`, which leaves the installed package pointing at a deleted

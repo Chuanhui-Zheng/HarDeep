@@ -207,45 +207,70 @@ fn safe_args(args: &str) -> String {
     let compact = args.split_whitespace().collect::<Vec<_>>().join(" ");
     if compact.chars().count() > 420 { format!("{}…", compact.chars().take(417).collect::<String>()) } else { compact }
 }
+const SUMMARY_TOOL_RESULT_MAX_CHARS: usize = 2000;
+const SUMMARY_MESSAGE_MAX_CHARS: usize = 12_000;
+
+fn summary_truncate_middle(text: &str, max_chars: usize) -> (String, bool) {
+    let count = text.chars().count();
+    if count <= max_chars { return (text.to_string(), false); }
+    if max_chars == 0 { return (String::new(), true); }
+    let marker = "\n… [truncated] …\n";
+    if max_chars <= marker.chars().count() + 8 {
+        let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+        out.push('…');
+        return (out, true);
+    }
+    let keep = max_chars - marker.chars().count();
+    let head = (keep as f64 * 0.62).ceil() as usize;
+    let tail = keep.saturating_sub(head);
+    let h: String = text.chars().take(head).collect();
+    let t: String = text.chars().skip(count - tail).collect();
+    (format!("{h}{marker}{t}"), true)
+}
+
+/// Serialize a fold range for the summary model. Every message keeps a
+/// representation: when the input exceeds `max_chars`, message bodies are
+/// shortened in place (tool results are capped at 2,000 characters, matching
+/// Pi's persistence boundary) instead of omitting a suffix. No message that is
+/// removed from live context is ever left out of the summary request.
 pub fn serialize_for_fold(messages: &[Message], max_chars: usize) -> (String, bool) {
-    let count = messages.len().max(1);
-    let per_message = (max_chars / count).saturating_sub(40).clamp(700, 6000);
-    let mut sections = Vec::new();
-    let mut used = 0usize;
-    let mut truncated = false;
+    if messages.is_empty() { return (String::new(), false); }
+    struct Row { header: String, body: String, tool: bool }
+    let mut rows = Vec::with_capacity(messages.len());
     for (i, m) in messages.iter().enumerate() {
-        let mut parts: Vec<String> = Vec::new();
-        match m.role.as_str() {
-            "user" => { parts.push(format!("[{i}] USER:")); parts.push(truncate_middle(&content_to_text(&m.content), per_message, "\n… [truncated] …\n")); }
+        let (header, body) = match m.role.as_str() {
+            "user" => (format!("[{i}] USER:"), content_to_text(&m.content)),
             "assistant" => {
-                parts.push(format!("[{i}] ASSISTANT:"));
-                if !m.content.is_null() && !m.text().is_empty() { parts.push(truncate_middle(&m.text(), per_message, "\n… [truncated] …\n")); }
+                let mut parts: Vec<String> = Vec::new();
+                if !m.content.is_null() && !m.text().is_empty() { parts.push(m.text()); }
                 if let Some(calls) = &m.tool_calls {
                     if !calls.is_empty() {
                         let labels = calls.iter().map(|c| format!("{}({})", c.function.name, safe_args(&c.function.arguments))).collect::<Vec<_>>().join(" | ");
                         parts.push(format!("TOOL CALLS: {labels}"));
                     }
                 }
-                if m.text().is_empty() && m.tool_calls.as_ref().map(|c| c.is_empty()).unwrap_or(true) {
-                    if let Some(r) = &m.reasoning_content { parts.push(format!("(reasoning only) {}", truncate_end(r, 1000.min(per_message), "…"))); }
+                if parts.is_empty() {
+                    if let Some(r) = &m.reasoning_content {
+                        if !r.trim().is_empty() { parts.push(format!("(reasoning only) {r}")); }
+                    }
                 }
+                (format!("[{i}] ASSISTANT:"), parts.join("\n"))
             }
-            "tool" => {
-                parts.push(format!("[{i}] TOOL RESULT {}{}:", m.name.clone().unwrap_or_default(), m.tool_call_id.as_ref().map(|id| format!(" ({id})")).unwrap_or_default()));
-                parts.push(truncate_middle(&m.text(), per_message.min(2400), "\n… [truncated] …\n"));
-            }
-            other => { parts.push(format!("[{i}] {}:", other.to_uppercase())); parts.push(truncate_middle(&m.text(), per_message, "\n… [truncated] …\n")); }
-        }
-        let block = parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n");
-        if used + block.len() + 2 > max_chars {
-            truncated = true;
-            let remaining = max_chars.saturating_sub(used + 80);
-            if remaining > 300 { sections.push(truncate_end(&block, remaining, "…")); }
-            sections.push(format!("[{} later messages omitted from this summary input]", messages.len() - i));
-            break;
-        }
-        used += block.len() + 2;
-        sections.push(block);
+            "tool" => (format!("[{i}] TOOL RESULT {}{}:", m.name.clone().unwrap_or_default(), m.tool_call_id.as_ref().map(|id| format!(" ({id})")).unwrap_or_default()), m.text()),
+            other => (format!("[{i}] {}:", other.to_uppercase()), m.text()),
+        };
+        rows.push(Row { header, body, tool: m.role == "tool" });
+    }
+    let separators = 2 * rows.len().saturating_sub(1);
+    let overhead: usize = rows.iter().map(|r| r.header.chars().count() + if r.body.is_empty() { 0 } else { 1 }).sum::<usize>() + separators;
+    let per_body = max_chars.saturating_sub(overhead) / rows.len();
+    let mut sections = Vec::with_capacity(rows.len());
+    let mut truncated = false;
+    for row in rows {
+        let cap = if row.tool { per_body.min(SUMMARY_TOOL_RESULT_MAX_CHARS) } else { per_body.min(SUMMARY_MESSAGE_MAX_CHARS) };
+        let (body, cut) = summary_truncate_middle(&row.body, cap);
+        if cut { truncated = true; }
+        if body.is_empty() { sections.push(row.header); } else { sections.push(format!("{}\n{}", row.header, body)); }
     }
     (sections.join("\n\n"), truncated)
 }
@@ -254,7 +279,7 @@ pub fn build_fold_prompt(messages: &[Message], max_chars: usize) -> (String, Str
 }
 pub fn build_fold_update_prompt(messages: &[Message], previous: Option<&str>, max_chars: usize) -> (String, String, bool) {
     let (text, truncated) = serialize_for_fold(messages, max_chars);
-    let budget_note = if truncated { "\nSome older content was trimmed for budget; summarize what is present." } else { "" };
+    let budget_note = if truncated { "\nLong message or tool-output bodies were truncated in place for budget; every message is still represented. Summarize what is present." } else { "" };
     let user = match previous {
         Some(prev) if !prev.trim().is_empty() => format!(
             "Update the existing checkpoint with the new transcript segment. Newer history always takes precedence over the existing checkpoint: preserve older facts unless the new history clearly contradicts, supersedes, resolves or makes them stale, and reconcile Work State and Next Move. Return only the updated Markdown summary.{budget_note}\n\n<existing_checkpoint>\n{prev}\n</existing_checkpoint>\n\n<new_transcript>\n{text}\n</new_transcript>"

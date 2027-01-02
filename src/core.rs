@@ -554,8 +554,11 @@ pub struct ApprovalConfig { #[serde(default)] pub rules: Vec<ApprovalRule> }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecConfig { #[serde(default = "d_max_steps")] pub max_steps: usize, #[serde(default = "d_verify")] pub verifier_rounds: usize }
-fn d_max_steps() -> usize { 48 } fn d_verify() -> usize { 2 }
-impl Default for ExecConfig { fn default() -> Self { Self { max_steps: 48, verifier_rounds: 2 } } }
+// 0 = unlimited (Pi-style): the turn ends when the model stops calling tools,
+// returns a final answer, aborts, or hits an error. A positive value restores
+// an optional hard safety cap for callers that want one.
+fn d_max_steps() -> usize { 0 } fn d_verify() -> usize { 2 }
+impl Default for ExecConfig { fn default() -> Self { Self { max_steps: 0, verifier_rounds: 2 } } }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalsConfig { #[serde(default = "d_auto_turns")] pub max_auto_turns: usize, #[serde(default)] pub default_token_budget: u64 }
@@ -615,7 +618,7 @@ impl Default for ProviderConfig {
     fn default() -> Self { Self { kind: "auto".into(), label: String::new(), base_url: String::new(), enabled: true, models: vec![], model_meta: BTreeMap::new(), api_key_env: None, use_generic_key_env: None, extra: BTreeMap::new() } }
 }
 
-pub const CONFIG_SCHEMA: u32 = 2;
+pub const CONFIG_SCHEMA: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -703,17 +706,23 @@ pub fn deep_merge(base: &mut Value, over: &Value) {
 }
 
 pub fn normalize_config(raw: &Value) -> Config {
-    let legacy_schema = raw.get("schema").and_then(Value::as_u64).unwrap_or(1) < CONFIG_SCHEMA as u64;
+    let raw_schema = raw.get("schema").and_then(Value::as_u64).unwrap_or(1);
+    let legacy_schema = raw_schema < CONFIG_SCHEMA as u64;
     let mut base = serde_json::to_value(Config::default()).unwrap();
     deep_merge(&mut base, raw);
     let mut cfg: Config = serde_json::from_value(base).unwrap_or_default();
-    if legacy_schema {
+    if raw_schema < 2 {
         // v1 persisted the old minimal default ("core"). Upgrade that default so every
         // extended tool (web_fetch, agent, OCR, ...) is available out of the box, while
         // preserving explicit selective packs such as "core+web_fetch".
         if cfg.tool_pack.trim() == "core" { cfg.tool_pack = "all".into(); }
-        cfg.schema = CONFIG_SCHEMA;
     }
+    if raw_schema < 3 && cfg.exec.max_steps == 48 {
+        // v2 persisted the old default step cap. Pi-style turns run until the
+        // model stops calling tools; migrate the saved default to unlimited.
+        cfg.exec.max_steps = 0;
+    }
+    if legacy_schema { cfg.schema = CONFIG_SCHEMA; }
     // providers come from raw only; never invent one
     let mut providers = BTreeMap::new();
     if let Some(obj) = raw.get("providers").and_then(Value::as_object) {
@@ -840,8 +849,10 @@ pub fn set_config_value(cfg: &mut Value, dotted: &str, value: Value) -> Result<C
     let parts: Vec<&str> = dotted.split('.').filter(|p| !p.is_empty()).collect();
     if parts.is_empty() { return Err(HarDeepError::with_code("Config key is required", "CONFIG", 2)); }
     if parts.iter().any(|p| matches!(*p, "__proto__" | "prototype" | "constructor")) { return Err(HarDeepError::with_code("Unsafe config key", "CONFIG", 2)); }
-    if cfg.get("schema").and_then(Value::as_u64).unwrap_or(1) < CONFIG_SCHEMA as u64 {
-        if cfg.get("toolPack").and_then(Value::as_str).map(|p| p.trim() == "core").unwrap_or(false) { cfg["toolPack"] = json!("all"); }
+    let raw_schema = cfg.get("schema").and_then(Value::as_u64).unwrap_or(1);
+    if raw_schema < CONFIG_SCHEMA as u64 {
+        if raw_schema < 2 && cfg.get("toolPack").and_then(Value::as_str).map(|p| p.trim() == "core").unwrap_or(false) { cfg["toolPack"] = json!("all"); }
+        if raw_schema < 3 && cfg.pointer("/exec/maxSteps").and_then(Value::as_u64) == Some(48) { cfg["exec"]["maxSteps"] = json!(0); }
         cfg["schema"] = json!(CONFIG_SCHEMA);
     }
     let mut cur: &mut Value = &mut *cfg;

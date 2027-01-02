@@ -50,6 +50,11 @@ messages and a ledger without mutating the stored transcript.
    are content-addressed via `make_summary_cache_key` (model + prompt version +
    scope + input), stored on disk by `SummaryCache`; failures use deterministic
    `extractive_fold`.
+   - **Summary input (Pi-style)**: every message in the fold range is serialized
+     into the summary request. When the input is over budget, each message body is
+     shortened in place (tool results are capped at 2,000 characters with a
+     truncation marker) rather than dropping a suffix of messages. No message
+     removed from live context is left out of the checkpoint prompt.
 7. **Ledger**: exposes used/raw tokens, breakdown, counts, savings, folds,
    summary cache stats, waterfall thresholds, watermark, cache hit rate,
    `foldBreakevenHit`, prefix hashes and cumulative totals for `/context`,

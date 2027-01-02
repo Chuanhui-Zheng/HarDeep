@@ -30,8 +30,10 @@ installer/launcher for the native binary.
    the registry permission matrix, sandbox and approval flow.
 5. `read_image` returns multimodal data URLs; the runtime stores them and
    reports tool events to the TUI.
-6. Tool loop repeats until a final answer, step limit, abort or error; `turn_end`
-   events and totals are persisted.
+6. Tool loop repeats until a final answer, abort or error; `turn_end` events and
+   totals are persisted. Following Pi, the default has no fixed step cap (the
+   turn ends naturally when the model stops calling tools); set
+   `exec.maxSteps` to a positive value to opt into a hard safety cap.
 
 ## Providers
 

@@ -97,7 +97,7 @@ async fn cli_config_trust_memory_and_workflows() {
     let (_, out, _) = run_cli(&["config", "list", "--json"], &home, &cwd, &[], None).await;
     let list: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(list["theme"], "dawn"); assert_eq!(list["providers"], json!({})); assert_eq!(list["provider"], "");
-    assert_eq!(list["toolPack"], "all"); assert_eq!(list["schema"], 2);
+    assert_eq!(list["toolPack"], "all"); assert_eq!(list["schema"], 3);
     assert_eq!(run_cli(&["config", "set", "toolPack", "core"], &home, &cwd, &[], None).await.0, 0);
     assert_eq!(run_cli(&["config", "get", "toolPack"], &home, &cwd, &[], None).await.1.trim(), "core");
     assert!(run_cli(&["trust"], &home, &cwd, &[], None).await.1.contains("Trusted"));
@@ -232,6 +232,66 @@ async fn cli_exec_against_local_http_provider_streams_persists_and_resumes() {
     // config + compact/context work
     let (code, out, err) = run_cli(&["context", "--trust", "--json"], &home, &cwd, &[], None).await;
     assert_eq!(code, 0, "stdout={out}\nstderr={err}");
+}
+
+#[tokio::test]
+async fn cli_exec_runs_past_legacy_48_step_cap_like_pi() {
+    let (home, cwd) = setup();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls_server = calls.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else { break; };
+            let calls = calls_server.clone();
+            tokio::spawn(async move {
+                let mut raw = Vec::new(); let mut buf = [0u8; 4096];
+                loop {
+                    match stream.read(&mut buf).await { Ok(0) => break, Ok(n) => { raw.extend_from_slice(&buf[..n]);
+                        if let Some(hdr_end) = find_bytes(&raw, b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&raw[..hdr_end]).to_string(); let mut len = 0usize;
+                            for line in head.lines().skip(1) { if let Some((k, v)) = line.split_once(':') { if k.eq_ignore_ascii_case("content-length") { len = v.trim().parse().unwrap_or(0); } } }
+                            if raw.len() >= hdr_end + 4 + len { break; }
+                        }
+                    }, Err(_) => break }
+                }
+                let Some(hdr_end) = find_bytes(&raw, b"\r\n\r\n") else { return; };
+                let head = String::from_utf8_lossy(&raw[..hdr_end]).to_string();
+                let mut lines = head.lines(); let req_line = lines.next().unwrap_or(""); let mut parts = req_line.split_whitespace(); let method = parts.next().unwrap_or(""); let url = parts.next().unwrap_or("");
+                let (ctype, body_str) = if method == "GET" && url == "/v1/models" {
+                    ("application/json", json!({"object":"list","data":[{"id":"local-model"}]}).to_string())
+                } else if method == "POST" && url == "/v1/chat/completions" {
+                    let n = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let frames = if n < 50 {
+                        vec![
+                            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":format!("call_{n}"),"type":"function","function":{"name":"list_dir","arguments":"{}"}}]}}]}),
+                            json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":40,"completion_tokens":8}}),
+                        ]
+                    } else {
+                        vec![
+                            json!({"choices":[{"delta":{"content":"finished after long scan"}}]}),
+                            json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":40,"completion_tokens":4}}),
+                        ]
+                    };
+                    let sse = frames.iter().map(|v| format!("data: {v}\n\n")).collect::<String>() + "data: [DONE]\n\n";
+                    ("text/event-stream", sse)
+                } else { ("application/json", json!({"error":{"message":"not found"}}).to_string()) };
+                let resp = format!("HTTP/1.1 200 OK\r\ncontent-type: {ctype}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body_str}", body_str.len());
+                let _ = stream.write_all(resp.as_bytes()).await; let _ = stream.flush().await;
+            });
+        }
+    });
+    let base = format!("http://127.0.0.1:{}/v1", addr.port());
+    let args = ["exec", "--jsonl", "--trust", "--provider", "local", "--kind", "openai-compatible", "--base-url", base.as_str(), "--model", "local-model", "--api-key", "sk-local-key", "scan this repository"];
+    let (code, out, err) = run_cli(&args, &home, &cwd, &[], None).await;
+    assert_eq!(code, 0, "stdout={out}\nstderr={err}");
+    let events: Vec<Value> = out.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).unwrap()).collect();
+    let end = events.iter().rev().find(|e| e["type"] == "turn_end").expect("turn_end event");
+    assert_eq!(end["status"], "completed", "long Pi-style run must not stop at the legacy 48-step cap: {end}");
+    assert_eq!(end["text"], "finished after long scan");
+    assert_eq!(end["steps"], 51);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 51);
 }
 
 #[tokio::test]

@@ -310,13 +310,33 @@ async fn summary_cache_dedups_across_engines_and_fallbacks() {
 #[test]
 fn serialize_and_normalize_bounded() {
     let msgs = conversation(6);
-    let (a, _) = serialize_for_fold(&msgs, 1200);
+    let (a, trunc) = serialize_for_fold(&msgs, 1200);
     let (b, _) = serialize_for_fold(&msgs, 1200);
     assert_eq!(a, b);
-    assert!(a.chars().count() <= 1500);
+    assert!(trunc);
+    assert!(a.chars().count() <= 1200, "serialized summary input exceeded budget: {}", a.chars().count());
     assert!(a.contains("USER:") && a.contains("TOOL RESULT"));
     assert_eq!(normalize_summary("```markdown\nhello summary\n```", 4800), "hello summary");
     assert!(normalize_summary(&"x".repeat(100), 20).chars().count() <= 20);
+}
+
+#[test]
+fn pi_style_fold_serialization_keeps_every_message_and_caps_tool_results() {
+    // Pi serializes every message into the summary request and truncates each
+    // tool result in place (2,000 chars) instead of omitting later messages.
+    let msgs = conversation(8);
+    let (text, truncated) = serialize_for_fold(&msgs, 4000);
+    assert!(truncated);
+    assert!(text.chars().count() <= 4000, "serialized summary input exceeded budget: {}", text.chars().count());
+    assert!(!text.contains("later messages omitted"), "must never drop a suffix of messages: {text}");
+    for i in 0..msgs.len() { assert!(text.contains(&format!("[{i}]")), "message {i} was missing from summary input"); }
+    let long_tool = vec![Message::tool("call_long", "bash", &"x".repeat(6000))];
+    let (one, cut) = serialize_for_fold(&long_tool, 10_000);
+    assert!(cut);
+    assert!(one.chars().count() <= 2200, "single tool result must stay near Pi's 2000 char cap: {}", one.chars().count());
+    assert!(one.contains("[truncated]"));
+    let (empty, empty_cut) = serialize_for_fold(&[], 4000);
+    assert!(empty.is_empty() && !empty_cut);
 }
 
 #[test]

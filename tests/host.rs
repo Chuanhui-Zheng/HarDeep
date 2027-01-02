@@ -30,6 +30,12 @@ async fn fresh_config_never_injects_a_provider_or_model() {
     assert_eq!(selective.tool_pack, "core+web_fetch"); assert_eq!(selective.schema, CONFIG_SCHEMA);
     let explicit_core = normalize_config(&json!({"schema": CONFIG_SCHEMA, "toolPack": "core"}));
     assert_eq!(explicit_core.tool_pack, "core");
+    assert_eq!(cfg.exec.max_steps, 0, "Pi-style loop has no fixed default step cap");
+    let migrated = normalize_config(&json!({"schema": 2, "exec": {"maxSteps": 48, "verifierRounds": 2}}));
+    assert_eq!(migrated.exec.max_steps, 0, "old persisted 48-step default must migrate to unlimited");
+    assert_eq!(migrated.schema, CONFIG_SCHEMA);
+    let explicit_cap = normalize_config(&json!({"schema": CONFIG_SCHEMA, "exec": {"maxSteps": 96}}));
+    assert_eq!(explicit_cap.exec.max_steps, 96);
     let mut legacy_raw = json!({"schema": 1, "toolPack": "core"});
     let updated = set_config_value(&mut legacy_raw, "toolPack", json!("core")).unwrap();
     assert_eq!(updated.tool_pack, "core"); assert_eq!(updated.schema, CONFIG_SCHEMA);

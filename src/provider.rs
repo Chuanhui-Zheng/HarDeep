@@ -14,7 +14,7 @@ static CRYPTO_INIT: Once = Once::new();
 pub fn install_crypto() {
     CRYPTO_INIT.call_once(|| { let _ = rustls::crypto::ring::default_provider().install_default(); });
 }
-pub const SUMMARY_PROMPT_VERSION: &str = "tide-fold-v1";
+pub const SUMMARY_PROMPT_VERSION: &str = "tide-fold-v2";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct FunctionCall {

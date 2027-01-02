@@ -943,7 +943,7 @@ impl SessionRuntime {
             ContextEngine::new(info, cfg.context.clone(), None, None, evidence.clone(), context_state)
         };
         let last_usage_info = meta.last_request_usage().and_then(|v| { let input = v.get("inputTokens").and_then(Value::as_u64).unwrap_or(0); let rate = v.get("cacheHitRate").and_then(Value::as_f64).unwrap_or(0.0); Some(LastUsageInfo { input_tokens: input, cache_hit_rate: rate }) });
-        let max_steps = cfg.exec.max_steps.max(1);
+        let max_steps = cfg.exec.max_steps;
         let meta = session.meta.clone();
         Ok(Self { host, session, id, meta, role, purpose, depth, spine_system, tool_pack, tools, allowed_tools, plan, changes, mode, selection: fallback, client, engine, evidence, ledger: None, last_usage: None, last_usage_info, running: false, cancel_flag: Arc::new(AtomicBool::new(false)), max_steps })
     }
@@ -969,7 +969,7 @@ impl SessionRuntime {
         let registry = self.host.registry();
         self.tools = registry.specs(&self.tool_pack);
         self.allowed_tools = registry.enabled_names(&self.tool_pack);
-        self.max_steps = cfg.exec.max_steps.max(1);
+        self.max_steps = cfg.exec.max_steps;
         if !self.host.trusted() { self.mode = "plan".into(); }
         if let Some(sel) = &fallback {
             let summarizer = summarizer_for(self.client.clone().unwrap(), sel, &cfg);
@@ -1054,7 +1054,7 @@ impl SessionRuntime {
         let changes_sink: Arc<Mutex<BTreeMap<String, String>>> = Arc::new(Mutex::new(self.changes.clone()));
         let plan_sink: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(self.plan.clone()));
         'outer: loop {
-            if steps >= self.max_steps { error = Some(format!("Reached maximum tool steps ({})", self.max_steps)); status = "error".into(); break; }
+            if self.max_steps > 0 && steps >= self.max_steps { error = Some(format!("Reached maximum tool steps ({})", self.max_steps)); status = "error".into(); break; }
             if self.cancel_flag.load(Ordering::SeqCst) || external_cancel.as_ref().map(|f| f.load(Ordering::SeqCst)).unwrap_or(false) { error = Some("Aborted by user".into()); status = "aborted".into(); break; }
             steps += 1;
             let messages = self.messages();

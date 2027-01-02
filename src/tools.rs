@@ -175,6 +175,33 @@ pub fn env_from_process() -> BTreeMap<String, String> { std::env::vars().collect
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ShellResult { pub exit_code: Option<i32>, pub signal: Option<String>, pub timed_out: bool, pub duration_ms: u64, pub output: String, pub truncated: bool, pub error: Option<String> }
 
+/// Kills the whole process group on drop, so a timed-out or cancelled command
+/// cannot leave descendants running. `kill_on_drop` only reaches the shell.
+#[cfg(unix)]
+struct ProcessGroupGuard(Option<i32>);
+#[cfg(unix)]
+impl ProcessGroupGuard {
+    fn disarm(&mut self) { self.0 = None; }
+}
+#[cfg(unix)]
+impl Drop for ProcessGroupGuard {
+    fn drop(&mut self) {
+        if let Some(pgid) = self.0 {
+            // macOS signals members one by one; stop the group first so the shell
+            // is less likely to start its next command when a child dies.
+            #[cfg(target_os = "macos")]
+            unsafe { libc::kill(-pgid, libc::SIGSTOP); }
+            unsafe { libc::kill(-pgid, libc::SIGKILL); }
+        }
+    }
+}
+/// Reads to EOF into `buf`. Bytes already read stay in `buf` if cancelled.
+async fn drain_pipe<R: tokio::io::AsyncRead + Unpin>(pipe: Option<R>, buf: &mut Vec<u8>) -> std::io::Result<()> {
+    use tokio::io::AsyncReadExt;
+    if let Some(mut pipe) = pipe { while pipe.read_buf(buf).await? > 0 {} }
+    Ok(())
+}
+
 pub async fn run_shell_command(file: &str, args: &[String], cwd: &Path, env: &BTreeMap<String, String>, timeout_ms: u64, max_output_chars: usize) -> Result<ShellResult> {
     let started = Instant::now();
     let mut cmd = tokio::process::Command::new(file);
@@ -184,22 +211,28 @@ pub async fn run_shell_command(file: &str, args: &[String], cwd: &Path, env: &BT
         use std::os::unix::process::CommandExt;
         cmd.as_std_mut().process_group(0);
     }
-    let child = cmd.spawn().map_err(|e| HarDeepError::with_code(format!("Failed to run command: {e}"), "SPAWN_FAILED", 1))?;
-    let fut = child.wait_with_output();
-    let out = match tokio::time::timeout(Duration::from_millis(timeout_ms.max(1)), fut).await {
-        Ok(Ok(o)) => o,
-        Ok(Err(e)) => return Ok(ShellResult { exit_code: Some(127), signal: None, timed_out: false, duration_ms: started.elapsed().as_millis() as u64, output: String::new(), truncated: false, error: Some(e.to_string()) }),
-        Err(_) => {
-            return Ok(ShellResult { exit_code: Some(124), signal: None, timed_out: true, duration_ms: started.elapsed().as_millis() as u64, output: String::from_utf8_lossy(&[]).to_string(), truncated: false, error: Some(format!("timed out after {timeout_ms}ms")) });
+    let mut child = cmd.spawn().map_err(|e| HarDeepError::with_code(format!("Failed to run command: {e}"), "SPAWN_FAILED", 1))?;
+    #[cfg(unix)]
+    let mut group = ProcessGroupGuard(child.id().map(|pid| pid as i32));
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let (mut combined, mut err_buf) = (Vec::new(), Vec::new());
+    let waited = tokio::time::timeout(Duration::from_millis(timeout_ms.max(1)), async {
+        tokio::try_join!(child.wait(), drain_pipe(stdout, &mut combined), drain_pipe(stderr, &mut err_buf)).map(|(status, _, _)| status)
+    }).await;
+    let (exit_code, signal, timed_out, error) = match waited {
+        Ok(Ok(status)) => {
+            #[cfg(unix)]
+            group.disarm();
+            (status.code(), if status.code().is_none() { Some("signal".into()) } else { None }, false, None)
         }
+        Ok(Err(e)) => (Some(127), None, false, Some(e.to_string())),
+        Err(_) => (Some(124), None, true, Some(format!("timed out after {timeout_ms}ms"))),
     };
-    let mut combined = Vec::new();
-    combined.extend_from_slice(&out.stdout); combined.extend_from_slice(&out.stderr);
+    combined.extend_from_slice(&err_buf);
     let text = String::from_utf8_lossy(&combined).to_string();
-    let mut truncated = false;
-    let output = if text.chars().count() > max_output_chars { truncated = true; format!("{}\n[output truncated after {max_output_chars} characters]", text.chars().take(max_output_chars).collect::<String>()) } else { text };
-    let signal = if out.status.code().is_none() { Some("signal".into()) } else { None };
-    Ok(ShellResult { exit_code: out.status.code(), signal, timed_out: false, duration_ms: started.elapsed().as_millis() as u64, output, truncated, error: None })
+    let truncated = text.chars().count() > max_output_chars;
+    let output = if truncated { format!("{}\n[output truncated after {max_output_chars} characters]", text.chars().take(max_output_chars).collect::<String>()) } else { text };
+    Ok(ShellResult { exit_code, signal, timed_out, duration_ms: started.elapsed().as_millis() as u64, output, truncated, error })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

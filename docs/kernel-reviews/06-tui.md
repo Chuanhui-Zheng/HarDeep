@@ -18,13 +18,15 @@
 - **Full-width main view.** No sidebar: top session bar (brand, conversation
   title, clickable `+ New session`), full-width transcript/welcome, black
   composer with teal rail, and bottom status bar with English `Shift+Tab <mode>`
-  plus `provider/model · effort · ctx 11k/1M` and a dot-style teal/grey context bar.
+  plus `provider/model · effort · ctx [████▒▒▒▒] 50.0%` and a bracketed teal/grey block context bar.
 - **Black/teal/blue palette.** Default Abyss uses black background `#05080d`,
   panel `#0a111a`, teal accent `#3ce6c4`, blue accent `#5aa9ff`, text `#e6f2fb`.
   Dawn, Kelp and Mono remain. The website keeps the separate deep-navy/aqua/amber
   palette.
 - **Transcript.** User prompts are left-aligned; AI replies also stay left-aligned
-  and end with a visible token box (`input/output/tk/s`). Mouse wheel scrolls.
+  with timing and token stats in the assistant header (`total · ttft · in/out · tk/s`),
+  compact Tianshu-style tool cards, collapsed tool/bash groups and inline thinking
+  review. Mouse wheel scrolls.
 - **Sessions & updates.** Last opened session reopens on launch; Ctrl+N or the
   clickable button creates one; Ctrl+K / `/sessions` manages them and `d`
   deletes after a fully visible confirmation. Every launch prompts whether to

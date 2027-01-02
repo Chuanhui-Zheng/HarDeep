@@ -28,16 +28,18 @@ Main screen (full-width, no sidebar):
   (`✓ Run  cargo test · done 1.4s`, `✓ Read  src/context.rs · done 3ms`, `✗ Patch … · failed`),
   with `⎿` output rails. Output is compact by default (run tails 2 lines, read/search headers,
   errors keep the last 4 lines, write/edit diffs and test lines are colored red/green/amber).
-  Click a card to expand/collapse it; expanded output caps at 240 lines. Consecutive short
+  Bash `[exit … · sandbox …]` metadata sits four spaces after the blue truncation
+  marker (`… +N lines    [exit 0 · …]`) or after the last line for short runs, so the
+  output tail stays visible. Click a card to expand/collapse it; expanded output caps at 240 lines. Consecutive short
   non-mutating bash commands collapse into `Ran N shell commands`; mutating commands (`rm`, `cp`,
   `git push`, redirects, `npm install`, `make`, etc.) always stay real cards. Consecutive
   read/search/list calls collapse into `Searched N patterns · Read N files · Listed N dirs`.
   Click a group summary to reveal or hide every card in the group; failed commands keep their tail
   diagnostics visible even when collapsed.
 - **Thinking:** streaming reasoning shows `✶ HAR · Thinking… 1.2s · N lines` plus the newest three
-  lines. Completed reasoning shows `✶ HAR · Thought · … · click to expand`; click the summary line
-  (or use `/thinking` for the latest block) to expand or collapse the full reasoning inline under
-  the summary (up to 160 lines, emphasis markers stripped for readability). Intermediate thinking
+  lines. Completed reasoning shows `✶ HAR · Thought · …` (duration when known, line count and character
+  count, with no expand hint); click the summary line (or use `/thinking` for the latest block) to
+  expand or collapse the full reasoning inline under the summary (up to 160 lines, emphasis markers stripped for readability). Intermediate thinking
   between tool calls stays visible as its own expandable summary line. The mouse wheel and PgUp/PgDn
   scroll the conversation.
 - **Composer:** panel input box with up to 4 visible wrapped lines (longer input
@@ -91,4 +93,4 @@ statically indexed package commands.
 ## Demo
 
 `docs/demo.gif` is rendered from real TUI snapshots (v0.7.5: compact tool cards,
-grouped bash and read/search calls, streaming thinking tail and click-to-expand inline thinking). Dev-only rendering helpers live outside the runtime crate.
+grouped bash and read/search calls, streaming thinking tail and inline thinking review). Dev-only rendering helpers live outside the runtime crate.

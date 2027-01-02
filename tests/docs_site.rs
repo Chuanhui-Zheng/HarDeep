@@ -168,6 +168,60 @@ fn website_old_navy_aqua_palette_full_viewport_and_install_highlight() {
 }
 
 #[test]
+fn website_matches_repo_version_commands_and_release_history() {
+    let cargo = read("Cargo.toml");
+    let version = cargo.lines().find_map(|l| l.strip_prefix("version = \"")).and_then(|r| r.strip_suffix('"')).expect("Cargo version");
+    assert_eq!(version, "0.7.5");
+    let pkg: Value = serde_json::from_str(&read("package.json")).unwrap();
+    assert_eq!(pkg["version"], version, "package.json must match Cargo version");
+    let checks: [(&str, Vec<String>); 7] = [
+        ("README.md", vec![format!("release-v{version}"), format!("--tag v{version}"), format!("hardeep-{version}.tgz"), "© 2026–2027".into()]),
+        ("LICENSE", vec!["Copyright (c) 2026–2027".into()]),
+        ("site/index.html", vec![format!("v{version}"), format!("HarDeep {version}"), "left-aligned".into(), "assistant header".into(), "© 2026–2027".into()]),
+        ("site/docs.html", vec![format!("HarDeep v{version}"), format!("--tag v{version}"), format!("hardeep-{version}.tgz"), "© 2026–2027".into()]),
+        ("site/changelog.html", vec![format!("v{version}"), format!("CURRENT RELEASE · v{version}"), "© 2026–2027".into()]),
+        ("site/app.js", vec![format!("--tag v{version}"), format!("hardeep-{version}.tgz"), format!("releases/tag/v{version}")]),
+        ("site/install.sh", vec![format!("HARDEEP_VERSION:-{version}")]),
+    ];
+    for (rel, needles) in checks {
+        let text = read(rel);
+        for needle in &needles {
+            assert!(text.contains(needle), "{rel} is out of sync with repo version {version}: missing {needle}");
+        }
+    }
+    // The website must mirror the exact release timeline from CHANGELOG.md.
+    let repo_versions: Vec<String> = read("CHANGELOG.md").lines().filter_map(|l| {
+        l.strip_prefix("## v").and_then(|r| r.split_whitespace().next()).map(|v| format!("v{v}"))
+    }).collect();
+    let site_versions: Vec<String> = read("site/changelog.html").lines().filter_map(|l| {
+        let i = l.find("class=\"tl-date\"><b>")?;
+        let rest = &l[i..];
+        let end = rest.find("</b>")?;
+        let tail = &rest[end + 4..];
+        let close = tail.find("</div>")?;
+        Some(tail[..close].trim().to_string())
+    }).collect();
+    assert_eq!(site_versions, repo_versions, "site/changelog.html must list the same releases as CHANGELOG.md");
+    assert_eq!(repo_versions.len(), 22);
+    assert_eq!(repo_versions.first().map(String::as_str), Some("v0.7.5"));
+    // site/docs.html slash commands must cover every canonical TUI command.
+    let docs = read("site/docs.html");
+    for cmd in ["help", "model", "provider", "mode", "plan", "yolo", "goal", "context", "thinking", "compact",
+        "memory", "remember", "tasks", "agents", "workflows", "sessions", "tree", "new", "fork", "rename",
+        "archive", "delete", "rewind", "copy", "export", "theme", "image", "prompt", "mcp", "ext", "status",
+        "trust", "update", "quit"] {
+        assert!(docs.contains(&format!("<code>/{cmd}</code>")), "site/docs.html missing slash command /{cmd}");
+    }
+    // Current TUI docs and site copy must not advertise stale click hints or the old right-aligned token box.
+    for rel in ["README.md", "docs/TUI.md", "CHANGELOG.md", "site/index.html", "site/docs.html", "site/changelog.html"] {
+        let text = read(rel);
+        for stale in ["click to expand", "click to collapse", "click-to-expand", "appears on the right", "input/output/tk·s box"] {
+            assert!(!text.contains(stale), "{rel} still contains stale UI copy: {stale}");
+        }
+    }
+}
+
+#[test]
 fn icon_is_transparent_and_docs_reviews_are_current() {
     let svg = read("docs/icon.svg");
     assert!(svg.contains("viewBox=\"0 0 128 128\""));

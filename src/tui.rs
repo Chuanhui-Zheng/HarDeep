@@ -2482,7 +2482,7 @@ impl TuiApp {
                     if !reasoning.trim().is_empty() {
                         let key = format!("thinking:{bi}");
                         let expanded = self.expanded_tools.contains(&key);
-                        lines.push(thinking_summary_line(reasoning, *latency_ms, expanded, &t));
+                        lines.push(thinking_summary_line(reasoning, *latency_ms, &t));
                         hits.push((lines.len() - 1, HitTarget::Thinking(bi)));
                         if expanded {
                             for line in render_thinking_inline(reasoning, w, &t) {
@@ -3056,19 +3056,17 @@ fn strip_emphasis(text: &str) -> String {
 fn thinking_display_lines(text: &str) -> Vec<String> {
     text.lines().map(|line| strip_emphasis(line.trim_end())).filter(|line| !line.trim().is_empty()).map(|line| line.to_string()).collect()
 }
-fn thinking_summary_line(reasoning: &str, elapsed_ms: Option<u64>, expanded: bool, t: &Theme) -> TLine {
+fn thinking_summary_line(reasoning: &str, elapsed_ms: Option<u64>, t: &Theme) -> TLine {
     let mut meta = Vec::new();
     if let Some(ms) = elapsed_ms { if ms > 0 { meta.push(format_duration(ms as f64)); } }
     meta.push(format!("{} lines", thinking_display_lines(reasoning).len()));
     meta.push(format!("{} chars", reasoning.chars().count()));
-    let toggle = if expanded { " · click to collapse" } else { " · click to expand" };
     TLine {
         bg: None,
         segs: vec![
             Seg { right: false, text: "✶".into(), style: Style::new().fg(&t.purple).bold() },
             Seg { right: false, text: " HAR · Thought".into(), style: Style::new().fg(&t.accent).bold() },
             Seg { right: false, text: format!(" · {}", meta.join(" · ")), style: Style::new().fg(&t.muted) },
-            Seg { right: false, text: toggle.into(), style: Style::new().fg(&t.accent2).italic() },
         ],
     }
 }
@@ -3138,6 +3136,31 @@ fn tool_body_line(first: bool, text: String, style: Style, t: &Theme) -> TLine {
         ],
     }
 }
+fn append_tool_meta(line: &mut TLine, meta: Option<&str>, t: &Theme) {
+    if let Some(meta) = meta {
+        line.segs.push(Seg { right: false, text: format!("    {meta}"), style: Style::new().fg(&t.muted) });
+    }
+}
+fn tool_truncation_line(omitted: usize, meta: Option<&str>, first: bool, t: &Theme) -> TLine {
+    let mut line = TLine {
+        bg: None,
+        segs: vec![
+            Seg { right: false, text: if first { "⎿  ".into() } else { "   ".into() }, style: Style::new().fg(&t.faint) },
+            Seg { right: false, text: format!("… +{omitted} lines"), style: Style::new().fg(&t.accent2).italic() },
+        ],
+    };
+    append_tool_meta(&mut line, meta, t);
+    line
+}
+fn split_bash_meta(clean: &str) -> (String, Option<String>) {
+    let (body, last) = match clean.rfind('\n') { Some(i) => (&clean[..i], &clean[i + 1..]), None => ("", clean) };
+    let is_meta = last.ends_with(']') && (last.starts_with("[exit ") || last.starts_with("[signal ") || last.starts_with("[timed out") || last.starts_with("[sandbox "));
+    if is_meta {
+        (body.trim_end_matches('\n').trim_end().to_string(), Some(last.to_string()))
+    } else {
+        (clean.to_string(), None)
+    }
+}
 fn tool_header_line(name: &str, object: &str, status: &str, elapsed_ms: Option<u64>, width: usize, tick: u64, t: &Theme) -> TLine {
     let running = status == "running";
     let failed = status != "done" && status != "running" && status != "aborted";
@@ -3185,16 +3208,28 @@ fn render_tool_card(name: &str, args_summary: &str, output: &str, status: &str, 
         }
         return lines;
     }
+    let (body, meta) = if name == "bash" {
+        let (body, meta) = split_bash_meta(&clean);
+        (if body.is_empty() { Vec::new() } else { body.lines().map(String::from).collect() }, meta)
+    } else {
+        (all.iter().map(|l| l.to_string()).collect(), None)
+    };
     if is_error {
         let max = 4usize;
-        let omitted = all.len().saturating_sub(max);
+        let omitted = body.len().saturating_sub(max);
         let mut first = true;
         if omitted > 0 {
-            lines.push(tool_body_line(true, format!("… +{omitted} lines"), Style::new().fg(&t.accent2).italic(), t));
+            lines.push(tool_truncation_line(omitted, meta.as_deref(), first, t));
             first = false;
         }
-        for line in &all[omitted..] {
-            lines.push(tool_body_line(first, truncate_width(line, text_width), Style::new().fg(&t.red), t));
+        if body.is_empty() {
+            if let Some(meta) = &meta { lines.push(tool_body_line(first, meta.clone(), Style::new().fg(&t.red), t)); }
+            return lines;
+        }
+        for (idx, line) in body[omitted..].iter().enumerate() {
+            let mut tl = tool_body_line(first, truncate_width(line, text_width), Style::new().fg(&t.red), t);
+            if omitted == 0 && idx + 1 == body.len() { append_tool_meta(&mut tl, meta.as_deref(), t); }
+            lines.push(tl);
             first = false;
         }
         return lines;
@@ -3203,14 +3238,20 @@ fn render_tool_card(name: &str, args_summary: &str, output: &str, status: &str, 
         ToolFamily::Read | ToolFamily::Find => lines,
         ToolFamily::Run => {
             let max = 2usize;
-            let omitted = all.len().saturating_sub(max);
+            let omitted = body.len().saturating_sub(max);
             let mut first = true;
             if omitted > 0 {
-                lines.push(tool_body_line(true, format!("… +{omitted} lines"), Style::new().fg(&t.accent2).italic(), t));
+                lines.push(tool_truncation_line(omitted, meta.as_deref(), first, t));
                 first = false;
             }
-            for line in &all[omitted..] {
-                lines.push(tool_body_line(first, truncate_width(line, text_width), tool_output_style(line, false, t), t));
+            if body.is_empty() {
+                if let Some(meta) = &meta { lines.push(tool_body_line(first, meta.clone(), Style::new().fg(&t.muted), t)); }
+                return lines;
+            }
+            for (idx, line) in body[omitted..].iter().enumerate() {
+                let mut tl = tool_body_line(first, truncate_width(line, text_width), tool_output_style(line, false, t), t);
+                if omitted == 0 && idx + 1 == body.len() { append_tool_meta(&mut tl, meta.as_deref(), t); }
+                lines.push(tl);
                 first = false;
             }
             lines

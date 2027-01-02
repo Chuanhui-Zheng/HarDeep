@@ -464,7 +464,8 @@ async fn tools_group_compact_cards_and_click_expands_intermediate_stats_hidden()
     assert!(snap.contains("✓ Ran 2 shell commands"), "{snap}");
     let body = snap.split("Shift+Tab auto-edit").next().unwrap_or(&snap);
     assert!(!body.contains("Ctrl+O") && !snap.contains("Ctrl+T"), "Ctrl+O/Ctrl+T hints must be gone from the UI:\n{snap}");
-    assert!(snap.contains("✶ HAR · Thought") && snap.contains("click to expand"), "thinking summary line missing:\n{snap}");
+    assert!(snap.contains("✶ HAR · Thought") && snap.contains("lines") && snap.contains("chars"), "thinking summary line missing:\n{snap}");
+    assert!(!snap.contains("click to expand") && !snap.contains("click to collapse"), "thinking summary must not print click hints:\n{snap}");
     let status = app.snapshot(108, 32)[31].clone();
     assert!(status.contains("Shift+Tab auto-edit") && !status.contains("Ctrl+O"), "status bar hint must be removed: {status}");
     let har_lines: Vec<String> = app.snapshot(108, 32).into_iter().filter(|l| l.contains("● HAR")).collect();
@@ -475,11 +476,11 @@ async fn tools_group_compact_cards_and_click_expands_intermediate_stats_hidden()
     let think_row = app.snapshot(108, 32).iter().position(|l| l.contains("Thought")).unwrap();
     app.handle_mouse_click(6, think_row).await;
     let expanded_thought = app.snapshot(108, 32).join("\n");
-    assert!(expanded_thought.contains("click to collapse") && expanded_thought.contains("need output"), "click should expand thinking inline:\n{expanded_thought}");
+    assert!(expanded_thought.contains("need output") && !expanded_thought.contains("click to collapse"), "click should expand thinking inline without printing a hint:\n{expanded_thought}");
     let think_row = app.snapshot(108, 32).iter().position(|l| l.contains("Thought")).unwrap();
     app.handle_mouse_click(6, think_row).await;
     let collapsed_thought = app.snapshot(108, 32).join("\n");
-    assert!(!collapsed_thought.contains("need output") && collapsed_thought.contains("click to expand"), "second click should collapse thinking:\n{collapsed_thought}");
+    assert!(!collapsed_thought.contains("need output") && !collapsed_thought.contains("click to expand") && collapsed_thought.contains("✶ HAR · Thought"), "second click should collapse thinking without printing a hint:\n{collapsed_thought}");
     // Ctrl+O and Ctrl+T shortcuts are removed: neither changes transcript state.
     app.handle_key(TuiKey::ctrl("t")).await.unwrap();
     assert!(!app.snapshot(108, 32).join("\n").contains("need output"), "Ctrl+T must be inert");
@@ -572,7 +573,7 @@ async fn intermediate_thinking_is_archived_for_ctrl_t_and_hidden_from_scrollback
     ];
     let lines = app.snapshot(108, 32);
     let snap = lines.join("\n");
-    assert!(snap.contains("✶ HAR · Thought") && snap.contains("click to expand"), "intermediate thinking summary must stay visible:\n{snap}");
+    assert!(snap.contains("✶ HAR · Thought") && !snap.contains("click to expand"), "intermediate thinking summary must stay visible without click hints:\n{snap}");
     assert!(!snap.contains("need shell output"), "reasoning starts collapsed:\n{snap}");
     let tool_row = lines.iter().position(|l| l.contains("✓ Run  echo hi") && l.contains("done")).unwrap_or_else(|| panic!("compact tool card missing:\n{snap}"));
     assert!(lines[tool_row + 1].contains("hi"), "single command shows its compact output tail:\n{snap}");
@@ -584,11 +585,11 @@ async fn intermediate_thinking_is_archived_for_ctrl_t_and_hidden_from_scrollback
     let think_row = app.snapshot(108, 32).iter().position(|l| l.contains("Thought")).unwrap();
     app.handle_mouse_click(6, think_row).await;
     let expanded = app.snapshot(108, 32).join("\n");
-    assert!(expanded.contains("click to collapse") && expanded.contains("need shell output"), "click should expand thinking inline:\n{expanded}");
+    assert!(expanded.contains("need shell output") && !expanded.contains("click to collapse"), "click should expand thinking inline without printing a hint:\n{expanded}");
     let think_row = app.snapshot(108, 32).iter().position(|l| l.contains("Thought")).unwrap();
     app.handle_mouse_click(6, think_row).await;
     let collapsed = app.snapshot(108, 32).join("\n");
-    assert!(!collapsed.contains("need shell output") && collapsed.contains("click to expand"), "{collapsed}");
+    assert!(!collapsed.contains("need shell output") && !collapsed.contains("click to expand") && collapsed.contains("✶ HAR · Thought"), "{collapsed}");
     // Ctrl+Y still cycles the palette.
     let before = app.theme_name.clone();
     app.handle_key(TuiKey::ctrl("y")).await.unwrap();
@@ -1002,5 +1003,23 @@ async fn ime_anchor_is_parked_at_the_caret_while_cursor_blinks_off() {
     app.now_ms_override = Some(0);
     app.tick().await;
     assert_eq!(app.render_screen(108, 32).cursor, Some(main_anchor));
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn bash_exit_meta_follows_the_truncation_line_with_four_spaces() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
+    app.now_ms_override = Some(0);
+    let output = format!("{}\n\n[exit 0 · 43ms · sandbox seatbelt · network off]", (1..=10).map(|i| format!("line-{i}")).collect::<Vec<_>>().join("\n"));
+    app.transcript = vec![Block::Tool { id: "b1".into(), name: "bash".into(), args_summary: "$ long command".into(), output, status: "done".into(), duration_ms: Some(43), started_at: 0, expanded: false }];
+    let lines = app.snapshot(108, 32);
+    let trunc = lines.iter().find(|l| l.contains("… +8 lines")).unwrap_or_else(|| panic!("truncation line missing:\n{}", lines.join("\n")));
+    assert!(trunc.contains("… +8 lines    [exit 0 · 43ms · sandbox seatbelt · network off]"), "exit meta must follow the truncation line after four spaces: {trunc:?}");
+    assert!(lines.iter().any(|l| l.contains("line-9")) && lines.iter().any(|l| l.contains("line-10")), "real output tail must stay visible:\n{}", lines.join("\n"));
+    assert!(!lines.iter().any(|l| l.trim() == "[exit 0 · 43ms · sandbox seatbelt · network off]"), "exit meta must not remain as a separate line:\n{}", lines.join("\n"));
+    // Short runs keep the footer on the last output line with the same four-space gap.
+    app.transcript = vec![Block::Tool { id: "b2".into(), name: "bash".into(), args_summary: "$ echo hi".into(), output: "hi\n\n[exit 0 · 43ms · sandbox seatbelt · network off]".into(), status: "done".into(), duration_ms: Some(43), started_at: 0, expanded: false }];
+    let short = app.snapshot(108, 32).join("\n");
+    assert!(short.contains("⎿  hi    [exit 0 · 43ms · sandbox seatbelt · network off]"), "short run footer should follow its output after four spaces:\n{short}");
     host.shutdown().await;
 }

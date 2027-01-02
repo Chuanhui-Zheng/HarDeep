@@ -4,7 +4,7 @@ HarDeep is an original, from-scratch, pure-Rust DeepSeek-native coding agent
 harness: a terminal UI, headless runner, provider protocols, context-economy
 kernel, curated tools, sandbox, multimodal/OCR, MCP and Pi-compatible packages.
 
-Copyright (c) 2026 Chuanhui Zheng. Licensed under the MIT License (see `LICENSE`).
+Copyright (c) 2026–2027 Chuanhui Zheng. Licensed under the MIT License (see `LICENSE`).
 
 ## Original work
 

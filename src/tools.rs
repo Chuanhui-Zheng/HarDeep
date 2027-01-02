@@ -522,13 +522,31 @@ pub fn grep_tool(args: &Value, ctx: &ToolContext) -> Result<String> {
 }
 
 // ── research / multimodal / ocr ─────────────────────────────────────────
-pub fn html_to_text(html: &str) -> String {
+pub fn html_to_text(html: &str) -> String { html_to_text_with_links(html, None) }
+/// Rewrites `<a href>` as `label (absolute-url)` so the model can follow real
+/// links instead of guessing paths. Each URL is printed once per page.
+fn inline_links(html: &str, base: &url::Url) -> String {
+    let anchor = Regex::new(r#"(?is)<a\s(?:[^>]*?\s)?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>(.*?)</a>"#).unwrap();
+    let tags = Regex::new(r"<[^>]+>").unwrap();
+    let mut seen: HashSet<String> = HashSet::new();
+    anchor.replace_all(html, |caps: &regex::Captures| {
+        let inner = caps.get(4).map(|m| m.as_str()).unwrap_or("");
+        let label = tags.replace_all(inner, " ").split_whitespace().collect::<Vec<_>>().join(" ");
+        let href = caps.get(1).or_else(|| caps.get(2)).or_else(|| caps.get(3)).map(|m| m.as_str().trim()).unwrap_or("").replace("&amp;", "&");
+        if label.is_empty() || href.is_empty() || href.starts_with('#') { return format!(" {inner} "); }
+        let Ok(target) = base.join(&href) else { return format!(" {inner} "); };
+        if !matches!(target.scheme(), "http" | "https") || !seen.insert(target.to_string()) { return format!(" {inner} "); }
+        format!(" {label} ({}) ", target.as_str().replace('&', "&amp;"))
+    }).into_owned()
+}
+pub fn html_to_text_with_links(html: &str, base: Option<&url::Url>) -> String {
     let mut s = html.to_string();
     s = Regex::new(r"(?is)<!--.*?-->").unwrap().replace_all(&s, " ").into_owned();
     for tag in ["script", "style", "noscript", "svg", "template"] {
         let pat = format!(r"(?is)<{tag}[^>]*>.*?</{tag}>");
         s = Regex::new(&pat).unwrap().replace_all(&s, " ").into_owned();
     }
+    if let Some(base) = base { s = inline_links(&s, base); }
     s = Regex::new(r"(?i)<(?:br|hr)\s*/?>").unwrap().replace_all(&s, "\n").into_owned();
     s = Regex::new(r"(?i)</(?:p|div|section|article|header|footer|li|tr|h[1-6]|pre|blockquote)>").unwrap().replace_all(&s, "\n").into_owned();
     s = Regex::new(r"(?i)<li[^>]*>").unwrap().replace_all(&s, "- ").into_owned();
@@ -611,8 +629,108 @@ pub fn ocr_document(path: &str, ctx: &ToolContext) -> Result<String> {
     Err(HarDeepError::with_code(format!("Unsupported OCR document type: {path}"), "UNSUPPORTED_DOCUMENT", 1))
 }
 
-pub async fn web_fetch_url(url: &str, max_chars: usize, timeout_ms: u64) -> Result<String> {
-    let parsed = url::Url::parse(url).map_err(|_| HarDeepError::with_code(format!("Invalid URL: {url}"), "INVALID_URL", 1))?;
+/// Longest wait a server may ask for with Retry-After before we report instead.
+const WEB_RETRY_AFTER_CAP_SECS: u64 = 60;
+const WEB_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
+const WEB_CACHE_MAX_ENTRIES: usize = 32;
+const WEB_MAX_REDIRECTS: usize = 5;
+fn is_temporary_status(status: u16) -> bool { matches!(status, 429 | 502 | 503 | 504) }
+/// Wait before retry number `attempt` (0-based), or None to stop and report.
+/// Gateway errors get about a minute in total, enough for a sleeping host to
+/// start. A refusal such as 403 is the site's decision and is never retried.
+pub fn web_retry_delay(status: u16, attempt: usize, retry_after_secs: Option<u64>) -> Option<Duration> {
+    let waits: &[u64] = match status { 502 | 503 | 504 => &[3, 10, 20, 30], 429 => &[5, 20], _ => &[] };
+    let default = *waits.get(attempt)?;
+    match retry_after_secs {
+        Some(s) if s > WEB_RETRY_AFTER_CAP_SECS => None,
+        other => Some(Duration::from_secs(default.max(other.unwrap_or(0)))),
+    }
+}
+/// Recognises pages that ask for human verification, whatever status they use.
+fn is_human_check(headers: &reqwest::header::HeaderMap, body: &str) -> bool {
+    let body = body.to_ascii_lowercase();
+    headers.contains_key("cf-mitigated") || ["captcha", "cf-chl", "<title>just a moment"].iter().any(|m| body.contains(m))
+}
+type WebCache = Mutex<HashMap<String, (Instant, String, String)>>;
+fn web_cache() -> &'static WebCache {
+    static CACHE: std::sync::OnceLock<WebCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+fn web_cache_key(url: &url::Url) -> String { let mut u = url.clone(); u.set_fragment(None); u.to_string() }
+/// Returns (age, header, text) for a page fetched within the cache lifetime.
+pub fn web_cache_get(url: &url::Url) -> Option<(Duration, String, String)> {
+    let cache = web_cache().lock().unwrap();
+    let (at, head, text) = cache.get(&web_cache_key(url))?;
+    let age = at.elapsed();
+    (age < WEB_CACHE_TTL).then(|| (age, head.clone(), text.clone()))
+}
+pub fn web_cache_put(url: &url::Url, head: &str, text: &str) {
+    let mut cache = web_cache().lock().unwrap();
+    cache.retain(|_, (at, _, _)| at.elapsed() < WEB_CACHE_TTL);
+    if cache.len() >= WEB_CACHE_MAX_ENTRIES {
+        if let Some(oldest) = cache.iter().min_by_key(|(_, (at, _, _))| *at).map(|(k, _)| k.clone()) { cache.remove(&oldest); }
+    }
+    cache.insert(web_cache_key(url), (Instant::now(), head.to_string(), text.to_string()));
+}
+/// The redirect target to follow automatically: same site (ignoring `www.`),
+/// same default port and no downgrade from https. Anything else is the model's call.
+pub fn followable_redirect(from: &url::Url, location: &str) -> Option<url::Url> {
+    let to = from.join(location).ok()?;
+    let site = |u: &url::Url| u.host_str().map(|h| h.trim_start_matches("www.").to_string());
+    let scheme_ok = to.scheme() == from.scheme() || (from.scheme() == "http" && to.scheme() == "https");
+    (scheme_ok && site(from) == site(&to) && from.port() == to.port()).then_some(to)
+}
+pub fn describe_http_failure(status: u16, attempts: usize, retry_after: Option<&str>, location: Option<&str>, body: &str) -> String {
+    let hint = match status {
+        300..=399 => "The page moved. Call web_fetch with the redirect target if you trust it.",
+        401 | 403 => "The site refused this request, possibly because of rate limiting, bot protection or required sign-in. This does not mean the site is down.",
+        404 | 410 => "This URL does not exist or is private. Do not guess another path; use a link from a fetched page or ask the user.",
+        s if is_temporary_status(s) => "Temporary server condition. The site may be starting up or limiting requests; try again later before concluding it is down.",
+        _ => "",
+    };
+    let mut out = format!("HTTP {status}");
+    if attempts > 1 { out.push_str(&format!(" after {attempts} attempts")); }
+    if let Some(l) = location { out.push_str(&format!("\nRedirects to: {l}")); }
+    if let Some(r) = retry_after { out.push_str(&format!("\nRetry-After: {}", truncate_end(r, 80, "…"))); }
+    if !hint.is_empty() { out.push_str(&format!("\n{hint}")); }
+    let excerpt = html_to_text(body).split_whitespace().collect::<Vec<_>>().join(" ");
+    if !excerpt.is_empty() { out.push_str(&format!("\nServer response (untrusted): {}", truncate_end(&excerpt, 300, "…"))); }
+    out
+}
+/// Sends a GET and retries failures that may pass. Returns success and redirect
+/// responses; any other final status becomes an error that describes it.
+pub async fn get_with_retry(client: &reqwest::Client, url: &url::Url) -> Result<reqwest::Response> { get_with_policy(client, url, web_retry_delay).await }
+pub async fn get_with_policy(client: &reqwest::Client, url: &url::Url, policy: fn(u16, usize, Option<u64>) -> Option<Duration>) -> Result<reqwest::Response> {
+    let mut attempt = 0usize;
+    let mut connect_retried = false;
+    loop {
+        let sent = client.get(url.clone()).header("User-Agent", format!("Mozilla/5.0 (compatible; HarDeep/{}; +https://github.com/Chuanhui-Zheng/HarDeep)", VERSION)).header("Accept", "text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5").send().await;
+        let mut resp = match sent {
+            Ok(r) => r,
+            Err(e) if (e.is_connect() || e.is_timeout()) && !connect_retried => { connect_retried = true; continue; }
+            Err(e) => return Err(HarDeepError::with_code(format!("web_fetch failed: {e}"), "FETCH_FAILED", 1)),
+        };
+        if resp.status().is_success() || (resp.status().is_redirection() && resp.headers().contains_key("location")) { return Ok(resp); }
+        let status = resp.status().as_u16();
+        let headers = resp.headers().clone();
+        let retry_after = headers.get("retry-after").and_then(|v| v.to_str().ok()).map(|s| s.trim().to_string());
+        let mut body = Vec::new();
+        while body.len() < 64 * 1024 { match resp.chunk().await { Ok(Some(c)) => body.extend_from_slice(&c), _ => break } }
+        let body = if is_probably_binary(&body) { String::new() } else { String::from_utf8_lossy(&body).into_owned() };
+        let delay = policy(status, attempt, retry_after.as_deref().and_then(|s| s.parse().ok()));
+        let human_check = is_human_check(&headers, &body);
+        if let Some(delay) = delay.filter(|_| !human_check) {
+            attempt += 1;
+            tokio::time::sleep(delay).await;
+            continue;
+        }
+        let mut message = describe_http_failure(status, attempt + 1, retry_after.as_deref(), None, &body);
+        if human_check { message.push_str("\nThe site asks for human verification. Do not retry or work around it; ask the user to open the page in a browser and paste its text."); }
+        return Err(HarDeepError::with_code(message, "HTTP_ERROR", 1));
+    }
+}
+/// Rejects non-web, local and private targets. Runs again for every redirect.
+async fn check_web_target(parsed: &url::Url) -> Result<()> {
     if !matches!(parsed.scheme(), "http" | "https") { return Err(HarDeepError::with_code("web_fetch only supports http and https URLs", "INVALID_URL", 1)); }
     if !parsed.username().is_empty() || parsed.password().is_some() { return Err(HarDeepError::with_code("URLs with embedded credentials are not allowed", "INVALID_URL", 1)); }
     let host = parsed.host_str().unwrap_or("");
@@ -622,16 +740,41 @@ pub async fn web_fetch_url(url: &str, max_chars: usize, timeout_ms: u64) -> Resu
     let addrs: Vec<_> = tokio::time::timeout(Duration::from_secs(5), tokio::net::lookup_host((host, port))).await.map_err(|_| HarDeepError::with_code(format!("Could not resolve {host}: timeout"), "DNS_FAILED", 1))?.map_err(|e| HarDeepError::with_code(format!("Could not resolve {host}: {e}"), "DNS_FAILED", 1))?.collect();
     if addrs.is_empty() { return Err(HarDeepError::with_code(format!("Could not resolve {host}"), "DNS_FAILED", 1)); }
     for a in &addrs { if is_private_ip(a.ip()) { return Err(HarDeepError::with_code(format!("Refusing to fetch {host}: it resolves to private address {}", a.ip()), "SSRF_BLOCKED", 1)); } }
+    Ok(())
+}
+fn render_web_page(head: &str, text: &str, max_chars: usize) -> String {
+    let body = if text.is_empty() { "(empty body)".to_string() } else if text.chars().count() > max_chars { format!("{}\n[truncated to {max_chars} chars]", text.chars().take(max_chars).collect::<String>()) } else { text.to_string() };
+    format!("{head}\n---\n{body}")
+}
+pub async fn web_fetch_url(url: &str, max_chars: usize, timeout_ms: u64) -> Result<String> {
+    let requested = url::Url::parse(url).map_err(|_| HarDeepError::with_code(format!("Invalid URL: {url}"), "INVALID_URL", 1))?;
+    if let Some((age, head, text)) = web_cache_get(&requested) {
+        return Ok(render_web_page(&format!("{head}\nCached: fetched {}s ago", age.as_secs()), &text, max_chars));
+    }
     let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_millis(timeout_ms.clamp(1000, 120_000))).build().map_err(|e| HarDeepError::new(e.to_string()))?;
-    let resp = client.get(parsed.clone()).header("User-Agent", format!("Mozilla/5.0 (compatible; HarDeep/{}; +https://github.com/Chuanhui-Zheng/HarDeep)", VERSION)).header("Accept", "text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5").send().await.map_err(|e| HarDeepError::with_code(format!("web_fetch failed: {e}"), "FETCH_FAILED", 1))?;
+    let mut parsed = requested.clone();
+    let mut hops = 0usize;
+    let resp = loop {
+        check_web_target(&parsed).await?;
+        let resp = get_with_retry(&client, &parsed).await?;
+        if !resp.status().is_redirection() { break resp; }
+        let location = resp.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        match followable_redirect(&parsed, &location) {
+            Some(next) if hops < WEB_MAX_REDIRECTS => { hops += 1; parsed = next; }
+            _ => {
+                let target = parsed.join(&location).map(|u| u.to_string()).unwrap_or(location);
+                return Err(HarDeepError::with_code(describe_http_failure(resp.status().as_u16(), 1, None, Some(&target), ""), "HTTP_ERROR", 1));
+            }
+        }
+    };
     let status = resp.status();
-    if !status.is_success() { return Err(HarDeepError::with_code(format!("HTTP {}", status.as_u16()), "HTTP_ERROR", 1)); }
     let ctype = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("application/octet-stream").to_string();
     if !Regex::new(r"(?i)text/|json|xml|javascript|html").unwrap().is_match(&ctype) { return Err(HarDeepError::with_code(format!("Unsupported content type: {ctype}"), "UNSUPPORTED_CONTENT", 1)); }
     let raw: String = resp.text().await.unwrap_or_default().chars().take(1_500_000).collect();
-    let text = if ctype.to_lowercase().contains("html") { html_to_text(&raw) } else { raw.trim().to_string() };
-    let clipped = if text.chars().count() > max_chars { format!("{}\n[truncated to {max_chars} chars]", text.chars().take(max_chars).collect::<String>()) } else { text };
-    Ok(format!("URL: {}\nStatus: {}\nContent-Type: {ctype}\n---\n{}", parsed, status.as_u16(), if clipped.is_empty() { "(empty body)".into() } else { clipped }))
+    let text = if ctype.to_lowercase().contains("html") { html_to_text_with_links(&raw, Some(&parsed)) } else { raw.trim().to_string() };
+    let head = format!("URL: {parsed}\nStatus: {}\nContent-Type: {ctype}", status.as_u16());
+    web_cache_put(&requested, &head, &text);
+    Ok(render_web_page(&head, &text, max_chars))
 }
 
 // ── ToolContext / ToolRegistry ──────────────────────────────────────────
@@ -869,7 +1012,7 @@ pub fn create_default_registry() -> ToolRegistry {
         Ok(format!("{}{}", lines.join("\n"), if entries.len() > 80 { format!("\n[{} more entries not shown]", entries.len() - 80) } else { String::new() }))
     }));
     defs.push(ToolDef {
-        name: "web_fetch".into(), pack: "extra".into(), risk: "network".into(), description: "Fetch a public http(s) URL and return readable text. Blocks localhost/private networks. Use for documentation or error references.".into(),
+        name: "web_fetch".into(), pack: "extra".into(), risk: "network".into(), description: "Fetch a public http(s) URL and return readable text. Blocks localhost/private networks. Retries temporary failures itself (up to about a minute), so do not repeat a failed call at once. Use for documentation or error references.".into(),
         parameters: schema(json!({"url": {"type": "string"}, "max_chars": {"type": "integer"}}), vec!["url"]),
         execute: Arc::new(|args, _ctx| Box::pin(async move {
             let url = args.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
@@ -887,13 +1030,13 @@ pub fn create_default_registry() -> ToolRegistry {
         Ok(format!("[skill {}{}]\n{}", skill.name, if skill.description.is_empty() { String::new() } else { format!(" — {}", skill.description) }, skill.content))
     }));
     defs.push(ToolDef {
-        name: "agent".into(), pack: "extra".into(), risk: "agent".into(), description: "Delegate a focused, self-contained investigation to a subagent. Roles: general, explorer (read-only), reviewer. Return a concise final report.".into(),
-        parameters: schema(json!({"prompt": {"type": "string"}, "role": {"type": "string", "enum": ["general", "explorer", "reviewer"]}}), vec!["prompt"]),
+        name: "agent".into(), pack: "extra".into(), risk: "agent".into(), description: "Delegate a focused, self-contained investigation to a subagent. Roles: general (same access as you), explorer and reviewer (read workspace files only; no shell or network), web (reads web pages with web_fetch only; give it exact URLs). Return a concise final report.".into(),
+        parameters: schema(json!({"prompt": {"type": "string"}, "role": {"type": "string", "enum": ["general", "explorer", "reviewer", "web"]}}), vec!["prompt"]),
         execute: Arc::new(|args, ctx| Box::pin(async move {
             let prompt = args.get("prompt").and_then(Value::as_str).unwrap_or("").trim().to_string();
             if prompt.is_empty() { return Err(HarDeepError::with_code("\"prompt\" must be a non-empty string", "INVALID_ARGS", 1)); }
             if prompt.chars().count() > 20_000 { return Err(HarDeepError::with_code("Subagent prompt is too long (max 20000 chars)", "INVALID_ARGS", 1)); }
-            let role = args.get("role").and_then(Value::as_str).filter(|r| ["general", "explorer", "reviewer"].contains(r)).unwrap_or("general").to_string();
+            let role = args.get("role").and_then(Value::as_str).filter(|r| ["general", "explorer", "reviewer", "web"].contains(r)).unwrap_or("general").to_string();
             let spawn = ctx.spawn_subagent.as_ref().ok_or_else(|| HarDeepError::new("Subagents are not available in this host"))?;
             if ctx.depth >= ctx.max_subagent_depth { return Err(HarDeepError::with_code("Subagent depth limit reached; do this work directly", "DEPTH_LIMIT", 1)); }
             let text = spawn(prompt, role).await?;

@@ -640,6 +640,7 @@ pub enum Block {
     Assistant { text: String, reasoning: String, latency_ms: Option<u64>, ttft_ms: Option<u64>, usage: Option<AssistantUsage>, resumed: bool },
     Tool { id: String, name: String, args_summary: String, output: String, status: String, duration_ms: Option<u64>, started_at: u64, expanded: bool },
     Notice { tone: String, text: String },
+    Divider { label: String },
     Error { message: String },
 }
 #[derive(Clone, Debug)]
@@ -696,6 +697,7 @@ pub struct TuiApp {
     pub capability_notice_shown: bool,
     pub pending_mouse_click: Option<(usize, usize)>,
     pub last_input_blink: bool,
+    pub composer_focused: bool,
     pub approvals: VecDeque<ApprovalPrompt>,
     pub approval_senders: Arc<std::sync::Mutex<BTreeMap<u64, tokio::sync::oneshot::Sender<ApprovalDecision>>>>,
 }
@@ -733,7 +735,7 @@ impl TuiApp {
             selection: host.selection(), transcript: vec![], streaming: None, ledger: None, running: false, queue: vec![], scroll: 0, max_scroll: 0, measured_max_scroll: StdCell::new(0), layout_cache: RefCell::new(None), expanded_tools: BTreeSet::new(), tick_count: 0,
             toast: None, update_prompt: None, exited: false, exit_code: 0, theme_name, themes, color_mode, clock_text: init.clock_text.clone(), now_ms_override: init.now_ms,
             event_rx: rx, cancel_flag: None, new_session_hit: None, force_redraw: true, launch_update_notice: None, capability_notice_shown: false, pending_mouse_click: None,
-            last_input_blink: init.now_ms.map(|ms| (ms / INPUT_BLINK_MS) % 2 == 0).unwrap_or(true),
+            last_input_blink: init.now_ms.map(|ms| (ms / INPUT_BLINK_MS) % 2 == 0).unwrap_or(true), composer_focused: false,
             approvals: VecDeque::new(), approval_senders,
         };
         if let Some(screen) = init.initial_screen { app.screen = screen; if screen == ScreenKind::Setup { app.prepare_setup_from_config(); } }
@@ -745,7 +747,9 @@ impl TuiApp {
     }
     pub fn now_ms(&self) -> u64 { self.now_ms_override.unwrap_or_else(|| now_ms() as u64) }
     pub fn input_blink_visible(&self) -> bool { (self.now_ms() / INPUT_BLINK_MS) % 2 == 0 }
-    fn input_focused(&self) -> bool { self.overlay.is_none() && self.update_prompt.is_none() && self.approvals.is_empty() }
+    fn input_focused(&self) -> bool { self.composer_focused && self.overlay.is_none() && self.update_prompt.is_none() && self.approvals.is_empty() }
+    pub fn focus_composer(&mut self) { self.composer_focused = true; self.force_redraw = true; }
+    pub fn blur_composer(&mut self) { self.composer_focused = false; self.force_redraw = true; }
     pub fn theme(&self) -> Theme { self.themes.get(&self.theme_name).cloned().unwrap_or_else(|| Theme::base("Abyss")) }
     pub fn clock_label(&self) -> String { self.clock_text.clone().unwrap_or_else(|| format_clock(Some(&now_iso()))) }
     pub fn toast(&mut self, text: &str, tone: &str) { self.toast = Some((text.to_string(), tone.into(), self.now_ms() + 3200)); self.force_redraw = true; }
@@ -964,7 +968,18 @@ impl TuiApp {
                 for b in self.transcript.iter_mut().rev() { if let Block::Tool { id: bid, output: bo, status: bs, duration_ms: bd, .. } = b { if bid == id { *bo = output; *bs = status; *bd = duration_ms; break; } } }
                 self.scroll = 0;
             }
-            "context" => { if let Some(ledger) = ev.get("ledger") { if let Ok(l) = serde_json::from_value::<Ledger>(ledger.clone()) { self.ledger = Some(l); } } }
+            "context" => {
+                if let Some(ledger) = ev.get("ledger") {
+                    if let Ok(l) = serde_json::from_value::<Ledger>(ledger.clone()) {
+                        let auto_compacted = l.compacted && ev.get("manual").and_then(Value::as_bool) != Some(true);
+                        self.ledger = Some(l);
+                        if auto_compacted && !matches!(self.transcript.last(), Some(Block::Divider { .. })) {
+                            self.transcript.push(Block::Divider { label: "compact".into() });
+                            self.scroll = 0;
+                        }
+                    }
+                }
+            }
             "turn_end" => {
                 self.running = false; self.streaming = None;
                 let status = ev.get("status").and_then(Value::as_str).unwrap_or("completed");
@@ -1017,6 +1032,12 @@ impl TuiApp {
             self.exited = true; self.exit_code = 0; return Ok(());
         }
         if let Some(overlay) = self.overlay.clone() { return self.handle_overlay_key(key, overlay).await; }
+        if matches!(self.screen, ScreenKind::Launch | ScreenKind::Main)
+            && matches!(key.name.as_str(), "char" | "paste" | "backspace" | "delete" | "tab")
+            && !self.composer_focused {
+            self.composer_focused = true;
+            self.force_redraw = true;
+        }
         match self.screen {
             ScreenKind::Trust => self.handle_trust_key(key).await,
             ScreenKind::Setup => self.handle_setup_key(key).await,
@@ -1362,6 +1383,20 @@ impl TuiApp {
         let tree_w = string_width(" ☰ Tree ");
         self.new_session_button_x(width).saturating_sub(tree_w + 1).max(string_width("◉ HAR⋆DEEP") + 6)
     }
+    pub fn launch_composer_rect(&self) -> (usize, usize, usize, usize) {
+        let w = self.cols.max(20); let h = self.rows.max(6);
+        let panel_w = (w.saturating_sub(8)).min(84).max(36); let px = (w.saturating_sub(panel_w)) / 2;
+        let total = 9 + 1 + 1 + 1 + 5 + 1 + 1;
+        let mut y = ((h.saturating_sub(total)) / 2).max(1);
+        if w >= BIG_LOGO_WIDTH + 4 && h >= 24 { y += 10; } else { y += 2; }
+        y += 2; // tagline row
+        let box_y = y;
+        let max_rows = h.saturating_sub(box_y + 5).clamp(1, INPUT_MAX_ROWS);
+        let inner_w = panel_w.saturating_sub(4);
+        let wrap_w = input_wrap_width(inner_w.saturating_sub(2));
+        let box_h = 4 + input_view(&self.input, self.cursor, wrap_w, max_rows).lines.len();
+        (px, box_y, panel_w, box_h)
+    }
     pub async fn handle_mouse_click(&mut self, x: usize, y: usize) {
         if self.update_prompt.is_some() { return; }
         if self.overlay.is_some() {
@@ -1372,7 +1407,22 @@ impl TuiApp {
             }
             return;
         }
+        if self.screen == ScreenKind::Launch {
+            let (bx, by, bw, bh) = self.launch_composer_rect();
+            let inside = x >= bx && x < bx + bw && y >= by && y < by + bh;
+            self.composer_focused = inside;
+            self.force_redraw = true;
+            return;
+        }
         if self.screen == ScreenKind::Main {
+            let (mx0, main_w, _trans_top, _trans_h, comp_top) = self.transcript_metrics();
+            let in_composer = x >= mx0 && x < mx0 + main_w && y >= comp_top && y < self.rows.saturating_sub(1);
+            if in_composer {
+                self.composer_focused = true;
+                self.force_redraw = true;
+                return;
+            }
+            if self.composer_focused { self.composer_focused = false; self.force_redraw = true; }
             if y == 0 {
                 let tree_b = " ☰ Tree "; let tw = string_width(tree_b); let tx = self.tree_button_x(self.cols);
                 if x >= tx && x < tx + tw { self.open_tree_overlay(); return; }
@@ -1440,6 +1490,7 @@ impl TuiApp {
                     entries.push(TreeEntry { block_index: bi, depth: 1, label: format!("{glyph} {name}"), preview: flat(args_summary), meta: String::new() });
                 }
                 Block::Notice { text, .. } => entries.push(TreeEntry { block_index: bi, depth: 1, label: "NOTE".into(), preview: flat(text), meta: String::new() }),
+                Block::Divider { label } => entries.push(TreeEntry { block_index: bi, depth: 1, label: "COMPACT".into(), preview: flat(label), meta: String::new() }),
                 Block::Error { message } => entries.push(TreeEntry { block_index: bi, depth: 1, label: "ERROR".into(), preview: flat(message), meta: String::new() }),
             }
         }
@@ -1852,6 +1903,8 @@ impl TuiApp {
                         Ok(l) => {
                             let did = l.compacted;
                             self.ledger = Some(l);
+                            self.transcript.push(Block::Divider { label: "compact".into() });
+                            self.scroll = 0;
                             self.open_context_overlay().await;
                             if did {
                                 self.toast("compacted session history", "success");
@@ -1943,7 +1996,7 @@ impl TuiApp {
                 else if let Some(id) = self.runtime_id.clone() { match self.host.goals.set(&id, &args, 0, Some(self.host.config().goals.max_auto_turns)) { Ok(g) => self.toast(&format!("goal set: {}", g.objective), "success"), Err(e) => self.toast(&e.message, "error") } }
             }
             "copy" => { let text = self.last_assistant_text(); if text.is_empty() { self.toast("No assistant answer to copy", "warning"); } else { let copied = copy_to_clipboard(&text); self.toast(if copied { "Copied last answer" } else { "Clipboard copy unavailable" }, if copied { "success" } else { "warning" }); } }
-            "export" => { let path = if args.is_empty() { "hardeep-export.md".to_string() } else { args.clone() }; match resolve_inside_workspace(&self.host.cwd, &path, true, "path") { Ok(abs) => { let mut md = format!("# {}\n\n", self.title); for b in &self.transcript { match b { Block::User { text, .. } => md.push_str(&format!("## User\n\n{text}\n\n")), Block::Assistant { text, .. } => md.push_str(&format!("## Assistant\n\n{text}\n\n")), Block::Tool { name, output, .. } => md.push_str(&format!("### Tool {name}\n\n```\n{output}\n```\n\n")), Block::Notice { text, .. } => md.push_str(&format!("> {text}\n\n")), Block::Error { message } => md.push_str(&format!("**Error:** {message}\n\n")) } } match std::fs::write(&abs, md) { Ok(()) => self.toast(&format!("Exported to {}", display_path(&abs, &self.host.cwd)), "success"), Err(e) => self.toast(&format!("Export failed: {e}"), "error") } }, Err(e) => self.toast(&e.message, "error") } }
+            "export" => { let path = if args.is_empty() { "hardeep-export.md".to_string() } else { args.clone() }; match resolve_inside_workspace(&self.host.cwd, &path, true, "path") { Ok(abs) => { let mut md = format!("# {}\n\n", self.title); for b in &self.transcript { match b { Block::User { text, .. } => md.push_str(&format!("## User\n\n{text}\n\n")), Block::Assistant { text, .. } => md.push_str(&format!("## Assistant\n\n{text}\n\n")), Block::Tool { name, output, .. } => md.push_str(&format!("### Tool {name}\n\n```\n{output}\n```\n\n")), Block::Notice { text, .. } => md.push_str(&format!("> {text}\n\n")), Block::Divider { label } => md.push_str(&format!("--- {label} ---\n\n")), Block::Error { message } => md.push_str(&format!("**Error:** {message}\n\n")) } } match std::fs::write(&abs, md) { Ok(()) => self.toast(&format!("Exported to {}", display_path(&abs, &self.host.cwd)), "success"), Err(e) => self.toast(&format!("Export failed: {e}"), "error") } }, Err(e) => self.toast(&e.message, "error") } }
             "trust" => { match self.host.trust_current_workspace().await { Ok(_) => self.toast("Workspace trusted", "success"), Err(e) => self.toast(&e.message, "error") } }
             "update" => { let info = crate::update::check_for_update().await; if info.update_available { self.update_prompt = Some(info); } else { self.toast(&info.message(), "muted"); } }
             "quit" | "exit" => { self.exited = true; self.exit_code = 0; }
@@ -2375,6 +2428,7 @@ impl TuiApp {
                 Block::Assistant { text, reasoning, latency_ms, ttft_ms, usage, .. } => { 1u8.hash(&mut h); text.len().hash(&mut h); reasoning.len().hash(&mut h); latency_ms.hash(&mut h); ttft_ms.hash(&mut h); usage.as_ref().map(|u| (u.input_tokens, u.output_tokens, u.reasoning_tokens)).hash(&mut h); }
                 Block::Tool { id, name, args_summary, output, status, duration_ms, expanded, .. } => { 2u8.hash(&mut h); id.hash(&mut h); name.hash(&mut h); args_summary.len().hash(&mut h); output.len().hash(&mut h); status.hash(&mut h); duration_ms.hash(&mut h); expanded.hash(&mut h); if status == "running" { has_running = true; } }
                 Block::Notice { tone, text } => { 3u8.hash(&mut h); tone.hash(&mut h); text.len().hash(&mut h); }
+                Block::Divider { label } => { 5u8.hash(&mut h); label.hash(&mut h); }
                 Block::Error { message } => { 4u8.hash(&mut h); message.len().hash(&mut h); }
             }
         }
@@ -2570,6 +2624,21 @@ impl TuiApp {
                     let card = render_tool_card(name, args_summary, output, status, *duration_ms, *started_at, now, tick, is_expanded, w, &t);
                     let target = HitTarget::Tool(id.clone());
                     for line in card { lines.push(line); hits.push((lines.len() - 1, target.clone())); }
+                }
+                Block::Divider { label } => {
+                    let lw = string_width(label);
+                    if w > lw + 2 {
+                        let dashes = w - lw;
+                        let left = dashes / 2;
+                        let right = dashes - left;
+                        push!(vec![
+                            Seg { right: false, text: "-".repeat(left), style: Style::new().fg(&t.muted) },
+                            Seg { right: false, text: label.clone(), style: Style::new().fg(&t.accent2).bold() },
+                            Seg { right: false, text: "-".repeat(right), style: Style::new().fg(&t.muted) },
+                        ], None);
+                    } else {
+                        push!(vec![Seg { right: false, text: format!("-{label}-"), style: Style::new().fg(&t.accent2).bold() }], None);
+                    }
                 }
                 Block::Notice { tone, text } => {
                     let color = match tone.as_str() { "success" => &t.green, "warning" => &t.amber, "error" => &t.red, "muted" => &t.muted, _ => &t.accent2 };

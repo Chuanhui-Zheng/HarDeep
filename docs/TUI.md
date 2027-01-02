@@ -47,7 +47,11 @@ Main screen (full-width, no sidebar):
   scroll the conversation.
 - **Composer:** panel input box with up to 4 visible wrapped lines (longer input
   scrolls with the cursor, also on the launch screen), history and slash-command
-  popup. A right-hand IME preedit gutter keeps composition text away from the fixed
+  popup. The composer starts unfocused and shows its cursor/IME anchor only while
+  focused: click the input box or type to focus it; clicking the transcript or
+  elsewhere blurs it. `/compact` (and automatic compaction) writes a centered,
+  adaptive `-----------------compact------------------` divider that spans the
+  chat width and re-centers when the terminal resizes. A right-hand IME preedit gutter keeps composition text away from the fixed
   right border; terminal autowrap stays disabled for the full session and the
   hardware cursor stays parked on the caret anchor even while the caret blinks off
   or a frame repaints, so CJK composition never wraps onto an extra line or pushes

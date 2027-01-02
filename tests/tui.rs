@@ -125,6 +125,7 @@ async fn input_uses_real_terminal_cursor_for_ime_on_launch_and_main() {
     let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], false).await;
     app.now_ms_override = Some(0);
     assert_eq!(app.screen, ScreenKind::Launch);
+    app.focus_composer();
     let s0 = app.render_screen(108, 32);
     let (cx0, cy0) = s0.cursor.expect("launch input should expose a real cursor position for IME");
     app.insert_input("nihao");
@@ -147,6 +148,7 @@ async fn input_uses_real_terminal_cursor_for_ime_on_launch_and_main() {
 async fn input_caret_blinks_on_launch_and_main() {
     let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], false).await;
     app.now_ms_override = Some(0);
+    app.focus_composer();
     app.tick().await;
     assert!(app.input_blink_visible());
     let launch_on = app.render_screen(108, 32);
@@ -191,6 +193,7 @@ fn fill_rect_clears_wide_glyph_halves_at_overlay_edges() {
 async fn main_caret_advances_through_trailing_spaces() {
     let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
     app.now_ms_override = Some(0);
+    app.focus_composer();
     let before = app.render_screen(108, 32).cursor.expect("caret visible");
     app.insert_input(" ");
     let one = app.render_screen(108, 32).cursor.expect("caret visible after first space");
@@ -928,6 +931,7 @@ async fn gateway_route_shows_one_time_capability_notice() {
 async fn cjk_input_keeps_ime_gutter_and_fixed_composer_border() {
     let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], false).await;
     app.now_ms_override = Some(0);
+    app.focus_composer();
     let check = |app: &TuiApp, width: usize, border_col: usize| {
         let sc = app.render_screen(width, 32);
         let lines = sc.to_lines();
@@ -970,6 +974,7 @@ async fn cjk_input_keeps_ime_gutter_and_fixed_composer_border() {
 async fn ime_anchor_is_parked_at_the_caret_while_cursor_blinks_off() {
     let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], false).await;
     app.now_ms_override = Some(0);
+    app.focus_composer();
     app.insert_input("\u{53f8}\u{673a}\u{54e6}\u{554a}\u{98de}\u{673a}\u{54e6}\u{5565}\u{5730}");
     let launch = app.render_screen(108, 32);
     let launch_anchor = launch.cursor_anchor.expect("launch IME anchor");
@@ -1094,5 +1099,55 @@ async fn fetch_card_omits_duplicate_url_and_tools_have_blank_separators() {
     app.transcript = vec![Block::Tool { id: "f2".into(), name: "web_fetch".into(), args_summary: "https://example.com/start".into(), output: "URL: https://example.com/final\nStatus: 200\nContent-Type: text/html\nVia: jina\nbody".into(), status: "done".into(), duration_ms: Some(90), started_at: 0, expanded: false }];
     let redirect = app.snapshot(108, 32).join("\n");
     assert!(redirect.contains("https://example.com/start") && redirect.contains("URL: https://example.com/final"), "{redirect}");
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn compact_command_writes_centered_adaptive_divider() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], true).await;
+    app.now_ms_override = Some(0);
+    app.handle_slash("/compact").await.unwrap();
+    app.handle_key(TuiKey::escape()).await.unwrap();
+    assert!(matches!(app.transcript.last(), Some(Block::Divider { label }) if label == "compact"), "compact divider missing: {:?}", app.transcript.last());
+    for (cols, rows) in [(108usize, 32usize), (80usize, 24usize)] {
+        let lines = app.snapshot(cols, rows);
+        let divider = lines.iter().find(|l| l.contains("compact") && l.contains('-')).unwrap_or_else(|| panic!("divider line missing at {cols}x{rows}:\n{}", lines.join("\n"))).trim();
+        let parts: Vec<&str> = divider.split("compact").collect();
+        assert_eq!(parts.len(), 2, "divider should contain one compact label: {divider:?}");
+        assert!(parts[0].chars().all(|c| c == '-') && parts[1].chars().all(|c| c == '-'), "divider must use dashes: {divider:?}");
+        let (left, right) = (parts[0].len(), parts[1].len());
+        assert_eq!(left + 7 + right, cols - 4, "divider must span the chat width at {cols} cols");
+        assert!(left.abs_diff(right) <= 1, "divider must stay centered/symmetric: {left} vs {right}");
+    }
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn composer_cursor_shows_only_when_input_box_is_focused() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], false).await;
+    app.now_ms_override = Some(0);
+    // Launch screen starts unfocused: no cursor until the input box is clicked or typed into.
+    let initial = app.render_screen(108, 32);
+    assert!(initial.cursor.is_none() && initial.cursor_anchor.is_none(), "launch cursor should be hidden before focus");
+    app.handle_mouse_click(1, 1).await;
+    assert!(app.render_screen(108, 32).cursor.is_none(), "clicking outside the launch composer must not focus it");
+    let (bx, by, _bw, _bh) = app.launch_composer_rect();
+    app.handle_mouse_click(bx + 5, by + 3).await;
+    assert!(app.render_screen(108, 32).cursor.is_some(), "clicking the launch composer should show the cursor");
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    assert_eq!(app.screen, ScreenKind::Main);
+    // Clicking the transcript blurs the composer and hides the cursor.
+    app.handle_mouse_click(10, 10).await;
+    assert!(app.render_screen(108, 32).cursor.is_none(), "clicking outside the main composer should hide the cursor");
+    // Clicking the composer focuses it again.
+    let lines = app.snapshot(108, 32);
+    let input_row = lines.iter().rposition(|l| l.contains("Ask anything")).expect("main composer placeholder");
+    app.handle_mouse_click(10, input_row).await;
+    assert!(app.render_screen(108, 32).cursor.is_some(), "clicking the main composer should show the cursor");
+    // Typing while blurred also focuses the composer so the caret is visible.
+    app.handle_mouse_click(10, 10).await;
+    assert!(app.render_screen(108, 32).cursor.is_none());
+    app.handle_key(TuiKey::ch("x")).await.unwrap();
+    assert!(app.input.ends_with('x') && app.render_screen(108, 32).cursor.is_some(), "typing should focus the composer");
     host.shutdown().await;
 }

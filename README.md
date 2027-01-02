@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Chuanhui-Zheng/HarDeep/releases/latest"><img alt="Latest release" src="https://img.shields.io/badge/release-v0.7.3-5de4d0"></a>
+  <a href="https://github.com/Chuanhui-Zheng/HarDeep/releases/latest"><img alt="Latest release" src="https://img.shields.io/badge/release-v0.7.4-5de4d0"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ffb454"></a>
   <a href="#install"><img alt="written in Rust" src="https://img.shields.io/badge/core-pure%20Rust-b7410e"></a>
   <a href="#install"><img alt="install with npm" src="https://img.shields.io/badge/install-npm%20installer-cb3837"></a>
@@ -45,13 +45,13 @@
 npm install -g github:Chuanhui-Zheng/HarDeep
 
 # or pure Cargo
-cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.3 --locked
+cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.4 --locked
 
 # or the shell installer (prebuilt binary, Cargo fallback)
 curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh
 
 # or from the GitHub release asset
-npm install -g ./hardeep-0.7.3.tgz
+npm install -g ./hardeep-0.7.4.tgz
 ```
 
 The npm installer shows its own HarDeep banner, progress steps and coloured status panel (similar in spirit to Pi's installer, with an original black/teal/blue design). The Git install avoids npm lifecycle-script races: on the first `hardeep` launch it fetches the release binary or builds it with Cargo, then caches it in the installed package. It is only a launcher/installer; after installation `hardeep` is a single native binary. Start inside a project:
@@ -93,6 +93,8 @@ Add connections with `/provider` in the TUI, onboarding, or `hardeep config`; `h
 
 **Extended (9):** `list_dir`, `memory_read`, `memory_write`, `web_fetch`, `skill_read`, `workflow_run`, `agent`, `read_image`, `ocr_document`
 
+`web_fetch` (v0.7.4) follows Pi's web-access approach: browser-style request headers, per-hop SSRF checks on same-site redirects, bounded retries with capped `Retry-After`, readable Markdown with absolute links, a 15-minute bounded cache, Jina Reader fallback for blocked or JavaScript-heavy pages, and explicit human-verification detection without attempting to bypass CAPTCHA/anti-bot checks. See `docs/WEB-FETCH.md`.
+
 **Minimal / selective packs:** `--tool-pack core` keeps only the 10 core tools; `--tool-pack core+ocr_document,read_image` enables the core pack plus only the named extended tools (for example to use OCR without paying for all 19 tools).
 
 **MCP (registered only when at least one MCP server is connected):** `mcp_list_resources`, `mcp_read_resource`, plus `mcp__<server>__<tool>` for each discovered remote tool. With no MCP servers configured they cost 0 schema tokens.
@@ -128,6 +130,7 @@ hardeep mcp resources
 - `cargo test --locked` runs the Rust unit, integration and wire tests entirely offline against real code paths: context folds/cache/fallback, protocol conversions + local HTTP provider fixtures, tools/sandbox/tasks, runtime stores/approvals/MCP stdio+HTTP, CLI integration, and full TUI API-configuration flows (auto-detect → fetch models → save → send → persist → resume).
 - Real OpenCode Go API was verified during development with the configured key: streaming `deepseek-v4.1-flash` returned `OK` through the Anthropic-compatible adapter with session affinity. No key is stored in this repository.
 - DeepSeek-specific optimizations are covered by offline local-HTTP wire tests (`tests/deepseek.rs`): thinking toggles and summary routing, tool-loop `reasoning_content` replay, length continuation on `/beta` with `prefix: true`, capacity retries, incomplete/error finish states, strict/native tools, non-thinking subagents, pricing/cache cost fields and shared stable prefix hashes.
+- `web_fetch` has offline coverage for retry policy, redirect rules, Markdown link conversion, cache bounds, human-verification detection, Jina parsing and a local HTTP retry fixture.
 - Real **DeepSeek Harness** comparison runs are still pending the harness being supplied; HarDeep compares itself with DeepSeek Harness only.
 
 ## Docs and reviews
@@ -135,7 +138,7 @@ hardeep mcp resources
 - Website: https://chuanhui-zheng.github.io/HarDeep/
 - Docs: https://chuanhui-zheng.github.io/HarDeep/docs.html
 - Changelog: https://chuanhui-zheng.github.io/HarDeep/changelog.html
-- Architecture: `docs/ARCHITECTURE.md` · DeepSeek optimizations: `docs/DEEPSEEK.md` · Context engine: `docs/CONTEXT-ENGINE.md` · TUI: `docs/TUI.md` · Harness contract: `docs/HARNESS-CONTRACT.md`
+- Architecture: `docs/ARCHITECTURE.md` · DeepSeek optimizations: `docs/DEEPSEEK.md` · Web fetch: `docs/WEB-FETCH.md` · Context engine: `docs/CONTEXT-ENGINE.md` · TUI: `docs/TUI.md` · Harness contract: `docs/HARNESS-CONTRACT.md`
 - Six dated kernel reviews against DeepSeek Harness: `docs/KERNEL-REVIEWS.md`
 
 ## Known limitations

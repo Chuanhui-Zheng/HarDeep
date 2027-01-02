@@ -188,3 +188,66 @@ async fn ocr_macos_vision_recognizes_sample_when_available() {
     assert!(out.contains("HARDEEP OCR TEST 42"), "{out}");
     assert!(out.contains("CONTEXT TIDE"), "{out}");
 }
+
+#[test]
+fn web_fetch_retry_redirect_links_and_cache_helpers() {
+    use hardeep::tools::{clear_web_cache, describe_web_http_failure, followable_redirect, html_to_text_with_links, web_cache_len, web_cache_put, web_retry_delay};
+    use std::time::Duration;
+
+    // Bounded retry policy: 2 short retries for transient statuses only.
+    assert_eq!(web_retry_delay(429, 0, None), Some(Duration::from_millis(250)));
+    assert_eq!(web_retry_delay(503, 1, None), Some(Duration::from_millis(500)));
+    assert_eq!(web_retry_delay(429, 0, Some(3)), Some(Duration::from_secs(3)));
+    assert_eq!(web_retry_delay(503, 0, Some(999)), Some(Duration::from_millis(10_000)));
+    assert_eq!(web_retry_delay(503, 2, None), None);
+    assert_eq!(web_retry_delay(403, 0, None), None);
+    assert_eq!(web_retry_delay(404, 0, None), None);
+
+    // Same-site redirects: www normalization and http->https upgrade are allowed;
+    // cross-host, port changes and https->http downgrades are handed back.
+    let https = url::Url::parse("https://example.com/docs/a").unwrap();
+    assert_eq!(followable_redirect(&https, "/b").unwrap().as_str(), "https://example.com/b");
+    assert_eq!(followable_redirect(&https, "https://www.example.com/b").unwrap().as_str(), "https://www.example.com/b");
+    assert!(followable_redirect(&https, "https://other.example/b").is_none());
+    assert!(followable_redirect(&https, "http://example.com/b").is_none());
+    assert!(followable_redirect(&https, "https://example.com:8443/b").is_none());
+    let http = url::Url::parse("http://example.com/a").unwrap();
+    assert_eq!(followable_redirect(&http, "https://example.com/b").unwrap().as_str(), "https://example.com/b");
+    assert!(followable_redirect(&https, "/b?x=1").is_some());
+
+    // Readable markdown keeps absolute links, headings and lists, strips scripts.
+    let base = url::Url::parse("https://example.com/docs/start").unwrap();
+    let md = html_to_text_with_links(
+        "<html><head><title>Guide</title><script>bad()</script></head><body><h1>Heading</h1><p>See <a href=\"../ref?q=1&amp;x=2\">reference</a>.</p><ul><li>One</li><li>Two</li></ul></body></html>",
+        Some(&base),
+    );
+    assert!(md.contains("# Guide") && md.contains("# Heading"), "{md}");
+    assert!(md.contains("[reference](https://example.com/ref?q=1&x=2)"), "{md}");
+    assert!(md.contains("- One") && md.contains("- Two"), "{md}");
+    assert!(!md.contains("bad()"), "{md}");
+
+    let err = describe_web_http_failure(403, 1, Some("30"), Some("https://example.com/login"), "<title>Sign in</title><p>Forbidden</p>");
+    assert!(err.contains("HTTP 403") && err.contains("Redirects to: https://example.com/login"), "{err}");
+    assert!(err.contains("Retry-After: 30") && err.contains("Server response (untrusted)"), "{err}");
+
+    // Cache is bounded and keyed by URL without fragment.
+    clear_web_cache();
+    let a = url::Url::parse("https://example.com/page#one").unwrap();
+    let b = url::Url::parse("https://example.com/page#two").unwrap();
+    web_cache_put(&a, "head", "body");
+    assert_eq!(web_cache_len(), 1);
+    web_cache_put(&b, "head", "body2");
+    assert_eq!(web_cache_len(), 1);
+    clear_web_cache();
+    assert_eq!(web_cache_len(), 0);
+}
+
+#[tokio::test]
+async fn web_fetch_rejects_localhost_and_metadata_before_attempting() {
+    let err = web_fetch_url("http://127.0.0.1:9/secret", 4000, 1000).await.unwrap_err();
+    assert_eq!(err.code, "SSRF_BLOCKED", "{err:?}");
+    let err = web_fetch_url("http://169.254.169.254/latest/meta-data", 4000, 1000).await.unwrap_err();
+    assert_eq!(err.code, "SSRF_BLOCKED", "{err:?}");
+    let err = web_fetch_url("file:///etc/passwd", 4000, 1000).await.unwrap_err();
+    assert_eq!(err.code, "INVALID_URL", "{err:?}");
+}

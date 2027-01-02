@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Changelog — HarDeep</title>
-  <meta name="description" content="HarDeep development timeline from the first commit on 2026-09-12 through v0.1.0–v0.7.3 (current) on 2027-01-01.">
+  <meta name="description" content="HarDeep development timeline from the first commit on 2026-09-12 through v0.1.0–v0.7.4 (current) on 2027-01-02.">
   <meta name="theme-color" content="#06111f">
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="stylesheet" href="styles.css">
@@ -25,11 +25,11 @@
   <main id="main">
     <section class="page-hero">
       <div class="container">
-        <div class="eyebrow">From zero · 2026-09-12 → 2027-01-01</div>
-        <h1>One hundred and eight days.<br>One kernel at a time.</h1>
-        <p>HarDeep was built in the open from an empty repository: foundation, provider, context tide, tools, runtime, TUI, CLI, website, docs and the current v0.7.3 release. The timeline is grouped into twenty active milestones with extra detail for the September and October foundation work. Each kernel component is reviewed against DeepSeek Harness only.</p>
+        <div class="eyebrow">From zero · 2026-09-12 → 2027-01-02</div>
+        <h1>One hundred and twelve days.<br>One kernel at a time.</h1>
+        <p>HarDeep was built in the open from an empty repository: foundation, provider, context tide, tools, runtime, TUI, CLI, website, docs and the current v0.7.4 release. The timeline is grouped into twenty-one active milestones with extra detail for the September and October foundation work. Each kernel component is reviewed against DeepSeek Harness only.</p>
         <div class="hero-meta" style="margin-top:20px">
-          <span class="pill"><span class="dot"></span>v0.1.0 → v0.7.3 (current)</span>
+          <span class="pill"><span class="dot"></span>v0.1.0 → v0.7.4 (current)</span>
           <span class="pill amber"><span class="dot"></span>MIT · original work</span>
           <span class="pill">pure Rust · zero npm runtime dependencies</span>
         </div>
@@ -40,9 +40,22 @@
       <div class="container">
         <div class="timeline">
           <article class="tl-item major" data-reveal>
+            <div class="tl-date"><b>2027-01-02</b>v0.7.4</div>
+            <div class="tl-card">
+              <div class="ver amber">● CURRENT RELEASE · v0.7.4</div>
+              <h3>Resilient web_fetch with Pi-style fallbacks and honest verification handling</h3>
+              <p><code>web_fetch</code> has been rebuilt around the approach used by Pi's web access tooling: make one clean browser-like HTTP request with strict timeouts, keep readable content and links, and fall back to a reader service instead of guessing or retrying forever. Requests now send browser-style <code>User-Agent</code>, <code>Accept</code>, <code>Accept-Language</code> and <code>Sec-Fetch-*</code> headers, validate public HTTP(S) targets before any request, re-check DNS and private-address rules on every redirect hop, cap response bodies at 5 MiB and enforce the 30-second tool timeout across the whole operation including redirects, retries and fallback.</p>
+              <p>Redirects follow only the same site (ignoring <code>www.</code>), up to 10 hops, while rejecting HTTPS-to-HTTP downgrades and port changes. A cross-site redirect is not followed silently: the tool returns a clear <code>REDIRECT DETECTED</code> notice with the original URL, redirect target and status so the model can decide whether to call <code>web_fetch</code> again. Temporary failures (<code>429</code>, <code>502</code>, <code>503</code>, <code>504</code> and transient connect/timeouts) are retried at most twice with short 250 ms/500 ms backoff or a capped <code>Retry-After</code> (at most 10 seconds per wait); refusals such as <code>403</code> and <code>404</code>/<code>410</code> are never retried blindly. Failures include the status, attempt count, redirect target, <code>Retry-After</code>, an actionable hint and a short untrusted server-response excerpt.</p>
+              <p>HTML is converted into readable Markdown-style text with scripts, styles, comments, SVG, iframes and templates stripped; headings, paragraphs, lists, blockquotes, pre blocks and line breaks are preserved, and links become absolute <code>[label](https://...)</code> targets resolved against the final URL. Successful pages are cached in memory for 15 minutes (up to 32 entries and 16 MiB, keyed by fragment-free URL) with a cache-age line; errors, redirects and verification pages are never cached. When a direct request fails or returns a near-empty HTML page, <code>web_fetch</code> falls back to Jina Reader (<code>https://r.jina.ai/&lt;url&gt;</code>, no key required, optional <code>JINA_API_KEY</code>) with results labelled <code>Via: jina</code>; set <code>HARDEEP_WEB_FETCH_NO_JINA=1</code> or <code>WEB_FETCH_NO_JINA=1</code> to disable that fallback.</p>
+              <p>Human verification pages (Cloudflare <code>Just a moment...</code>/<code>challenge-platform</code>, CAPTCHA interstitials and similar anti-bot challenges) are detected on both error and successful responses. HarDeep does not retry around them, disguise automation, solve CAPTCHAs or attempt to bypass them; it reports the exact reason, avoids caching the challenge, and asks the user to open the page in a regular browser (or use a browser MCP server) and paste the content. If an allowed reader fallback can return the page, the result is clearly marked as coming from that fallback; otherwise the model gets an explicit human-verification error instead of a fake success. Existing 15-minute cache and redirect rules remain dependency-free and offline-tested.</p>
+              <p>This release also folds in the small fixes landed since v0.7.3: long composer input now wraps up to four rows and scrolls with the caret on launch and main screens (from PR #3), the four-page landing deck restores one-slide-per-gesture wheel/trackpad paging with momentum locking, the npm launcher/installer rebuilds a stale local <code>target/release/hardeep</code> after source changes, and <code>web_fetch</code> now has an expanded offline test suite covering retry policy, same-site redirect rules, link-preserving Markdown conversion, failure descriptions, cache bounds/keying, human-verification detection, Jina Markdown parsing and a local HTTP retry fixture. See <code>docs/WEB-FETCH.md</code> for the complete behavior contract.</p>
+            </div>
+          </article>
+
+          <article class="tl-item" data-reveal>
             <div class="tl-date"><b>2027-01-01</b>v0.7.3</div>
             <div class="tl-card">
-              <div class="ver amber">● CURRENT RELEASE · v0.7.3</div>
+              <div class="ver">previous release · v0.7.3</div>
               <h3>DeepSeek-native thinking, recovery, caching and cost telemetry</h3>
               <p>This release deepens the DeepSeek layer and folds in the completed pure-Rust terminal interface. DeepSeek models now carry explicit capability metadata for thinking toggles, reasoning replay, strict and native web tools, beta prefix continuation and 1M/384K limits. Requests send <code>thinking: enabled/disabled</code>, summaries and configured non-thinking subagent roles disable thinking on the same model, and tool-bearing requests replay historical <code>reasoning_content</code> while tool-free requests still drop it.</p>
               <p>Interrupted or truncated responses are recovered instead of silently succeeding. <code>length</code> and empty <code>insufficient_system_resource</code> finishes retry or continue through the beta endpoint with <code>prefix: true</code>, and exhausted or filtered turns end as <code>incomplete</code>/error. Forced incomplete turns strip unexecuted truncated tool calls from history so the next request stays valid. Partial text emitted before a stream interruption is now kept and continued, and <code>max_tokens</code> is clamped so prompt plus requested output stays inside the context window.</p>
@@ -318,7 +331,7 @@
   <footer class="site-footer">
     <div class="container">
       <div class="footer-bottom" style="margin-top:0;border-top:0;padding-top:0">
-        <span>© 2027 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.7.3</span>
+        <span>© 2027 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.7.4</span>
         <span><a href="index.html">Home</a> · <a href="docs.html">Docs</a> · <a href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">GitHub ↗</a></span>
       </div>
     </div>

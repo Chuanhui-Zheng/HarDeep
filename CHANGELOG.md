@@ -1,6 +1,20 @@
 # Changelog
 
-All notable changes to HarDeep. Releases are grouped into 20 milestones from the first commit on 2026-09-12 through **v0.7.3** on 2027-01-01.
+All notable changes to HarDeep. Releases are grouped into 21 milestones from the first commit on 2026-09-12 through **v0.7.4** on 2027-01-02.
+
+## v0.7.4 — 2027-01-02
+
+Resilient web_fetch with Pi-style fallbacks and honest human-verification handling.
+
+`web_fetch` has been rebuilt around the approach used by Pi's web access tooling: make one clean browser-like HTTP request with strict timeouts, keep readable content and links, and fall back to a reader service instead of guessing or retrying forever. Requests now send browser-style `User-Agent`, `Accept`, `Accept-Language` and `Sec-Fetch-*` headers, validate public HTTP(S) targets before any request, re-check DNS and private-address rules on every redirect hop, cap response bodies at 5 MiB and enforce the 30-second tool timeout across the whole operation including redirects, retries and fallback.
+
+Redirects follow only the same site (ignoring `www.`), up to 10 hops, while rejecting HTTPS-to-HTTP downgrades and port changes. A cross-site redirect is not followed silently: the tool returns a clear `REDIRECT DETECTED` notice with the original URL, redirect target and status so the model can decide whether to call `web_fetch` again. Temporary failures (`429`, `502`, `503`, `504` and transient connect/timeouts) are retried at most twice with short 250 ms/500 ms backoff or a capped `Retry-After` (at most 10 seconds per wait); refusals such as `403` and `404`/`410` are never retried blindly. Failures include the status, attempt count, redirect target, `Retry-After`, an actionable hint and a short untrusted server-response excerpt.
+
+HTML is converted into readable Markdown-style text with scripts, styles, comments, SVG, iframes and templates stripped; headings, paragraphs, lists, blockquotes, pre blocks and line breaks are preserved, and links become absolute `[label](https://...)` targets resolved against the final URL. Successful pages are cached in memory for 15 minutes (up to 32 entries and 16 MiB, keyed by fragment-free URL) with a cache-age line; errors, redirects and verification pages are never cached. When a direct request fails or returns a near-empty HTML page, `web_fetch` falls back to Jina Reader (`https://r.jina.ai/<url>`, no key required, optional `JINA_API_KEY`) with results labelled `Via: jina`; set `HARDEEP_WEB_FETCH_NO_JINA=1` or `WEB_FETCH_NO_JINA=1` to disable that fallback.
+
+Human verification pages (Cloudflare `Just a moment...`/`challenge-platform`, CAPTCHA interstitials and similar anti-bot challenges) are detected on both error and successful responses. HarDeep does not retry around them, disguise automation, solve CAPTCHAs or attempt to bypass them; it reports the exact reason, avoids caching the challenge, and asks the user to open the page in a regular browser (or use a browser MCP server) and paste the content. If an allowed reader fallback can return the page, the result is clearly marked as coming from that fallback; otherwise the model gets an explicit human-verification error instead of a fake success. Existing 15-minute cache and redirect rules remain dependency-free and offline-tested.
+
+This release also folds in the small fixes landed since v0.7.3: long composer input now wraps up to four rows and scrolls with the caret on launch and main screens (from PR #3), the four-page landing deck restores one-slide-per-gesture wheel/trackpad paging with momentum locking, the npm launcher/installer rebuilds a stale local `target/release/hardeep` after source changes, and `web_fetch` now has an expanded offline test suite covering retry policy, same-site redirect rules, link-preserving Markdown conversion, failure descriptions, cache bounds/keying, human-verification detection, Jina Markdown parsing and a local HTTP retry fixture. See `docs/WEB-FETCH.md` for the complete behavior contract.
 
 ## v0.7.3 — 2027-01-01
 

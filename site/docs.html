@@ -25,7 +25,7 @@
   <main id="main">
     <section class="page-hero">
       <div class="container">
-        <div class="eyebrow">HarDeep v0.7.3 · documentation</div>
+        <div class="eyebrow">HarDeep v0.7.4 · documentation</div>
         <h1>Everything the agent knows,<br>and everything it refuses to guess.</h1>
         <p>HarDeep is an original, pure-Rust, DeepSeek-native terminal coding harness: a full-screen TUI, a scriptable <code>exec</code> runner, a tide-staged context engine, curated tools with sandbox and approvals, multimodal vision, document OCR, MCP tools/resources and Pi-compatible packages. The core has zero npm runtime dependencies and needs no Node.js runtime.</p>
       </div>
@@ -69,7 +69,7 @@
 npm install -g github:Chuanhui-Zheng/HarDeep
 
 # or install directly with Cargo
-cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.3 --locked
+cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.4 --locked
 
 # or use the shell installer
 curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh
@@ -92,9 +92,9 @@ printf '%s' "$PROMPT" | hardeep exec --trust -</code></pre></div>
             <thead><tr><th>Method</th><th>Command</th><th>Notes</th></tr></thead>
             <tbody>
               <tr><td>npm (GitHub)</td><td><code>npm install -g github:Chuanhui-Zheng/HarDeep</code></td><td>Shows a styled terminal installer UI, downloads a release binary for your platform or builds it with Cargo, and installs <code>hardeep</code>/<code>hd</code>. The native binary is prepared on first launch (or during install when lifecycle scripts run). No npm runtime dependencies.</td></tr>
-              <tr><td>Release asset</td><td><code>npm install -g hardeep-0.7.3.tgz</code></td><td>Attached to the GitHub Release together with <code>SHA256SUMS</code>; includes the Rust source and npm installer.</td></tr>
-              <tr><td>Cargo</td><td><code>cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.3 --locked</code></td><td>Builds the pure-Rust binary directly. Rust 1.85 or newer.</td></tr>
-              <tr><td>Shell installer</td><td><code>curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh</code></td><td>Downloads the platform binary from the v0.7.3 release, or falls back to Cargo.</td></tr>
+              <tr><td>Release asset</td><td><code>npm install -g hardeep-0.7.4.tgz</code></td><td>Attached to the GitHub Release together with <code>SHA256SUMS</code>; includes the Rust source and npm installer.</td></tr>
+              <tr><td>Cargo</td><td><code>cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.4 --locked</code></td><td>Builds the pure-Rust binary directly. Rust 1.85 or newer.</td></tr>
+              <tr><td>Shell installer</td><td><code>curl -fsSL https://chuanhui-zheng.github.io/HarDeep/install.sh | sh</code></td><td>Downloads the platform binary from the v0.7.4 release, or falls back to Cargo.</td></tr>
             </tbody>
           </table>
           <p><strong>Platforms:</strong> macOS, Linux and Windows shells. OS-enforced shell sandboxing uses Seatbelt on macOS and bubblewrap (<code>bwrap</code>) on Linux when present. Without either backend, commands run unsandboxed and still require approval outside full-auto; <code>hardeep doctor</code> reports the real backend. Document OCR uses the PDF text layer, <code>tesseract</code>, or native macOS Vision via the Swift toolchain when available.</p>
@@ -183,7 +183,8 @@ hardeep prompt review src/lib.rs</code></pre></div>
         <section class="doc-section" id="tools">
           <h2>Tools</h2>
           <p><strong>Default pack (<code>all</code>, 19):</strong> all core and extended tools are exposed to the model, which calls them automatically when needed. <strong>Core (10):</strong> <code>read_file</code>, <code>write_file</code>, <code>edit_file</code>, <code>glob</code>, <code>grep</code>, <code>bash</code>, <code>task_output</code>, <code>task_stop</code>, <code>evidence_recall</code>, <code>update_plan</code>.</p>
-          <p><strong>Extended (9):</strong> <code>list_dir</code>, <code>memory_read</code>, <code>memory_write</code>, <code>web_fetch</code>, <code>skill_read</code>, <code>workflow_run</code>, <code>agent</code>, <code>read_image</code>, <code>ocr_document</code>. <strong>Minimal / selective packs:</strong> <code>--tool-pack core</code> keeps only the 10 core tools; <code>--tool-pack core+ocr_document,read_image</code> enables the core pack plus only the named extended tools. <strong>MCP helpers</strong> (<code>mcp_list_resources</code>, <code>mcp_read_resource</code>) are registered only when an MCP server is connected, so MCP costs 0 tokens when unused. Removed as redundant: <code>git_diff</code>, <code>git_status</code>, <code>apply_edits</code>, <code>delete_file</code>, <code>move_file</code>. Workspace paths are guarded against symlink escapes; <code>web_fetch</code> blocks localhost/private addresses; dangerous commands go through approval modes and OS sandboxing.</p>
+          <p><strong>Extended (9):</strong> <code>list_dir</code>, <code>memory_read</code>, <code>memory_write</code>, <code>web_fetch</code>, <code>skill_read</code>, <code>workflow_run</code>, <code>agent</code>, <code>read_image</code>, <code>ocr_document</code>. <strong>Minimal / selective packs:</strong> <code>--tool-pack core</code> keeps only the 10 core tools; <code>--tool-pack core+ocr_document,read_image</code> enables the core pack plus only the named extended tools. <strong>MCP helpers</strong> (<code>mcp_list_resources</code>, <code>mcp_read_resource</code>) are registered only when an MCP server is connected, so MCP costs 0 tokens when unused. Removed as redundant: <code>git_diff</code>, <code>git_status</code>, <code>apply_edits</code>, <code>delete_file</code>, <code>move_file</code>. Workspace paths are guarded against symlink escapes; <code>web_fetch</code> blocks localhost/private addresses and re-checks every redirect hop; dangerous commands go through approval modes and OS sandboxing.</p>
+          <p><strong>web_fetch (v0.7.4):</strong> browser-style request headers, 30-second total timeout, 5 MiB body cap, same-site redirects up to 10 hops with cross-site <code>REDIRECT DETECTED</code> notices, at most two short retries for <code>429/502/503/504</code> with capped <code>Retry-After</code>, readable Markdown conversion with absolute links, a 15-minute bounded cache, Jina Reader fallback for blocked or JavaScript-heavy pages, and explicit detection of human-verification pages without attempting to bypass them. See <code>docs/WEB-FETCH.md</code>.</p>
         </section>
 
         <section class="doc-section" id="multimodal">
@@ -236,7 +237,7 @@ hardeep prompt review src/lib.rs</code></pre></div>
   <footer class="site-footer">
     <div class="container">
       <div class="footer-bottom" style="margin-top:0;border-top:0;padding-top:0">
-        <span>© 2026 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.7.3 · pure Rust</span>
+        <span>© 2026 Chuanhui Zheng · <span class="mit">MIT licensed</span> · HarDeep v0.7.4 · pure Rust</span>
         <span><a href="index.html">Home</a> · <a href="changelog.html">Changelog</a> · <a href="https://github.com/Chuanhui-Zheng/HarDeep" target="_blank" rel="noopener">GitHub ↗</a></span>
       </div>
     </div>

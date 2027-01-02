@@ -53,7 +53,7 @@ fn pure_rust_invariant_allowed_js_and_removed_artifacts() {
     }
     assert!(exists("Cargo.toml") && exists("Cargo.lock") && exists("src/lib.rs") && exists("src/main.rs"));
     let cargo = read("Cargo.toml");
-    assert!(cargo.contains("name = \"hardeep\"") && cargo.contains("version = \"0.7.3\""));
+    assert!(cargo.contains("name = \"hardeep\"") && cargo.contains("version = \"0.7.4\""));
     for removed in ["benchmarks", "test/mock-server.js", "scripts/pty-smoke.py", "bin/hardeep.js", "src/cli.js", "scripts/check.js", "scripts/render-demo.js"] {
         assert!(!exists(removed), "removed artifact still present: {removed}");
     }
@@ -82,17 +82,17 @@ fn readme_documents_rust_tui_install_providers_and_centered_links() {
     assert_eq!(fs::metadata(root().join("site/assets/demo.gif")).unwrap().len(), gif);
     assert_eq!(fs::read(root().join("docs/demo.gif")).unwrap(), fs::read(root().join("site/assets/demo.gif")).unwrap());
     assert!(readme.contains("npm install -g github:Chuanhui-Zheng/HarDeep"));
-    assert!(readme.contains("cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.3 --locked"));
+    assert!(readme.contains("cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.4 --locked"));
     assert!(readme.contains("MIT") && readme.contains("not affiliated with or endorsed by DeepSeek AI"));
-    for token in ["deepseek", "openai-compatible", "anthropic-compatible", "gemini", "auto", "read_image", "ocr_document", "mcp__<server>__<tool>", "DeepSeek Harness", "No provider or model is created by default", "No simulated benchmark numbers", "docs/icon.png", "release-v0.7.3", "Launch screen", "+ New session", "ctx [████▒▒▒▒] 50.0%", "Shift+Tab", "hardeep-0.7.3.tgz", "pure-Rust", "tk/s", "left-aligned", "context bar", "update", "Website", "Docs", "Changelog", "Releases"] {
+    for token in ["deepseek", "openai-compatible", "anthropic-compatible", "gemini", "auto", "read_image", "ocr_document", "mcp__<server>__<tool>", "DeepSeek Harness", "No provider or model is created by default", "No simulated benchmark numbers", "docs/icon.png", "release-v0.7.4", "Launch screen", "+ New session", "ctx [████▒▒▒▒] 50.0%", "Shift+Tab", "hardeep-0.7.4.tgz", "pure-Rust", "tk/s", "left-aligned", "context bar", "update", "Website", "Docs", "Changelog", "Releases"] {
         assert!(readme.contains(token), "README missing {token}");
     }
-    assert!(!readme.contains("v1.0.0"), "README should target v0.7.3");
+    assert!(!readme.contains("v1.0.0"), "README should target v0.7.4");
     assert!(readme.contains("<p align=\"center\">") && readme.contains("https://chuanhui-zheng.github.io/HarDeep/"));
     // README must not claim the runtime is Node.
     assert!(!readme.contains("Requires Node.js") && !readme.contains("Node >= 22.13"));
     let pkg: Value = serde_json::from_str(&read("package.json")).unwrap();
-    assert_eq!(pkg["version"], "0.7.3");
+    assert_eq!(pkg["version"], "0.7.4");
     assert!(pkg.get("dependencies").is_none(), "npm package must have zero runtime dependencies");
     assert_eq!(pkg["bin"]["hardeep"], "npm/cli.js");
     assert!(!pkg["files"].as_array().unwrap().iter().any(|v| v == "src/cli.js"));
@@ -135,7 +135,7 @@ fn website_old_navy_aqua_palette_full_viewport_and_install_highlight() {
     for id in ["id=\"context\"", "id=\"tools\"", "id=\"providers\"", "id=\"tui\""] { assert!(!index.contains(id), "index should drop slide {id}"); }
     assert!(index.contains("The bill is not one big prompt.") && index.contains("No synthetic scoreboard."));
     assert!(index.contains("pure Rust") && index.contains("zero npm runtime") && index.contains("tk/s"));
-    // The current demo GIF is the real v0.7.3 TUI recording, never an older-version frame.
+    // The current demo GIF is the real v0.7.3 TUI recording (v0.7.4 has no TUI change), never an older-version frame.
     assert_eq!(fs::read(root().join("docs/demo.gif")).unwrap(), fs::read(root().join("docs/releases/tui-v0.7.3.gif")).unwrap());
     assert_eq!(fs::read(root().join("site/assets/demo.gif")).unwrap(), fs::read(root().join("site/assets/releases/tui-v0.7.3.gif")).unwrap());
     // old palette tokens preserved
@@ -154,8 +154,8 @@ fn website_old_navy_aqua_palette_full_viewport_and_install_highlight() {
     assert!(css.contains(".deck .review-card") && css.contains("min-height: 25rem"));
     assert!(app.contains("deck-mode") && app.contains("ArrowDown") && app.contains("scrollTo"));
     assert!(!app.to_lowercase().contains("bench") && !app.to_lowercase().contains(&["ris", "so"].concat()));
-    assert!(app.contains("cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.3 --locked"));
-    assert!(app.contains("npm install -g ./hardeep-0.7.3.tgz"));
+    assert!(app.contains("cargo install --git https://github.com/Chuanhui-Zheng/HarDeep --tag v0.7.4 --locked"));
+    assert!(app.contains("npm install -g ./hardeep-0.7.4.tgz"));
     assert!(css.contains(".nav-links a.nav-install") && css.contains("linear-gradient(135deg, var(--aqua), #8ff0e2)"));
     assert!(!app.contains("Node.js ≥ 22.13") && !app.contains("node bin/hardeep.js"));
     assert!(install_sh.contains("HARDEEP_VERSION") && install_sh.contains("cargo install") && install_sh.contains("pure Rust"));
@@ -163,8 +163,8 @@ fn website_old_navy_aqua_palette_full_viewport_and_install_highlight() {
     assert!(sh_check.status.success(), "site/install.sh syntax: {}", String::from_utf8_lossy(&sh_check.stderr));
     assert!(docs.contains("id=\"quickstart\"") && docs.contains("id=\"providers\"") && docs.contains("id=\"context\"") && docs.contains("id=\"tools\"") && docs.contains("id=\"multimodal\"") && docs.contains("id=\"extensions\""));
     assert!(docs.contains("No simulated benchmark numbers") && docs.contains("Launch screen") && docs.contains("Shift+Tab") && docs.contains("ctx [████▒▒▒▒] 50.0%") && docs.contains("pure-Rust"));
-    assert!(changelog.contains("2026-09-12") && changelog.contains("2026-10-02") && changelog.contains("v0.1.0") && changelog.contains("v0.7.3") && changelog.contains("v0.2.0"));
-    assert!(index.contains("0.7.3") && docs.contains("0.7.3"));
+    assert!(changelog.contains("2026-09-12") && changelog.contains("2026-10-02") && changelog.contains("v0.1.0") && changelog.contains("v0.7.4") && changelog.contains("v0.2.0"));
+    assert!(index.contains("0.7.4") && docs.contains("0.7.4"));
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn icon_is_transparent_and_docs_reviews_are_current() {
         ("docs/CONTEXT-ENGINE.md", vec!["compactAt", "0.68", "ctx [████▒▒▒▒] 50.0%", "src/context.rs"]),
         ("docs/HARNESS-CONTRACT.md", vec!["mcp__<server>__<tool>", "registerTool" ]),
         ("docs/ARCHITECTURE.md", vec!["No implicit provider", "Anthropic", "Gemini", "pure-Rust"]),
-        ("CHANGELOG.md", vec!["v0.1.0", "v0.7.3", "20 milestones", "2026-12-26", "Rust"]),
+        ("CHANGELOG.md", vec!["v0.1.0", "v0.7.4", "21 milestones", "2026-12-26", "Rust"]),
         ("docs/BENCHMARKS.md", vec!["No synthetic benchmark numbers", "DeepSeek Harness"]),
     ] {
         let text = read(rel);

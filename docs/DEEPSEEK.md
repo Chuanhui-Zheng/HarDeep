@@ -2,7 +2,7 @@
 
 HarDeep treats the DeepSeek protocol as more than an OpenAI-compatible base URL.
 This document describes the model-aware request, reasoning, continuation,
-prefix-cache and cost behaviour shipped in v0.7.3. DeepSeek capabilities follow
+prefix-cache and cost behaviour shipped in v0.7.4. DeepSeek capabilities follow
 model metadata and protocol adaptation, so they work through the official
 `deepseek` provider kind as well as OpenAI-compatible and Anthropic-compatible
 gateways that carry DeepSeek models.

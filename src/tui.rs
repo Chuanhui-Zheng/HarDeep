@@ -868,7 +868,7 @@ impl TuiApp {
             ("agents", "", "", "subagent conversations and reports"),
             ("workflows", "", "", "workflow definitions and runs"),
             ("sessions", "resume", "", "search and resume sessions; d deletes"),
-            ("tree", "", "", "conversation tree: jump to any turn/message/tool"),
+            ("tree", "", "", "conversation tree: jump to any question"),
             ("new", "", "", "start a new session"),
             ("fork", "", "", "fork the current session"),
             ("rename", "", "[title]", "rename this session"),
@@ -1476,46 +1476,50 @@ impl TuiApp {
         let flat = |s: &str| -> String { s.split_whitespace().collect::<Vec<_>>().join(" ") };
         let mut entries = Vec::new();
         for (bi, b) in self.transcript.iter().enumerate() {
-            match b {
-                Block::User { text, clock, images } => {
-                    let meta = format!("{}{}", clock.as_ref().map(|c| format!(" · {c}")).unwrap_or_default(), if *images > 0 { format!(" · {images} image(s)") } else { String::new() });
-                    entries.push(TreeEntry { block_index: bi, depth: 0, label: "YOU".into(), preview: flat(text), meta });
-                }
-                Block::Assistant { text, reasoning, .. } => {
-                    let base = if text.trim().is_empty() { reasoning.as_str() } else { text.as_str() };
-                    entries.push(TreeEntry { block_index: bi, depth: 1, label: "HAR".into(), preview: flat(base), meta: String::new() });
-                }
-                Block::Tool { name, args_summary, status, .. } => {
-                    let glyph = if status == "done" { "✓" } else { "•" };
-                    entries.push(TreeEntry { block_index: bi, depth: 1, label: format!("{glyph} {name}"), preview: flat(args_summary), meta: String::new() });
-                }
-                Block::Notice { text, .. } => entries.push(TreeEntry { block_index: bi, depth: 1, label: "NOTE".into(), preview: flat(text), meta: String::new() }),
-                Block::Divider { label } => entries.push(TreeEntry { block_index: bi, depth: 1, label: "COMPACT".into(), preview: flat(label), meta: String::new() }),
-                Block::Error { message } => entries.push(TreeEntry { block_index: bi, depth: 1, label: "ERROR".into(), preview: flat(message), meta: String::new() }),
+            // The conversation tree is a question index: user prompts only, no
+            // assistant replies, tool calls, bash runs, notices or errors.
+            if let Block::User { text, clock, images } = b {
+                let meta = format!("{}{}", clock.as_ref().map(|c| format!(" · {c}")).unwrap_or_default(), if *images > 0 { format!(" · {images} image(s)") } else { String::new() });
+                entries.push(TreeEntry { block_index: bi, depth: 0, label: "YOU".into(), preview: flat(text), meta });
             }
         }
         self.overlay = Some(Overlay::Tree { index: 0, entries });
         self.force_redraw = true;
     }
-    fn tree_overlay_geom(&self) -> (usize, usize, usize, usize, usize) {
-        let w = (self.cols.saturating_sub(6)).min(100).max(52);
-        let h = (self.rows.saturating_sub(4)).min(28).max(14);
-        let x = (self.cols.saturating_sub(w)) / 2; let y = (self.rows.saturating_sub(h)) / 2;
-        (w, h, x, y, w.saturating_sub(6))
-    }
-    fn tree_visible_lines(&self, entries: &[TreeEntry], index: usize) -> Vec<(usize, String, bool)> {
-        let (_w, h, _x, _y, cw) = self.tree_overlay_geom();
-        let wrapped: Vec<Vec<String>> = entries.iter().map(|e| {
+    fn tree_wrapped_lines(&self, entries: &[TreeEntry], cw: usize) -> Vec<Vec<String>> {
+        entries.iter().map(|e| {
             let text = if e.depth == 0 {
-                format!("● {}{}", e.label, if e.meta.is_empty() { format!("  {}", e.preview) } else { format!("{}{}  {}", e.meta, if e.preview.is_empty() { "" } else { " —" }, e.preview) })
+                let mut t = format!("● {}", e.label);
+                if !e.meta.is_empty() { t.push_str(&e.meta); }
+                if !e.preview.is_empty() {
+                    if e.meta.is_empty() { t.push_str("  "); } else { t.push_str(" — "); }
+                    t.push_str(&e.preview);
+                }
+                t
             } else {
                 format!("├─ {}{}", e.label, if e.preview.is_empty() { String::new() } else { format!("  {}", e.preview) })
             };
             // keep the tree rail visible on wrapped continuation lines
             let lines = wrap_popup_lines(&[text], cw.saturating_sub(2));
             lines.into_iter().enumerate().map(|(i, l)| if i == 0 { format!("{l}") } else { format!("   {l}") }).collect()
-        }).collect();
-        let rows = h.saturating_sub(7).max(1);
+        }).collect()
+    }
+    fn tree_overlay_geom(&self, entries: &[TreeEntry]) -> (usize, usize, usize, usize, usize) {
+        let w = (self.cols.saturating_sub(6)).min(100).max(52);
+        let cw = w.saturating_sub(6);
+        let wrapped = self.tree_wrapped_lines(entries, cw);
+        let content_lines: usize = if wrapped.is_empty() { 1 } else { wrapped.iter().map(|l| l.len()).sum() };
+        // Hug the wrapped questions: top border, one pad row, content, one spare
+        // row, footer, bottom border = content + 5 rows.
+        let max_h = self.rows.saturating_sub(2).max(6);
+        let h = content_lines.saturating_add(5).max(6).min(max_h);
+        let x = (self.cols.saturating_sub(w)) / 2; let y = (self.rows.saturating_sub(h)) / 2;
+        (w, h, x, y, cw)
+    }
+    fn tree_visible_lines(&self, entries: &[TreeEntry], index: usize) -> Vec<(usize, String, bool)> {
+        let (_w, h, _x, _y, cw) = self.tree_overlay_geom(entries);
+        let wrapped = self.tree_wrapped_lines(entries, cw);
+        let rows = h.saturating_sub(5).max(1);
         if wrapped.is_empty() { return Vec::new(); }
         let sel = index.min(wrapped.len().saturating_sub(1));
         let mut start = sel;
@@ -1530,8 +1534,8 @@ impl TuiApp {
     }
     pub fn tree_click_entry(&self, x: usize, y: usize) -> Option<usize> {
         let Some(Overlay::Tree { index, entries }) = &self.overlay else { return None; };
-        let (_w, _h, ox, oy, _cw) = self.tree_overlay_geom();
-        let cx = ox + 3; let cw = _w.saturating_sub(6);
+        let (w, _h, ox, oy, _cw) = self.tree_overlay_geom(entries);
+        let cx = ox + 3; let cw = w.saturating_sub(6);
         if x < cx.saturating_sub(1) || x > cx + cw + 1 { return None; }
         let visible = self.tree_visible_lines(entries, *index);
         let row = y.checked_sub(oy + 2)?;
@@ -2852,7 +2856,7 @@ impl TuiApp {
                 write_popup_footer(screen, cx, y + h - 2, "↑↓ switch · Enter resume · n new · f fork · a archive · d delete · / search · Esc close", Style::new().fg(&t.faint).bg(&t.overlay_bg), cw);
             }
             Overlay::Tree { index, entries } => {
-                let (w, h, x, y, cw) = self.tree_overlay_geom();
+                let (w, h, x, y, cw) = self.tree_overlay_geom(entries);
                 screen.fill_rect(x, y, w, h, Style::new().bg(&t.overlay_bg));
                 screen.draw_box(x, y, w, h, Style::new().fg(&t.border_focus).bg(&t.overlay_bg), Style::new().fg(&t.text).bg(&t.overlay_bg), Some(" CONVERSATION TREE "), Style::new().fg(&t.accent).bg(&t.overlay_bg).bold());
                 let cx = x + 3;

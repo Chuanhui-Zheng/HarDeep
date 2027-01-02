@@ -50,8 +50,12 @@ service for pages the direct request cannot read.
 ## Fallback and human verification
 
 When the direct request fails (transport error, HTTP 4xx/5xx other than 404/410,
-binary content) or returns a near-empty HTML page, `web_fetch` can fall back to
-Jina Reader (`https://r.jina.ai/<url>`, no API key required). Set
+binary content) or returns a near-empty scripted HTML shell (under 80 visible
+characters and containing a `<script>` tag), `web_fetch` can fall back to
+Jina Reader (`https://r.jina.ai/<url>`, no API key required). Small JSON
+responses and complete small HTML pages such as example.com are returned
+directly without a reader round-trip, so uncached fetches of those pages stay
+in the 1-2 second range instead of waiting on a reader timeout. Set
 `HARDEEP_WEB_FETCH_NO_JINA=1` (or the Pi-compatible `WEB_FETCH_NO_JINA=1`) to
 disable the fallback; `JINA_API_KEY` is forwarded as a bearer token when set.
 
@@ -71,5 +75,5 @@ pretending the page is intact.
 
 Offline tests cover the retry policy, redirect rules, Markdown link
 conversion, failure hints, cache bounds/keying, verification detection, Jina
-Markdown parsing and a local HTTP retry fixture. `web_fetch` never needs a
+Markdown parsing, the thin-HTML fallback guard and a local HTTP retry fixture. `web_fetch` never needs a
 real network call during `cargo test --locked`.

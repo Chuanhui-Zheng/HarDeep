@@ -45,6 +45,12 @@ Main screen (full-width, no sidebar):
   expand or collapse the full reasoning inline under the summary (up to 160 lines, emphasis markers stripped for readability). Intermediate thinking
   between tool calls stays visible as its own expandable summary line. The mouse wheel and PgUp/PgDn
   scroll the conversation.
+- **Conversation tree:** the `☰ Tree` button and `/tree` open a modal index of
+  user questions only (no assistant replies, tool cards, bash runs, notices,
+  compact dividers or errors). Each row shows the question preview with clock
+  and image metadata; Enter or click jumps the transcript to that block and
+  closes the overlay. The modal hugs the wrapped questions with one spare blank
+  row above its footer instead of using a fixed tall frame.
 - **Composer:** panel input box with up to 4 visible wrapped lines (longer input
   scrolls with the cursor, also on the launch screen), history and slash-command
   popup. The composer starts unfocused and shows its cursor/IME anchor only while

@@ -606,6 +606,9 @@ async fn conversation_tree_opens_and_mouse_click_jumps() {
     app.transcript = vec![
         Block::User { text: "first prompt".into(), clock: Some("10:00".into()), images: 0 },
         Block::Assistant { text: "first answer".into(), reasoning: String::new(), latency_ms: None, ttft_ms: None, usage: None, resumed: false },
+        Block::Tool { id: "t1".into(), name: "bash".into(), args_summary: "ls -la".into(), output: "file.txt".into(), status: "done".into(), duration_ms: Some(5), started_at: 0, expanded: false },
+        Block::Notice { tone: "info".into(), text: "tool notice".into() },
+        Block::Divider { label: "compact".into() },
         Block::User { text: "second prompt".into(), clock: Some("10:01".into()), images: 0 },
         Block::Assistant { text: "second answer".into(), reasoning: String::new(), latency_ms: None, ttft_ms: None, usage: None, resumed: false },
     ];
@@ -614,7 +617,19 @@ async fn conversation_tree_opens_and_mouse_click_jumps() {
     assert!(matches!(app.overlay, Some(Overlay::Tree { .. })));
     let tree_lines = app.snapshot(108, 32);
     let tree_join = tree_lines.join("\n");
-    assert!(tree_join.contains("CONVERSATION TREE") && tree_join.contains("first prompt") && tree_join.contains("second answer"), "{tree_join}");
+    let top = tree_lines.iter().position(|l| l.contains("CONVERSATION TREE")).unwrap();
+    let bottom = tree_lines.iter().enumerate().skip(top + 1).find(|(_, l)| l.contains('╰')).map(|(i, _)| i).unwrap();
+    let box_join = tree_lines[top..=bottom].join("\n");
+    assert!(box_join.contains("first prompt") && box_join.contains("second prompt"), "{box_join}");
+    for forbidden in ["first answer", "second answer", "bash", "ls -la", "tool notice", "COMPACT", "NOTE"] {
+        assert!(!box_join.contains(forbidden), "tree must list questions only, found {forbidden:?}:\n{box_join}");
+    }
+    // The frame hugs the two wrapped questions: border + pad + 2 rows + one spare row + footer + border = 7 rows.
+    assert_eq!(bottom - top + 1, 7, "tree box should hug its questions with one spare row:\n{tree_join}");
+    let footer = tree_lines.iter().position(|l| l.contains("Esc close")).unwrap();
+    assert_eq!(footer, bottom - 1, "footer sits on the bottom interior row");
+    let last_question = tree_lines.iter().rposition(|l| l.contains("second prompt")).unwrap();
+    assert_eq!(last_question + 2, footer, "exactly one spare row between content and footer");
     let row = tree_lines.iter().position(|l| l.contains("second prompt")).unwrap();
     app.handle_mouse_click(12, row).await;
     assert!(app.overlay.is_none(), "clicking a tree entry should jump and close the overlay");

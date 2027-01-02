@@ -622,7 +622,7 @@ const WEB_MAX_INPUT_CHARS: usize = 1_500_000;
 const WEB_RETRY_MAX_RETRIES: usize = 2;
 const WEB_RETRY_BASE_MS: u64 = 250;
 const WEB_RETRY_MAX_DELAY_MS: u64 = 10_000;
-const WEB_MIN_USEFUL_CHARS: usize = 200;
+const WEB_THIN_HTML_CHARS: usize = 80;
 const WEB_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 const WEB_ACCEPT: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,text/markdown;q=0.8,text/plain;q=0.8,application/json;q=0.7,*/*;q=0.5";
 
@@ -931,7 +931,15 @@ async fn get_with_policy(
         }
     }
 }
-struct WebPage { final_url: url::Url, status: u16, content_type: String, text: String, via: &'static str }
+struct WebPage { final_url: url::Url, status: u16, content_type: String, text: String, via: &'static str, thin_html: bool }
+fn is_thin_html_page(is_html: bool, text: &str, raw: &str) -> bool {
+    if !is_html { return false; }
+    let visible = text.trim();
+    if visible.is_empty() { return true; }
+    // A small static page (e.g. example.com) is complete content, not a JS shell.
+    // Only pay for a reader fallback when a thin HTML page actually loads scripts.
+    visible.chars().count() < WEB_THIN_HTML_CHARS && raw.to_ascii_lowercase().contains("<script")
+}
 enum WebOutcome { Page(WebPage), Redirect { original: url::Url, target: String, status: u16 } }
 
 async fn fetch_direct(client: &reqwest::Client, requested: &url::Url, deadline: Instant) -> std::result::Result<WebOutcome, WebFailure> {
@@ -984,12 +992,13 @@ async fn fetch_direct(client: &reqwest::Client, requested: &url::Url, deadline: 
             return Err(WebFailure::new("UNSUPPORTED_CONTENT", format!("Unsupported content type: {ctype}"), false));
         }
         let text = if is_html { html_to_text_with_links(&raw, Some(&current)) } else { raw.trim().to_string() };
+        let thin_html = is_thin_html_page(is_html, &text, &raw);
         if is_html && is_human_verification(&headers, &raw) {
             let mut message = format!("The site returned a human verification page for {current} instead of readable content. Do not retry or work around it; open the page in a regular browser and paste the text, or use a browser MCP server.");
             if !text.is_empty() { message.push_str("\nServer response (untrusted): "); message.push_str(&truncate_end(&text, 300, "…")); }
             return Err(WebFailure { code: "HTTP_ERROR", message, fallback: true, human: true });
         }
-        return Ok(WebOutcome::Page(WebPage { final_url: current, status: status.as_u16(), content_type: ctype, text, via: "direct" }));
+        return Ok(WebOutcome::Page(WebPage { final_url: current, status: status.as_u16(), content_type: ctype, text, via: "direct", thin_html }));
     }
 }
 
@@ -1034,7 +1043,7 @@ async fn fetch_via_jina(_client: &reqwest::Client, url: &url::Url, deadline: Ins
     let body = String::from_utf8_lossy(&body_bytes);
     let Some(text) = parse_jina_markdown(&body) else { return Err("no usable Markdown Content returned".into()); };
     if is_human_verification(&headers, &text) { return Err("returned a human-verification page".into()); }
-    Ok(WebPage { final_url: url.clone(), status: 200, content_type: "text/markdown (via r.jina.ai)".into(), text, via: "jina" })
+    Ok(WebPage { final_url: url.clone(), status: 200, content_type: "text/markdown (via r.jina.ai)".into(), text, via: "jina", thin_html: false })
 }
 fn render_web_page(page: &WebPage, max_chars: usize, cache_age: Option<Duration>) -> String {
     let mut head = format!("URL: {}\nStatus: {}\nContent-Type: {}\nVia: {}", page.final_url, page.status, page.content_type, page.via);
@@ -1064,7 +1073,7 @@ async fn web_fetch_url_inner(url: &str, max_chars: usize, deadline: Instant) -> 
     match outcome {
         Ok(WebOutcome::Redirect { original, target, status }) => Ok(render_redirect_notice(&original, status, &target)),
         Ok(WebOutcome::Page(page)) => {
-            if page.via == "direct" && page.text.chars().count() < WEB_MIN_USEFUL_CHARS && jina_enabled() {
+            if page.via == "direct" && page.thin_html && jina_enabled() {
                 if let Ok(jina) = fetch_via_jina(&client, &requested, deadline).await {
                     let head = format!("URL: {}\nStatus: {}\nContent-Type: {}\nVia: {}", jina.final_url, jina.status, jina.content_type, jina.via);
                     web_cache_put(&requested, &head, &jina.text);
@@ -1463,6 +1472,18 @@ mod web_fetch_unit_tests {
         assert_eq!(parse_jina_markdown(body).unwrap(), "# Example\n\nThis is a long enough extracted page body for the Jina reader parser.");
         assert!(parse_jina_markdown("Loading...").is_none());
         assert!(parse_jina_markdown("Markdown Content:\nshort").is_none());
+    }
+
+    #[test]
+    fn web_fetch_thin_html_fallback_only_for_scripted_shells() {
+        // JSON and complete small static pages must return immediately without Jina.
+        assert!(!is_thin_html_page(false, "{\"uuid\":\"d3a22616\"}", "{\"uuid\":\"d3a22616\"}"));
+        assert!(!is_thin_html_page(false, "", ""));
+        assert!(!is_thin_html_page(true, "# Example Domain\n\nThis domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.", "<html><body><p>This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.</p><script src=/s.js></script></body></html>"));
+        // A near-empty HTML shell with scripts is the only case worth a reader fallback.
+        assert!(is_thin_html_page(true, "Loading...", "<html><head><script src=\"/app.js\"></script></head><body><div id=\"root\"></div></body></html>"));
+        assert!(is_thin_html_page(true, "Please enable JavaScript", "<html><body><script>boot()</script></body></html>"));
+        assert!(is_thin_html_page(true, "   ", "<html><body></body></html>"));
     }
 
     #[test]

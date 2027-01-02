@@ -604,9 +604,7 @@ pub struct TuiApp {
     pub max_scroll: usize,
     pub measured_max_scroll: StdCell<usize>,
     pub layout_cache: RefCell<Option<LayoutCache>>,
-    pub expand_all: bool,
     pub expanded_tools: BTreeSet<String>,
-    pub stream_thinking_expanded: bool,
     pub tick_count: u64,
     pub toast: Option<(String, String, u64)>,
     pub update_prompt: Option<UpdateInfo>,
@@ -659,7 +657,7 @@ impl TuiApp {
             host: host.clone(), launch_options: launch_options.clone(), init_opts: init.clone(), cols: init.cols, rows: init.rows, screen: ScreenKind::Launch,
             onboarding: Onboarding::default(), input: String::new(), cursor: 0, input_history: vec![], history_index: None, attachments: vec![], overlay: None, popup: None,
             runtime: None, runtime_id: None, title: "New session".into(), title_auto: true, mode: if host.trusted() { host.effective_mode() } else { "plan".into() },
-            selection: host.selection(), transcript: vec![], streaming: None, ledger: None, running: false, queue: vec![], scroll: 0, max_scroll: 0, measured_max_scroll: StdCell::new(0), layout_cache: RefCell::new(None), expand_all: false, expanded_tools: BTreeSet::new(), stream_thinking_expanded: false, tick_count: 0,
+            selection: host.selection(), transcript: vec![], streaming: None, ledger: None, running: false, queue: vec![], scroll: 0, max_scroll: 0, measured_max_scroll: StdCell::new(0), layout_cache: RefCell::new(None), expanded_tools: BTreeSet::new(), tick_count: 0,
             toast: None, update_prompt: None, exited: false, exit_code: 0, theme_name, themes, color_mode, clock_text: init.clock_text.clone(), now_ms_override: init.now_ms,
             event_rx: rx, cancel_flag: None, new_session_hit: None, force_redraw: true, launch_update_notice: None, capability_notice_shown: false, pending_mouse_click: None,
             last_input_blink: init.now_ms.map(|ms| (ms / INPUT_BLINK_MS) % 2 == 0).unwrap_or(true),
@@ -852,7 +850,7 @@ impl TuiApp {
                     });
                 }
             }
-            "turn_start" => { self.running = true; self.stream_thinking_expanded = false; self.streaming = Some(Streaming { text: String::new(), reasoning: String::new(), started_at: self.now_ms() }); if self.title == "New session" || self.title == "Untitled session" { self.title_auto = true; } }
+            "turn_start" => { self.running = true; self.streaming = Some(Streaming { text: String::new(), reasoning: String::new(), started_at: self.now_ms() }); if self.title == "New session" || self.title == "Untitled session" { self.title_auto = true; } }
             "user_message" => {
                 let text = ev.get("text").and_then(Value::as_str).unwrap_or("").to_string();
                 let images = ev.get("images").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -920,7 +918,6 @@ impl TuiApp {
         let host = self.host.clone();
         let images = std::mem::take(&mut self.attachments);
         self.running = true;
-        self.stream_thinking_expanded = false;
         self.streaming = Some(Streaming { text: String::new(), reasoning: String::new(), started_at: self.now_ms() });
         self.scroll = 0;
         let external_cancel = self.cancel_flag.clone();
@@ -1171,9 +1168,7 @@ impl TuiApp {
                 "n" => { self.cmd_new().await?; return Ok(()); }
                 "k" => { self.open_sessions_overlay(); return Ok(()); }
                 "p" => { self.open_model_overlay(); return Ok(()); }
-                "o" => { self.expand_all = !self.expand_all; self.toast(if self.expand_all { "Tools expanded" } else { "Tools collapsed" }, "muted"); return Ok(()); }
                 "g" => { self.open_context_overlay().await; return Ok(()); }
-                "t" => { self.toggle_latest_thinking(); return Ok(()); }
                 "y" => { self.cycle_theme(None); return Ok(()); }
                 "l" => { self.clear_input(); return Ok(()); }
                 _ => {}
@@ -1733,13 +1728,6 @@ impl TuiApp {
     }
     pub async fn cmd_new_from_overlay(&mut self) { self.overlay = None; let _ = self.cmd_new().await; }
     pub fn toggle_latest_thinking(&mut self) {
-        if let Some(s) = &self.streaming {
-            if !s.reasoning.trim().is_empty() {
-                self.stream_thinking_expanded = !self.stream_thinking_expanded;
-                self.force_redraw = true;
-                return;
-            }
-        }
         let latest = self.transcript.iter().rposition(|b| matches!(b, Block::Assistant { reasoning, .. } if !reasoning.trim().is_empty()));
         if let Some(bi) = latest {
             let key = format!("thinking:{bi}");
@@ -2183,7 +2171,6 @@ impl TuiApp {
         let mut left = vec![
             ("Shift+Tab ".to_string(), Style::new().fg(&t.accent2).bg(&t.panel).bold()),
             (self.mode.clone(), Style::new().fg(&mode_color(&t, self.mode.as_str())).bg(&t.panel).bold()),
-            (" · Ctrl+O Expand".to_string(), Style::new().fg(&t.accent2).bg(&t.panel)),
         ];
         if self.running { left.push(("  · working…".into(), Style::new().fg(&t.gold).bg(&t.panel))); }
         if !self.attachments.is_empty() { left.push((format!("  · {} image(s)", self.attachments.len()), Style::new().fg(&t.accent2).bg(&t.panel))); }
@@ -2285,7 +2272,7 @@ impl TuiApp {
     }
     fn layout_fingerprint(&self, width: usize) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        width.hash(&mut h); self.theme_name.hash(&mut h); self.expand_all.hash(&mut h);
+        width.hash(&mut h); self.theme_name.hash(&mut h);
         for id in &self.expanded_tools { id.hash(&mut h); }
         self.transcript.len().hash(&mut h);
         let mut has_running = false;
@@ -2318,48 +2305,27 @@ impl TuiApp {
             if !s.reasoning.trim().is_empty() {
                 let elapsed = self.now_ms().saturating_sub(s.started_at) as f64 / 1000.0;
                 let think_lines = thinking_display_lines(&s.reasoning);
-                let expanded = self.stream_thinking_expanded;
-                let toggle = if expanded { "collapse" } else { "expand" };
                 let head = vec![
                     Seg { right: false, text: "✶".into(), style: Style::new().fg(&t.purple).bold() },
                     Seg { right: false, text: " HAR".into(), style: Style::new().fg(&t.accent).bold() },
                     Seg { right: false, text: format!(" · Thinking… {:.1}s", elapsed), style: Style::new().fg(&t.cyan).italic() },
-                    Seg { right: false, text: format!(" · {} lines · Ctrl+T {}", think_lines.len(), toggle), style: Style::new().fg(&t.muted) },
+                    Seg { right: false, text: format!(" · {} lines", think_lines.len()), style: Style::new().fg(&t.muted) },
                 ];
                 push!(head, None);
-                if expanded {
-                    let max_rows = 160usize;
-                    let start = think_lines.len().saturating_sub(max_rows);
-                    if start > 0 {
-                        push!(vec![
-                            Seg { right: false, text: "│ ".into(), style: Style::new().fg(&t.purple) },
-                            Seg { right: false, text: format!("… {} earlier lines hidden", start), style: Style::new().fg(&t.faint).italic() },
-                        ], None);
-                    }
-                    for line in think_lines.iter().skip(start) {
-                        for part in wrap_text(line, w.saturating_sub(4)) {
-                            push!(vec![
-                                Seg { right: false, text: "│ ".into(), style: Style::new().fg(&t.purple) },
-                                Seg { right: false, text: part, style: Style::new().fg(&t.muted).italic() },
-                            ], None);
-                        }
-                    }
-                } else {
-                    let max_rows = 3usize;
-                    let start = think_lines.len().saturating_sub(max_rows);
-                    if start > 0 {
-                        push!(vec![
-                            Seg { right: false, text: "│ ".into(), style: Style::new().fg(&t.purple) },
-                            Seg { right: false, text: format!("… {} earlier lines hidden", start), style: Style::new().fg(&t.faint).italic() },
-                        ], None);
-                    }
-                    for line in think_lines.iter().skip(start) {
-                        let clipped = truncate_width(line, w.saturating_sub(4));
-                        push!(vec![
-                            Seg { right: false, text: "│ ".into(), style: Style::new().fg(&t.purple) },
-                            Seg { right: false, text: clipped, style: Style::new().fg(&t.muted).italic() },
-                        ], None);
-                    }
+                let max_rows = 3usize;
+                let start = think_lines.len().saturating_sub(max_rows);
+                if start > 0 {
+                    push!(vec![
+                        Seg { right: false, text: "│ ".into(), style: Style::new().fg(&t.purple) },
+                        Seg { right: false, text: format!("… {} earlier lines hidden", start), style: Style::new().fg(&t.faint).italic() },
+                    ], None);
+                }
+                for line in think_lines.iter().skip(start) {
+                    let clipped = truncate_width(line, w.saturating_sub(4));
+                    push!(vec![
+                        Seg { right: false, text: "│ ".into(), style: Style::new().fg(&t.purple) },
+                        Seg { right: false, text: clipped, style: Style::new().fg(&t.muted).italic() },
+                    ], None);
                 }
             }
             if s.text.is_empty() { push!(vec![Seg { right: false, text: "  ".into(), style: Style::new() }, Seg { right: false, text: "▌".into(), style: Style::new().fg(&t.accent).bold() }], None); }
@@ -2407,7 +2373,7 @@ impl TuiApp {
                 for idx in &indices { block_starts.push((*idx, lines.len())); }
                 if indices.len() == 1 {
                     if let Block::Tool { id, name, args_summary, output, status, duration_ms, started_at, expanded, .. } = &self.transcript[bi] {
-                        let is_expanded = self.expand_all || *expanded || self.expanded_tools.contains(id);
+                        let is_expanded = *expanded || self.expanded_tools.contains(id);
                         let card = render_tool_card(name, args_summary, output, status, *duration_ms, *started_at, now, tick, is_expanded, w, &t);
                         let target = HitTarget::Tool(id.clone());
                         for line in card { lines.push(line); hits.push((lines.len() - 1, target.clone())); }
@@ -2415,7 +2381,7 @@ impl TuiApp {
                 } else {
                     let first_id = if let Block::Tool { id, .. } = &self.transcript[indices[0]] { id.clone() } else { String::new() };
                     let key = format!("group:{kind}:{first_id}");
-                    let expanded = self.expand_all || self.expanded_tools.contains(&key);
+                    let expanded = self.expanded_tools.contains(&key);
                     let summary = if kind == "bash" { bash_group_summary(&indices, &self.transcript, now, tick, &t) } else { explore_group_summary(&indices, &self.transcript, now, tick, &t) };
                     lines.push(summary); hits.push((lines.len() - 1, HitTarget::Group(key.clone())));
                     if expanded {
@@ -2509,7 +2475,7 @@ impl TuiApp {
                     }
                 }
                 Block::Tool { id, name, args_summary, output, status, duration_ms, started_at, expanded, .. } => {
-                    let is_expanded = self.expand_all || *expanded || self.expanded_tools.contains(id);
+                    let is_expanded = *expanded || self.expanded_tools.contains(id);
                     let card = render_tool_card(name, args_summary, output, status, *duration_ms, *started_at, now, tick, is_expanded, w, &t);
                     let target = HitTarget::Tool(id.clone());
                     for line in card { lines.push(line); hits.push((lines.len() - 1, target.clone())); }
@@ -2937,7 +2903,7 @@ fn compact_cwd(cwd: &str, home: &str, max_width: usize) -> String {
 }
 fn help_lines() -> Vec<String> {
     vec![
-        "Keyboard".into(), "  Enter          send prompt / confirm".into(), "  Shift+Tab      cycle approval mode (plan → suggest → auto-edit → full-auto)".into(), "  Tab            completion in popups (never switches mode)".into(), "  Esc            cancel running turn / close popup / clear input".into(), "  Ctrl+N         new session".into(), "  Ctrl+K         session manager (n new · d delete · f fork · / search)".into(), "  Ctrl+P         model deck".into(), "  Ctrl+G         Context Tide ledger".into(), "  Ctrl+O         expand or collapse tool and group output".into(), "  Ctrl+T         expand/collapse the latest thinking (or click its line)".into(), "  Ctrl+Y         cycle palette".into(), "  Ctrl+C         cancel turn, then quit".into(), "  PgUp/PgDn      scroll transcript".into(), "  Mouse          click + New session · click tool/thinking lines · wheel scrolls".into(), String::new(),
+        "Keyboard".into(), "  Enter          send prompt / confirm".into(), "  Shift+Tab      cycle approval mode (plan → suggest → auto-edit → full-auto)".into(), "  Tab            completion in popups (never switches mode)".into(), "  Esc            cancel running turn / close popup / clear input".into(), "  Ctrl+N         new session".into(), "  Ctrl+K         session manager (n new · d delete · f fork · / search)".into(), "  Ctrl+P         model deck".into(), "  Ctrl+G         Context Tide ledger".into(), "  Ctrl+Y         cycle palette".into(), "  Ctrl+C         cancel turn, then quit".into(), "  PgUp/PgDn      scroll transcript".into(), "  Mouse          click + New session · click cards, groups or thinking lines · wheel scrolls".into(), String::new(),
         "Slash commands".into(), "  /model /provider /sessions /tree /new /fork /rename /archive /delete".into(), "  /context /thinking /compact /rewind /theme /image /prompt /mcp /ext".into(), "  /memory /remember /tasks /agents /workflows /goal /status".into(), "  /help /trust /update /copy /export /quit".into(), String::new(),
         "Context Tide tiers".into(), "  frozen spine → reasoning burn → duplicate collapse → evidence capsule".into(), "  → warm-prefix hold → append-only chronicle → consolidation → extractive fallback".into(),
     ]
@@ -3070,7 +3036,7 @@ fn thinking_summary_line(reasoning: &str, elapsed_ms: Option<u64>, expanded: boo
     if let Some(ms) = elapsed_ms { if ms > 0 { meta.push(format_duration(ms as f64)); } }
     meta.push(format!("{} lines", thinking_display_lines(reasoning).len()));
     meta.push(format!("{} chars", reasoning.chars().count()));
-    let toggle = if expanded { " · Ctrl+T collapse" } else { " · Ctrl+T expand" };
+    let toggle = if expanded { " · click to collapse" } else { " · click to expand" };
     TLine {
         bg: None,
         segs: vec![

@@ -180,7 +180,7 @@ fn icon_is_transparent_and_docs_reviews_are_current() {
         assert_eq!(bytes[0], 0x89); assert_eq!(bytes[25], 6, "{rel} must be RGBA");
     }
     for (rel, needles) in [
-        ("docs/TUI.md", vec!["Launch screen", "no sidebar", "Session bar", "ctx [████▒▒▒▒] 50.0%", "#05080d", "#3ce6c4", "#5aa9ff", "Shift+Tab", "tk/s", "mouse wheel", "Update", "Ran N shell commands", "Ctrl+T", "Ctrl+Y"]),
+        ("docs/TUI.md", vec!["Launch screen", "no sidebar", "Session bar", "ctx [████▒▒▒▒] 50.0%", "#05080d", "#3ce6c4", "#5aa9ff", "Shift+Tab", "tk/s", "mouse wheel", "Update", "Ran N shell commands", "Ctrl+Y"]),
         ("docs/CONTEXT-ENGINE.md", vec!["compactAt", "0.68", "ctx [████▒▒▒▒] 50.0%", "src/context.rs"]),
         ("docs/HARNESS-CONTRACT.md", vec!["mcp__<server>__<tool>", "registerTool" ]),
         ("docs/ARCHITECTURE.md", vec!["No implicit provider", "Anthropic", "Gemini", "pure-Rust"]),

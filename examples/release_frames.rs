@@ -493,13 +493,15 @@ async fn scenarios(env: &Env) -> BTreeMap<String, Vec<String>> {
         app.scroll = 0;
         app.expanded_tools.remove("group:bash:b1");
         push(&app, &mut f, 3);
-        // Expand thinking inline with Ctrl+T (same state as clicking the summary line).
-        app.handle_key(TuiKey::ctrl("t")).await.unwrap();
+        // Expand thinking inline by clicking the summary line, then collapse it again.
+        let think_key = format!("thinking:{}", app.transcript.len() - 1);
+        let think_row = app.snapshot(108, 32).iter().position(|l| l.contains("Thought")).unwrap();
+        app.handle_mouse_click(6, think_row).await;
         app.jump_to_block(app.transcript.len() - 1);
         push(&app, &mut f, 4);
         app.scroll = 0;
         push(&app, &mut f, 3);
-        app.handle_key(TuiKey::ctrl("t")).await.unwrap();
+        app.expanded_tools.remove(&think_key);
         push(&app, &mut f, 3);
         app.insert_input("Add a regression test for the warm hold boundary too.");
         app.now_ms_override = Some(base + INPUT_BLINK_MS);

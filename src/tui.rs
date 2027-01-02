@@ -168,10 +168,10 @@ pub fn sgr_style(style: &Style, mode: &str) -> String {
 struct Cell { ch: String, style: Style, skip: bool }
 impl Default for Cell { fn default() -> Self { Self { ch: " ".into(), style: Style::default(), skip: false } } }
 
-pub struct Screen { pub width: usize, pub height: usize, cells: Vec<Cell>, pub theme: Theme, pub cursor: Option<(usize, usize)> }
+pub struct Screen { pub width: usize, pub height: usize, cells: Vec<Cell>, pub theme: Theme, pub cursor: Option<(usize, usize)>, pub cursor_anchor: Option<(usize, usize)> }
 impl Screen {
     pub fn new(width: usize, height: usize, theme: &Theme) -> Self {
-        let mut s = Self { width, height, cells: vec![Cell::default(); width * height], theme: theme.clone(), cursor: None };
+        let mut s = Self { width, height, cells: vec![Cell::default(); width * height], theme: theme.clone(), cursor: None, cursor_anchor: None };
         s.fill(Style::new().bg(&theme.bg).fg(&theme.text));
         s
     }
@@ -320,6 +320,16 @@ pub fn wrap_input_lines(text: &str, width: usize) -> Vec<String> {
 }
 
 const INPUT_MAX_ROWS: usize = 4;
+/// Right-hand padding reserved in the composer for IME preedit text. The
+/// terminal draws composition text at the hardware cursor; keeping the caret
+/// this far from the box border stops short pinyin/Japanese preedit strings
+/// from overwriting or pushing the fixed right border.
+const IME_PREEDIT_GUTTER: usize = 12;
+fn input_wrap_width(available: usize) -> usize {
+    let available = available.max(1);
+    let gutter = IME_PREEDIT_GUTTER.min(available / 4);
+    available.saturating_sub(gutter).max(1)
+}
 /// The part of the wrapped input that fits in the box, and the caret inside it.
 struct InputView { lines: Vec<String>, caret_row: usize, caret_col: usize }
 /// Wraps `input` and scrolls it so the caret line is always among the visible rows.
@@ -1273,7 +1283,7 @@ impl TuiApp {
         self.force_redraw = true;
     }
     fn estimated_transcript_height(&self) -> usize {
-        let input_lines = wrap_input_lines(&self.input.replace('\t', "  "), self.cols.saturating_sub(8).max(1)).len();
+        let input_lines = wrap_input_lines(&self.input.replace('\t', "  "), input_wrap_width(self.cols.saturating_sub(8).max(1))).len();
         let vis = input_lines.clamp(1, INPUT_MAX_ROWS);
         let comp_top = self.rows.saturating_sub(2 + vis);
         let popup_h = if self.popup.is_some() { self.popup.as_ref().map(|p| p.matches.len().min(6) + 2).unwrap_or(0) } else { 0 };
@@ -1429,7 +1439,7 @@ impl TuiApp {
         let h = self.rows.max(6); let w = self.cols.max(20);
         let x0 = 2usize; let main_w = w.saturating_sub(4).max(20);
         let input_display = self.input.replace('\t', "  ");
-        let input_lines = wrap_input_lines(&input_display, main_w.saturating_sub(4));
+        let input_lines = wrap_input_lines(&input_display, input_wrap_width(main_w.saturating_sub(4)));
         let vis_count = input_lines.len().clamp(1, INPUT_MAX_ROWS);
         let comp_top = h.saturating_sub(2 + vis_count);
         let popup_h = if self.popup.is_some() { self.popup.as_ref().map(|p| p.matches.len().min(6) + 2).unwrap_or(0) } else { 0 };
@@ -2049,7 +2059,8 @@ impl TuiApp {
         // input box
         let box_y = y; let inner_w = panel_w.saturating_sub(4);
         let max_rows = h.saturating_sub(box_y + 5).clamp(1, INPUT_MAX_ROWS);
-        let view = input_view(&self.input, self.cursor, inner_w.saturating_sub(2), max_rows);
+        let wrap_w = input_wrap_width(inner_w.saturating_sub(2));
+        let view = input_view(&self.input, self.cursor, wrap_w, max_rows);
         let box_h = 4 + view.lines.len();
         screen.draw_box(px, box_y, panel_w, box_h, Style::new().fg(&t.border_strong).bg(&t.panel), Style::new().fg(&t.text).bg(&t.panel), None, Style::new());
         let sel = self.selection.as_ref(); let route = match sel { Some(s) => format!("{}/{}", s.provider, s.model), None => "no provider configured".into() };
@@ -2057,12 +2068,20 @@ impl TuiApp {
         screen.write(px + 2, box_y + 1, &truncate_width(&info, panel_w.saturating_sub(4)), Style::new().fg(&t.faint).bg(&t.panel), panel_w.saturating_sub(4));
         if self.input.is_empty() {
             screen.write(px + 5, box_y + 3, &truncate_width("Ask anything…  Describe a task or ask a question", inner_w.saturating_sub(2)), Style::new().fg(&t.faint).bg(&t.panel).italic(), inner_w.saturating_sub(2));
-            if self.input_focused() && self.input_blink_visible() { screen.cursor = Some((px + 3, box_y + 3)); }
+            if self.input_focused() {
+                let anchor = (px + 3, box_y + 3);
+                screen.cursor_anchor = Some(anchor);
+                if self.input_blink_visible() { screen.cursor = Some(anchor); }
+            }
         } else {
             for (i, line) in view.lines.iter().enumerate() {
                 screen.write(px + 3, box_y + 3 + i, line, Style::new().fg(&t.text_strong).bg(&t.panel), inner_w.saturating_sub(2));
             }
-            if self.input_focused() && self.input_blink_visible() { screen.cursor = Some(((px + 3 + view.caret_col).min(px + panel_w - 2), box_y + 3 + view.caret_row)); }
+            if self.input_focused() {
+                let anchor = ((px + 3 + view.caret_col).min(px + panel_w - 2), box_y + 3 + view.caret_row);
+                screen.cursor_anchor = Some(anchor);
+                if self.input_blink_visible() { screen.cursor = Some(anchor); }
+            }
         }
         y = box_y + box_h + 1;
         let hints = "Enter start · Shift+Tab mode · / commands · @ files · ^P model · ^K sessions";
@@ -2118,7 +2137,8 @@ impl TuiApp {
         // layout
         let x0 = 2usize; let main_w = w.saturating_sub(4).max(20);
         let inner_w = main_w.saturating_sub(4);
-        let view = input_view(&self.input, self.cursor, inner_w, INPUT_MAX_ROWS);
+        let wrap_w = input_wrap_width(inner_w);
+        let view = input_view(&self.input, self.cursor, wrap_w, INPUT_MAX_ROWS);
         let vis_count = view.lines.len();
         let comp_top = h.saturating_sub(2 + vis_count);
         let popup_h = if self.popup.is_some() { self.popup.as_ref().map(|p| p.matches.len().min(6) + 2).unwrap_or(0) } else { 0 };
@@ -2161,9 +2181,14 @@ impl TuiApp {
                 screen.write(x0 + 3, yy, line, Style::new().fg(&t.text_strong).bg(&t.panel), inner_w);
             }
         }
-        if self.input_focused() && self.input_blink_visible() {
+        if self.input_focused() {
             let caret_x = (x0 + 3 + view.caret_col).min(x0 + main_w - 2);
-            screen.cursor = Some((caret_x, box_y + view.caret_row));
+            let anchor = (caret_x, box_y + view.caret_row);
+            // Park the IME anchor even while the caret is blinking off, so
+            // composition text never falls back to the bottom-right cell of
+            // the last painted frame (which wraps it into an extra line).
+            screen.cursor_anchor = Some(anchor);
+            if self.input_blink_visible() { screen.cursor = Some(anchor); }
         }
         // status bar
         let hy = h - 1;
@@ -3379,7 +3404,12 @@ impl TerminalGuard {
         // the render loop blinks it with cursor show/hide so the blink works
         // even when the terminal disables native cursor blinking. OSC 12 sets
         // its color to the theme accent where supported.
-        out.write_all(b"\x1b[6 q\x1b]12;#3ce6c4\x07")?;
+        //
+        // Autowrap stays disabled for the whole full-screen session: frames
+        // move rows with explicit CRLF and every row is painted to an exact
+        // cell grid, while terminal-drawn IME preedit must never wrap past
+        // the right margin and create a phantom line below the composer.
+        out.write_all(b"\x1b[?7l\x1b[?25l\x1b[6 q\x1b]12;#3ce6c4\x07")?;
         out.flush()?;
         Ok(Self)
     }
@@ -3387,7 +3417,7 @@ impl TerminalGuard {
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         let mut out = std::io::stdout();
-        let _ = out.write_all(b"\x1b[0 q\x1b]112\x07");
+        let _ = out.write_all(b"\x1b[0 q\x1b]112\x07\x1b[?7h\x1b[?25h");
         let _ = out.flush();
         let _ = crossterm::execute!(out, event::DisableBracketedPaste, event::DisableMouseCapture, crossterm::terminal::LeaveAlternateScreen, crossterm::cursor::Show);
         let _ = terminal::disable_raw_mode();
@@ -3407,6 +3437,7 @@ pub async fn run_tui(options: HostOptions, launch: TuiLaunchOptions) -> Result<i
     let mut last_size = (cols as usize, rows as usize);
     let mut last_frame = String::new();
     let mut last_cursor: Option<(usize, usize)> = None;
+    let mut last_anchor: Option<(usize, usize)> = None;
     app.force_redraw = true;
     loop {
         if let Some(info) = update_slot.lock().unwrap().take() { app.set_update_available(info); }
@@ -3436,20 +3467,26 @@ pub async fn run_tui(options: HostOptions, launch: TuiLaunchOptions) -> Result<i
             let screen = app.render_screen(app.cols.max(20), app.rows.max(6));
             let frame = screen.to_ansi(&app.color_mode);
             let cursor = screen.cursor;
-            if frame != last_frame || cursor != last_cursor {
+            let anchor = screen.cursor_anchor;
+            if frame != last_frame || cursor != last_cursor || anchor != last_anchor {
                 // Single atomic write with terminal sync and autowrap disabled:
                 // a glyph-width mismatch or a slow terminal can no longer wrap
-                // rows and shift/distort popups or the rest of the frame.
+                // rows and shift/distort popups or the rest of the frame. The
+                // hardware cursor is always parked on the IME anchor (even
+                // when hidden for the blink-off phase), never left at the
+                // bottom-right cell after painting a frame.
                 let accent = screen.theme.accent.clone();
                 let mut out = std::io::stdout().lock();
                 let frame_changed = frame != last_frame;
                 if frame_changed {
-                    let _ = out.write_all(b"\x1b[?2026h\x1b[?7l\x1b[H");
+                    let _ = out.write_all(b"\x1b[?2026h\x1b[?25l\x1b[H");
                     let _ = out.write_all(frame.as_bytes());
-                    let _ = out.write_all(b"\x1b[?7h");
                 }
-                if let Some((cx, cy)) = cursor {
-                    let _ = write!(out, "\x1b[{};{}H\x1b]12;{}\x07\x1b[?25h", cy + 1, cx + 1, accent);
+                if let Some((cx, cy)) = cursor.or(anchor) {
+                    let _ = write!(out, "\x1b[{};{}H\x1b]12;{}\x07", cy + 1, cx + 1, accent);
+                }
+                if cursor.is_some() {
+                    let _ = out.write_all(b"\x1b[?25h");
                 } else {
                     let _ = out.write_all(b"\x1b[?25l");
                 }
@@ -3457,6 +3494,7 @@ pub async fn run_tui(options: HostOptions, launch: TuiLaunchOptions) -> Result<i
                 let _ = out.flush();
                 last_frame = frame;
                 last_cursor = cursor;
+                last_anchor = anchor;
             }
             app.force_redraw = app.running || app.streaming.is_some();
         }

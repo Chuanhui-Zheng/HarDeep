@@ -921,3 +921,86 @@ async fn gateway_route_shows_one_time_capability_notice() {
     assert_eq!(count, 1);
     host.shutdown().await;
 }
+
+
+#[tokio::test]
+async fn cjk_input_keeps_ime_gutter_and_fixed_composer_border() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], false).await;
+    app.now_ms_override = Some(0);
+    let check = |app: &TuiApp, width: usize, border_col: usize| {
+        let sc = app.render_screen(width, 32);
+        let lines = sc.to_lines();
+        assert_eq!(lines.len(), 32);
+        for line in &lines {
+            assert!(string_width(line) <= width, "line overflow at {width} cols: {line:?}");
+        }
+        let rows: Vec<&String> = lines.iter().filter(|l| l.contains('│')).collect();
+        assert!(!rows.is_empty(), "composer border rows missing");
+        for row in rows {
+            assert!(row.ends_with('│'), "right border must stay the final cell: {row:?}");
+            assert_eq!(string_width(row), border_col + 1, "right border moved off column {border_col}: {row:?}");
+            if row.contains('\u{4e2d}') {
+                let content_w = string_width(row.trim_end_matches('│').trim_end());
+                assert!(border_col - content_w >= 12, "IME preedit gutter collapsed to {} cells: {row:?}", border_col - content_w);
+            }
+        }
+        let anchor = sc.cursor_anchor.expect("IME anchor must be exposed while input is focused");
+        assert!(anchor.0 + 12 <= border_col, "caret must stay at least the preedit gutter away from the border: {anchor:?} vs {border_col}");
+    };
+    // Launch composer: panel_w=84, px=12 -> right border at column 95.
+    for n in [1usize, 7, 20, 33, 34, 40, 60, 120] {
+        app.clear_input();
+        app.insert_input(&"\u{4e2d}".repeat(n));
+        check(&app, 108, 95);
+    }
+    app.clear_input();
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    app.now_ms_override = Some(0);
+    // Main composer: x0=2, main_w=104 -> right border at column 105.
+    for n in [1usize, 7, 20, 44, 45, 49, 50, 60, 120] {
+        app.clear_input();
+        app.insert_input(&"\u{4e2d}".repeat(n));
+        check(&app, 108, 105);
+    }
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn ime_anchor_is_parked_at_the_caret_while_cursor_blinks_off() {
+    let (_home, _cwd, host, mut app) = setup_app(Some(base_config()), &[], false).await;
+    app.now_ms_override = Some(0);
+    app.insert_input("\u{53f8}\u{673a}\u{54e6}\u{554a}\u{98de}\u{673a}\u{54e6}\u{5565}\u{5730}");
+    let launch = app.render_screen(108, 32);
+    let launch_anchor = launch.cursor_anchor.expect("launch IME anchor");
+    assert_eq!(launch.cursor, Some(launch_anchor));
+    app.now_ms_override = Some(INPUT_BLINK_MS);
+    app.force_redraw = false;
+    app.tick().await;
+    let launch_off = app.render_screen(108, 32);
+    assert!(launch_off.cursor.is_none(), "caret must hide during blink-off");
+    assert_eq!(launch_off.cursor_anchor, Some(launch_anchor), "hidden IME anchor must stay parked at the caret");
+    app.now_ms_override = Some(0);
+    app.tick().await;
+    assert_eq!(app.render_screen(108, 32).cursor, Some(launch_anchor));
+    // Main composer: keep the hardware cursor parked on the input row, never
+    // on the bottom-right/status cell after a hidden frame repaint.
+    app.clear_input();
+    app.handle_key(TuiKey::enter()).await.unwrap();
+    app.now_ms_override = Some(0);
+    app.insert_input("\u{53f8}\u{673a}\u{54e6}\u{554a}\u{98de}\u{673a}\u{54e6}\u{5565}\u{5730}");
+    let main = app.render_screen(108, 32);
+    let main_anchor = main.cursor_anchor.expect("main IME anchor");
+    assert_eq!(main.cursor, Some(main_anchor));
+    assert_eq!(main_anchor.1, 30, "IME anchor must be on the composer row, not the status bar: {main_anchor:?}");
+    assert!(main_anchor.0 < 105, "IME anchor must stay inside the composer border: {main_anchor:?}");
+    app.now_ms_override = Some(INPUT_BLINK_MS);
+    app.force_redraw = false;
+    app.tick().await;
+    let main_off = app.render_screen(108, 32);
+    assert!(main_off.cursor.is_none(), "caret must hide during blink-off");
+    assert_eq!(main_off.cursor_anchor, Some(main_anchor), "hidden IME anchor must stay parked at the main caret");
+    app.now_ms_override = Some(0);
+    app.tick().await;
+    assert_eq!(app.render_screen(108, 32).cursor, Some(main_anchor));
+    host.shutdown().await;
+}

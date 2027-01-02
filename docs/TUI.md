@@ -42,7 +42,11 @@ Main screen (full-width, no sidebar):
   scroll the conversation.
 - **Composer:** panel input box with up to 4 visible wrapped lines (longer input
   scrolls with the cursor, also on the launch screen), history and slash-command
-  popup.
+  popup. A right-hand IME preedit gutter keeps composition text away from the fixed
+  right border; terminal autowrap stays disabled for the full session and the
+  hardware cursor stays parked on the caret anchor even while the caret blinks off
+  or a frame repaints, so CJK composition never wraps onto an extra line or pushes
+  the border out of the box.
 - **Status bar (bottom row):** left `Shift+Tab <mode>` in English (plus
   running/toast/queue/attachments state), right
   `provider/model · effort · ctx [████▒▒▒▒] 50.0% · ? help`. The bracketed context
